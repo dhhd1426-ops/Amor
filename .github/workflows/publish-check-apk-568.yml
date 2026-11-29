@@ -1,0 +1,30 @@
+name: Publish check APK 568
+
+on:
+  push:
+    branches: [release/check-apk-568]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15312416205/zip" > artifact.zip
+          echo "7e4efd13c7cb9aaf2a7a25e663694bb7a244c55e65c7569a9d33d0d4f390e748  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-568.apk > fuguang-lueying-568.apk
+          test -s fuguang-lueying-568.apk
+          unzip -tq fuguang-lueying-568.apk
+          gh release create app-build-568 fuguang-lueying-568.apk \
+            --target 20c94fe623e5927dbfcb44d3f2aef7db62020be0 --prerelease \
+            --title "浮光掠影 App 第 568 版" \
+            --notes "暗黑主题换成中性近黑；侧栏分组标题加粗、对话条目换圆气泡；常驻通知只显示助理名和「正在静默」。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46265635350"
