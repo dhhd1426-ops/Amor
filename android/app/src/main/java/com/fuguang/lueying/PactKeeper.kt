@@ -72,16 +72,13 @@ class PactKeeper : Service() {
         /** 这一类通知被你在系统里关掉了没有。 */
         fun hidden(ctx: Context): Boolean = ctx.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CH)?.importance == NotificationManager.IMPORTANCE_NONE
 
-        /** 常驻那一条：下一条要到点的约定。 */
+        /** 常驻那一条：正在用的那位助理的名字 + 「正在静默」。约定不在这里露面，到点执行时 PactRun 另出一条。 */
         private fun note(ctx: Context): android.app.Notification {
             channel(ctx)
-            val p = Pacts.all.filter { it.next > 0 }.minByOrNull { it.next } ?: Pacts.all.firstOrNull()
-            val her = p?.let { Memory.get(it.who) }
-            val name = her?.name?.ifBlank { null } ?: "她"
-            val title = name + (p?.let { " · " + whenOf(it) } ?: "")
-            val text = p?.line?.ifBlank { null } ?: p?.let { "${Memory.userCall}，${Pacts.rule(it)}我来找你。" } ?: "我在。"
+            val title = runCatching { Memory.active }.getOrNull()?.name?.ifBlank { null } ?: "她"
+            val text = "正在静默"
             return NotificationCompat.Builder(ctx, CH).setSmallIcon(R.drawable.ic_notify)
-                .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentTitle(title).setContentText(text)
                 .setOngoing(true).setSilent(true).setShowWhen(false).setPriority(NotificationCompat.PRIORITY_MIN)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(PendingIntent.getActivity(ctx, 4290, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
@@ -114,6 +111,9 @@ class PactKeeper : Service() {
          * 现在只有 GPT 控制台登录在用（Gpt.login）：人去了浏览器，Amor 在后台会被系统冻住，本机回调端口连得上却没人应，浏览器就一直转圈。
          */
         @Volatile var hold = false
+
+        /** 换了助理：常驻那一条跟着换名字。 */
+        fun renamed() { live?.let { sync(it) } }
 
         fun sync(ctx: Context) {
             val k = live

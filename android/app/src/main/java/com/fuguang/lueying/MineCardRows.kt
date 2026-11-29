@@ -92,7 +92,7 @@ private fun RowBody(title: String, sub: String, glyph: @Composable () -> Unit, s
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(38.dp).background(Skin.accent.copy(alpha = .1f), RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) { glyph() }
+        Box(Modifier.size(38.dp).background(Skin.glyphFill, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) { glyph() }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Txt(title, Page.ink, 15.sp, maxLines = 1)

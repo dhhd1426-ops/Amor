@@ -181,7 +181,7 @@ private fun SwitchMini(rail: Boolean, on: Boolean) {
 private fun ThemeMini(id: String, on: Boolean) {
     val ring by animateFloatAsState(if (on) 1f else 0f, label = "ring")
     val (ground, side, line, pill) = when (id) {
-        Skin.DARK -> listOf(Brush.linearGradient(listOf(Color(0xFF1C1C1C), Color(0xFF1C1C1C))), Color(0xFF131313), Color(0xFF4A4A4A), Color(0xFFF5F4EF))
+        Skin.DARK -> listOf(Brush.linearGradient(listOf(Color(0xFF0E0E0E), Color(0xFF0E0E0E))), Color(0xFF1A1A19), Color(0xFF4A4A4A), Color(0xFFF5F4EF))
         Skin.LIGHT -> listOf(Brush.linearGradient(listOf(Color(0xFFD9D8D2), Color(0xFFD9D8D2))), Color(0xFFF4F3EE), Color(0xFFB9B8B0), Color(0xFF151513))
         Skin.GRAD -> Grad.at(Skin.pal).let { g -> listOf(Brush.verticalGradient(listOf(g.a, g.b)), Color.White.copy(alpha = .55f), g.ink.copy(alpha = .35f), g.k) }
         else -> listOf(Brush.linearGradient(listOf(Color(0xFF6C4F5C), Color(0xFF2A3050), Color(0xFF5A4A40))), rgba(40, 40, 52, .55f), rgba(255, 255, 255, .35f), Color(0xFFF4F1EA))

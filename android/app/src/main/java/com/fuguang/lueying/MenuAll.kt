@@ -188,7 +188,7 @@ internal fun AllConvs(history: ConvStore, current: String?, busy: Boolean, onBac
                             // 平时是图标（或那位助理的头像），勾选时原地换成方框
                             Box(Modifier.graphicsLayer { alpha = 1f - boxed; val z = 1f - .4f * boxed; scaleX = z; scaleY = z }) {
                                 if (owner != null) PersonaDot(owner, 19.dp)
-                                else SvgIcon(convIcon(c), if (on) SideWarm else SideFaint, 17.dp, stroke = 1.4f)
+                                else SvgIcon(convIcon(c), if (on) SideWarm else SideConvIco, 17.dp, stroke = 1.4f)
                             }
                             if (boxed > 0f) {
                                 val edge = SideFaint; val fillC = SideWarm; val inkC = Skin.onAccent

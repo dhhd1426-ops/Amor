@@ -46,12 +46,15 @@ import androidx.compose.ui.unit.sp
 internal val SidePanel get() = if (Skin.frost) rgba(18, 21, 27, .72f) else Skin.panel
 internal val SideWarm: Color get() = Skin.accent
 internal val SideFaint get() = Skin.ink.copy(alpha = .34f)
-internal val SideInk get() = Skin.ink.copy(alpha = .86f)
+internal val SideInk get() = if (Skin.id == Skin.DARK) Skin.soft else Skin.ink.copy(alpha = .86f)
+/** 侧栏里条目前的图标：暗黑主题和字同一个亮度。 */
+internal val SideIco get() = if (Skin.id == Skin.DARK) Skin.soft else Page.muted
+internal val SideConvIco get() = if (Skin.id == Skin.DARK) Skin.soft else SideFaint
 
 /** 侧栏里用到的小图标。 */
 internal object SideIcons {
     val search = Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f)))
-    val chat = Ic("M5 5.5h14v10H10l-4 3v-3H5Z")
+    val chat = Ic("M20 12a8 8 0 0 1-11.8 7.05L4 20l1.050-4A8 8 0 1 1 20 12z")
     val work = Ic("M12.5 12.5h7.5v7.5h-7.5Z", circles = listOf(floatArrayOf(9f, 9f, 5f)))
     val pen = Ic("M13.5 6.5l4 4M5 19l1-4.5L15.5 5a1.5 1.5 0 0 1 2 0l1.5 1.5a1.5 1.5 0 0 1 0 2L9.5 18z")
     val swap = Ic("M3.5 19c.8-3.2 3-5 5.5-5s4.7 1.8 5.5 5M16 6.5h5M19 4l2 2.5-2 2.5M21 15h-5M18 12.5l-2 2.5 2 2.5", circles = listOf(floatArrayOf(9f, 8.5f, 3.2f)))
@@ -61,9 +64,8 @@ internal object SideIcons {
     val artifacts = Ic("M13 5l6 1 1 1-1 10-1 1-3-.5M4 9l7-1 1.5 1 1 10-1 1.5-7 1-1.5-1-1-10Z")
 }
 
-/** 这段对话的图标：置顶是四角星，做过作品是作品图标，其余是对话气泡。 */
+/** 这段对话的图标：项目里的是项目图标，做过作品是作品图标，其余是圆气泡（置顶的也是，靠分组标题区分）。 */
 internal fun convIcon(c: Conv): Ic = when {
-    c.pinned -> Icons.spark
     Projects.of(c.id) != null -> ProjIcons.proj
     c.msgs.any { it.works.isNotEmpty() } -> SideIcons.work
     else -> SideIcons.chat
@@ -177,7 +179,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
 
 @Composable
 internal fun SideLabel(text: String) {
-    Txt(text, SideFaint, 12.5.sp, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp), spacing = ls(1f, 12.5f))
+    Txt(text, if (Skin.id == Skin.DARK) Skin.muted else SideFaint, 13.5.sp, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 8.dp), weight = FontWeight.SemiBold)
 }
 
 @Composable
@@ -189,7 +191,7 @@ internal fun SideRow(icon: Ic, label: String, onClick: () -> Unit, selected: Boo
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SvgIcon(icon, Page.muted, 20.dp, stroke = 1.4f)
+            SvgIcon(icon, SideIco, 20.dp, stroke = 1.4f)
             Spacer(Modifier.width(14.dp))
             Txt(label, SideInk, 15.sp, Modifier.weight(1f), maxLines = 1)
             trailing()
@@ -228,7 +230,7 @@ internal fun ConvLine(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SvgIcon(convIcon(c), if (on && !held) SideWarm else if (held) Page.ink else SideFaint, 17.dp, stroke = 1.4f)
+        SvgIcon(convIcon(c), if (on && !held) SideWarm else if (held) Page.ink else SideConvIco, 17.dp, stroke = 1.4f)
         Spacer(Modifier.width(12.dp))
         Txt(c.title.ifBlank { "新对话" }, if (on || held) Page.ink else SideInk, 14.5.sp, Modifier.weight(1f), maxLines = 1)
         if (live) Box(Modifier.padding(start = 8.dp).size(6.dp).background(Color(0xFFD97757), CircleShape))
