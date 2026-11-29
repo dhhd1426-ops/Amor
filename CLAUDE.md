@@ -1,10 +1,19 @@
 # 给 Claude 的说明
 
-动手前按顺序读：
+回复用中文。最新代码在 `check` 分支（默认分支是 `setup`）：`git fetch origin check`，在它最新的提交上改。
 
-1. [`claude-handoff/问题指南.md`](claude-handoff/问题指南.md)：做事规矩、真出过的问题和避开的办法、发安装包的步骤。**必读。**
-2. [`HANDOFF.md`](HANDOFF.md)、[`claude-handoff/NATIVE-APP.md`](claude-handoff/NATIVE-APP.md)：项目来历和原生 App 说明。
+**只读两样**：[`docs/规矩.md`](docs/规矩.md)（每次都读，很短），加上下表里和这次任务对得上的那一篇。其余不要读。
 
-最新代码在 `check` 分支，不在默认分支 `setup`：先 `git fetch origin check`，在它最新的提交上改。
+| 这次要动的 | 读 |
+|---|---|
+| 任何 Compose 界面、弹层、键盘、配色 | [`docs/界面.md`](docs/界面.md) |
+| 聊天、记忆、世界书、用量页、对话列表 | [`docs/聊天与记忆.md`](docs/聊天与记忆.md) |
+| 顶上长条、定时任务、常驻后台、桌宠、备份 | [`docs/后台.md`](docs/后台.md) |
+| 控制台（GPT、Grok 账号套餐） | [`docs/控制台.md`](docs/控制台.md) |
+| 壁纸 | [`docs/壁纸.md`](docs/壁纸.md) |
+| 做网页原型 | [`docs/原型.md`](docs/原型.md) |
+| 推送、编译、发安装包 | [`docs/发包.md`](docs/发包.md) |
 
-固定顺序：页面或动效改动先做网页原型 → 用户同意后改代码 → 推 `check` 编译 → 通过后发 Release 安装包直链 → 会话结束前把新问题补进问题指南。回复用中文。
+条目不够用时，在 `docs/归档/问题指南-全文.md` 里 `grep` 关键词，只看命中的那几行，不要通读。`HANDOFF.md`、`claude-handoff/NATIVE-APP.md` 是网站时期的旧来历，平时不读。
+
+新踩的坑：往对应那一篇里加一行，一条一行。不写交接文档，不往 claude.ai 项目里放文档。
