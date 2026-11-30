@@ -64,15 +64,13 @@ internal fun personaMeta(history: ConvStore, p: Persona): String {
     return "${if (n == 0) "还没有对话" else "$n 段对话"} · ${if (p.items.isEmpty()) "还没有记忆" else "${p.items.size} 条记忆"}"
 }
 
-/** 名字签：头像 + 名字 + 小箭头。侧栏顶上那颗和展开后卡片顶上那颗是同一个样子，展开时一点不跳。 */
+/** 名字签：衬线大字的名字 + 小箭头（没有头像，照 Claude App 左上的字标）。侧栏顶上那颗和展开后卡片顶上那颗是同一个样子，展开时一点不跳。 */
 @Composable
 private fun NameChip(now: Persona, turn: Float) {
-    Row(Modifier.padding(start = 8.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        AnimatedContent(now, transitionSpec = { (fadeIn(tween(220, 60)) + scaleIn(tween(260, 60, Curves.standard), .8f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(140), .8f)) }, label = "dot") { PersonaDot(it, 28.dp) }
-        Spacer(Modifier.width(10.dp))
-        AnimatedContent(now.name, Modifier.widthIn(max = 160.dp), transitionSpec = {
+    Row(Modifier.padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedContent(now.name, Modifier.widthIn(max = 220.dp), transitionSpec = {
             (fadeIn(tween(240, 60)) + slideInVertically(tween(280, 60, Curves.standard)) { it / 3 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 3 })
-        }, label = "name") { Txt(it, Page.ink, 19.sp, spacing = ls(2.4f, 19f), family = Serif, maxLines = 1) }
+        }, label = "name") { Txt(it, Page.ink, 28.sp, spacing = 1.sp, family = androidx.compose.ui.text.font.FontFamily.Serif, weight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1) }
         Spacer(Modifier.width(6.dp))
         SvgIcon(Ic("M6 9.5l6 6 6-6"), SideFaint, 16.dp, stroke = 1.8f, modifier = Modifier.graphicsLayer { rotationZ = turn })
     }
