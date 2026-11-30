@@ -1,0 +1,30 @@
+name: Publish check APK 569
+
+on:
+  push:
+    branches: [release/check-apk-569]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15350939018/zip" > artifact.zip
+          echo "f917ae4f50dff446e8a8958b9ca7e04011c5d34a7aade2041731aa222447a945  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-569.apk > fuguang-lueying-569.apk
+          test -s fuguang-lueying-569.apk
+          unzip -tq fuguang-lueying-569.apk
+          gh release create app-build-569 fuguang-lueying-569.apk \
+            --target 47970c6b7cdd2d941d64a80c22efaedd344ee4ce --prerelease \
+            --title "浮光掠影 App 第 569 版" \
+            --notes "侧栏顶上的助理名去掉头像，换成衬线大字。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46363215017"
