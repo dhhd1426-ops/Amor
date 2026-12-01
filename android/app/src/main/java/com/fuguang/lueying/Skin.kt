@@ -38,7 +38,7 @@ object Skin {
     private var prefs: Prefs? = null
 
     fun init(p: Prefs) {
-        prefs = p; id = p.string(KEY)?.takeIf { s -> options.any { it.id == s } } ?: FROST; rail = p.string(RAIL) == "1"
+        prefs = p; id = p.string(KEY)?.takeIf { s -> options.any { it.id == s } } ?: FROST
         pal = (p.string(PAL)?.toIntOrNull() ?: 0).coerceIn(0, Grad.all.lastIndex).toFloat()
         wholeCards = p.string(CARDS) != "float"
     }
@@ -47,11 +47,6 @@ object Skin {
     var pal by mutableFloatStateOf(0f)
     fun savePal(i: Int) { pal = i.toFloat(); prefs?.putString(PAL, i.toString()) }
     private val g: Grad.Now get() = Grad.at(pal)
-
-    /** 侧栏顶上换助理的方式：false 连体卡片（默认，点名字从下面展开）；true 竖排头像（侧栏左边一排，一点就换）。 */
-    var rail by mutableStateOf(false)
-    private const val RAIL = "switch-rail"
-    fun useRail(v: Boolean) { rail = v; prefs?.putString(RAIL, if (v) "1" else "0") }
 
     /** 卡片样式（第 331 版）：true 整页（默认，「我的」「手记」这些一打开就铺满）；false 悬浮卡片（原来的，浮在中间、↗ 能临时展开）。 */
     var wholeCards by mutableStateOf(true)

@@ -113,16 +113,23 @@ private fun SideMain(
     onWorks: () -> Unit, onJournal: () -> Unit, onAssistants: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
-    // 换助理的方式（「我的 → 主题」）：竖排头像在左边一条，右边是名字和列表；连体卡片（默认）名字在顶上
-    if (Skin.rail) Row(Modifier.fillMaxSize().padding(top = 22.dp)) {
-        AssistantRail(history, onAssistants)
-        Column(Modifier.weight(1f)) {
-            RailTitle(history, onSearch)
-            SideBody(history, current, busy, editing, { editing = it }, onSearch, onOpen, onNew, onWorks, onJournal, narrow = true)
+    // 换助理（原型 ChBsDZwEjEacuvAiE5Crk1）：点顶上的名字，左边滑出一列头像，内容右移让位；点空白或再点名字收回
+    var rail by remember { mutableStateOf(false) }
+    // 点空白收起时，那一下也可能落在名字上：刚收起的 600ms 内不再打开
+    var shutAt by remember { mutableStateOf(0L) }
+    val k by androidx.compose.animation.core.animateFloatAsState(if (rail) 1f else 0f, if (rail) tween(420, easing = Curves.decel) else tween(280, easing = Curves.accel), label = "rail")
+    val away = outsideTap(rail) { if (rail) { rail = false; shutAt = System.currentTimeMillis() } }
+    Box(Modifier.fillMaxSize().padding(top = 22.dp)) {
+        if (k > 0f) Box(Modifier.then(away).graphicsLayer { translationX = -size.width * (1f - k); alpha = k.coerceIn(0f, 1f) }) {
+            AssistantRail(history) { rail = false; onAssistants() }
         }
-    } else Column(Modifier.fillMaxSize().padding(top = 22.dp)) {
-        AssistantTitle(history, onSearch, onAssistants)
-        SideBody(history, current, busy, editing, { editing = it }, onSearch, onOpen, onNew, onWorks, onJournal, narrow = false)
+        Column(Modifier.fillMaxSize().padding(start = 64.dp * k.coerceIn(0f, 1f))) {
+            AssistantTitle(k, onSearch) {
+                val t = System.currentTimeMillis()
+                if (rail) { rail = false; shutAt = t } else if (t - shutAt > 600) rail = true
+            }
+            SideBody(history, current, busy, editing, { editing = it }, onSearch, onOpen, onNew, onWorks, onJournal, narrow = false)
+        }
     }
 }
 

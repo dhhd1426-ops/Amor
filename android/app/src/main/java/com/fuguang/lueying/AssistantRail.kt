@@ -54,7 +54,7 @@ private const val ITEM = 56   // 每位占的高度（dp）
 private const val TOP = 6
 
 /**
- * 侧栏左边一竖排头像（「我的 → 主题 → 换助理的方式」选「竖排头像」时，第 305 版）：
+ * 助理栏：点侧栏顶上的名字，从左边滑出来的一竖排头像（全 App 换助理只有这一种方式）：
  * 点一位就换，选中的变圆角方块、左边一道杏色小条弹过去；按住一位，从头像旁边长出扁卡片看她（不用换过去）；最下面「＋」去管理助理。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -131,23 +131,6 @@ private fun PeekCard(history: ConvStore, p: Persona, onDismiss: () -> Unit, onUs
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Txt(if (on) "就是她" else "换成她", Skin.onAccent, 13.5.sp) }
                 }
             }
-        }
-    }
-}
-
-/** 竖排时右边顶上：现在这一位的名字 + 一行小字，右边搜索。 */
-@Composable
-internal fun RailTitle(history: ConvStore, onSearch: () -> Unit) {
-    val now = Memory.active
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            AnimatedContent(now.name, transitionSpec = {
-                (fadeIn(tween(240, 60)) + slideInVertically(tween(280, 60, Curves.standard)) { it / 3 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 3 })
-            }, label = "railName") { Txt(it, Page.ink, 19.sp, spacing = ls(2.4f, 19f), family = Serif, maxLines = 1) }
-            Txt(personaMeta(history, now), SideFaint, 11.5.sp, Modifier.padding(top = 2.dp), maxLines = 1)
-        }
-        Pressable(onSearch, label = "搜索对话") { p ->
-            SvgIcon(SideIcons.search, if (p) Page.ink else SideInk, 21.dp, stroke = 1.5f, modifier = Modifier.padding(8.dp))
         }
     }
 }
