@@ -1,0 +1,30 @@
+name: Publish check APK 572
+
+on:
+  push:
+    branches: [release/check-apk-572]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15499122770/zip" > artifact.zip
+          echo "fb8687a19d9524b96095c298e25dd00366fae0fa2ed759ab93e6c50d4a13e806  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-572.apk > fuguang-lueying-572.apk
+          test -s fuguang-lueying-572.apk
+          unzip -tq fuguang-lueying-572.apk
+          gh release create app-build-572 fuguang-lueying-572.apk \
+            --target 5a3850181da4b541ff71953abbbb69c3ff4c612d --prerelease \
+            --title "浮光掠影 App 第 572 版" \
+            --notes "DeepSeek 充值不再在登录页和「正在拉起微信」之间来回跳：登录态以官方页面为准，自动回头最多一次，停手时带诊断框；余额不再显示 ¥-0.00；网盘登录等 Cookie 变了才关。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46667879327"
