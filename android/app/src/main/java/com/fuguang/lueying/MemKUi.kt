@@ -297,7 +297,7 @@ private fun MkNavRow(icon: Ic, label: String, tip: String?, detail: String, onCl
 }
 
 @Composable
-private fun MkDivider(start: Dp = 54.dp, end: Dp = 12.dp, h: Dp = 6.dp) {
+internal fun MkDivider(start: Dp = 54.dp, end: Dp = 12.dp, h: Dp = 6.dp) {
     Box(Modifier.fillMaxWidth().height(h).padding(start = start, end = end), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxWidth().height(.6.dp).background(MK.line))
     }
@@ -305,7 +305,7 @@ private fun MkDivider(start: Dp = 54.dp, end: Dp = 12.dp, h: Dp = 6.dp) {
 
 /** AnimatedSize 180ms easeOutCubic：从中间展开；收起时里面的内容当帧就没了，只剩高度往回收。 */
 @Composable
-private fun MkFold(open: Boolean, content: @Composable () -> Unit) {
+internal fun MkFold(open: Boolean, content: @Composable () -> Unit) {
     AnimatedVisibility(
         open,
         enter = expandVertically(tween(180, easing = MK.eoc), Alignment.CenterVertically),
@@ -314,13 +314,13 @@ private fun MkFold(open: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun MkCard(radius: Int = 12, pad: Int = 6, content: @Composable ColumnScope.() -> Unit) {
+internal fun MkCard(radius: Int = 12, pad: Int = 6, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.padding(vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(radius.dp)).background(K.card).padding(vertical = pad.dp), content = content)
 }
 
 /** MemoryNavRow：标题 15、小字 12、右边一个淡箭头；按下整行提亮。 */
 @Composable
-private fun MkSetRow(title: String, sub: String?, onClick: (() -> Unit)?, trailing: @Composable RowScope.() -> Unit) {
+internal fun MkSetRow(title: String, sub: String?, onClick: (() -> Unit)?, trailing: @Composable RowScope.() -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val bg by animateColorAsState(if (pressed && onClick != null) MK.on(.07f) else Color.Transparent, tween(if (pressed) 70 else 200, easing = MK.eoc), label = "mkset")
@@ -339,11 +339,11 @@ private fun MkSetRow(title: String, sub: String?, onClick: (() -> Unit)?, traili
 }
 
 @Composable
-private fun MkSetNav(title: String, sub: String?, onClick: () -> Unit) =
+internal fun MkSetNav(title: String, sub: String?, onClick: () -> Unit) =
     MkSetRow(title, sub, onClick) { SvgIcon(KI.chev, MK.on(.35f), 18.dp, stroke = 2f) }
 
 @Composable
-private fun MkLabel(text: String, modifier: Modifier = Modifier) {
+internal fun MkLabel(text: String, modifier: Modifier = Modifier) {
     Txt(text, MK.on(.8f), 13.sp, modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp), weight = FontWeight.Medium, maxLines = 1)
 }
 
@@ -357,14 +357,14 @@ private fun MkBadge(text: String, color: Color, onClick: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun MkIconBtn(icon: Ic, color: Color, label: String, box: Int = 32, onClick: () -> Unit) {
+internal fun MkIconBtn(icon: Ic, color: Color, label: String, box: Int = 32, onClick: () -> Unit) {
     Pressable(onClick, Modifier.size(box.dp), label = label) { pr ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { SvgIcon(icon, color.copy(alpha = if (pr) .55f else 1f), 18.dp, stroke = 2f) }
     }
 }
 
 @Composable
-private fun MkSpinner(color: Color) {
+internal fun MkSpinner(color: Color) {
     val t = rememberInfiniteTransition(label = "mkspin")
     val r by t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "mkspinR")
     Canvas(Modifier.size(14.dp).graphicsLayer { rotationZ = r }) { drawArc(color, 0f, 270f, false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round)) }
@@ -385,7 +385,7 @@ private fun MkAction(icon: Ic, label: String, onClick: () -> Unit) {
 
 /** IosTileButton：圆角 12，图标 18；确认那颗用点缀色 20% 的底、55% 的边。 */
 @Composable
-private fun MkTile(label: String, icon: Ic, tinted: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun MkTile(label: String, icon: Ic, tinted: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val fg = if (tinted) K.acc else MK.on(.9f)
     Pressable(onClick, modifier, enabled = enabled, label = label) { pr ->
         Row(
@@ -411,7 +411,7 @@ private fun MkActions(confirm: String, enabled: Boolean, onCancel: () -> Unit, o
 
 /** MemorySelectChip */
 @Composable
-private fun MkChip(label: String, on: Boolean, onClick: () -> Unit) {
+internal fun MkChip(label: String, on: Boolean, onClick: () -> Unit) {
     val bg by animateColorAsState(if (on) K.acc.copy(alpha = .22f) else MK.fill, tween(200, easing = MK.eoc), label = "mkchipB")
     val edge by animateColorAsState(if (on) K.acc.copy(alpha = .38f) else MK.on(.12f), tween(200, easing = MK.eoc), label = "mkchipE")
     val fg by animateColorAsState(if (on) K.acc else MK.on(.8f), tween(200, easing = MK.eoc), label = "mkchipF")
@@ -427,28 +427,30 @@ private fun MkChip(label: String, on: Boolean, onClick: () -> Unit) {
 
 /** IosFormTextField 的输入框：填充块圆角 10，字 15。 */
 @Composable
-private fun MkField(v: TextFieldValue, on: (TextFieldValue) -> Unit, hint: String, lines: Int, number: Boolean, focus: FocusRequester) {
+internal fun MkField(v: TextFieldValue, on: (TextFieldValue) -> Unit, hint: String, lines: Int, number: Boolean, focus: FocusRequester, grow: Int = 0) {
     BasicTextField(
         value = v, onValueChange = on,
         modifier = Modifier.fillMaxWidth().focusRequester(focus).clip(RoundedCornerShape(10.dp)).background(MK.fill).padding(horizontal = 12.dp, vertical = 10.dp),
         textStyle = TextStyle(color = MK.on(.92f), fontSize = 15.sp, lineHeight = 20.sp, fontFamily = Sans),
         cursorBrush = SolidColor(K.acc),
-        singleLine = lines == 1,
+        // grow > 0：从 lines 行起，写多了往下长，到 grow 行为止（画像的值：1 到 4 行）
+        singleLine = lines == 1 && grow == 0,
         minLines = lines,
+        maxLines = if (grow > 0) grow else if (lines == 1) 1 else Int.MAX_VALUE,
         keyboardOptions = if (number) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
         decorationBox = { inner -> Box { if (v.text.isEmpty()) Txt(hint, MK.on(.42f), 15.sp, lineHeight = 20.sp); inner() } },
     )
 }
 
 @Composable
-private fun MkSheetTitle(text: String) {
+internal fun MkSheetTitle(text: String) {
     Txt(text, MK.on, 16.sp, Modifier.fillMaxWidth().padding(bottom = 12.dp), weight = FontWeight.Medium, align = TextAlign.Center, maxLines = 1)
 }
 
 /* ---------- 弹层 ---------- */
 
 /** 每次打开换一个 key：上一个还没收完又打开时，不沿用上一回 remember 住的内容（照 MemEdit）。 */
-private var mkSeq = 0
+internal var mkSeq = 0
 
 /** 选项单里的一行（_showMemoryChoiceSheet）：字 15；选中的打勾；最后一行「自定义」带支笔。 */
 @Composable
@@ -841,10 +843,12 @@ internal fun ColumnScope.MemSetScreen(store: AssistantStore, compact: Boolean, n
                     MkOptionRow(o.second, o.third, MemK.lang == o.first) { MemK.lang = o.first; MemK.save() }
                 }
             }
-            if (Memory.get(nav.persona) != null) {
-                Spacer(Modifier.height(8.dp))
-                MkLabel("全部记忆")
-                MkCard(pad = 0) { MkSetNav("旧版记忆", "来自旧版本的记忆") { nav.screen = "memories" } }
+            Spacer(Modifier.height(8.dp))
+            MkLabel("全部记忆")
+            MkCard(pad = 0) {
+                MkSetNav("用户画像", "供模型使用的结构化身份字段") { nav.screen = "memprofile" }
+                MkDivider(12.dp, 12.dp)
+                MkSetNav("旧版记忆（只读）", "来自旧版本的记忆") { nav.screen = "memlegacy" }
             }
         }
         KSheetHost(sheet)

@@ -75,7 +75,7 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --tests "com.fuguang.lueying.OfficeSampleTest" --tests "com.fuguang.lueying.StreamRecoveryTest" --tests "com.fuguang.lueying.MotionTimesTest" --tests "com.fuguang.lueying.StepsTest" --tests "com.fuguang.lueying.PayFlowTest" --console=plain 2>&1 | tee test.log || {
+          ./gradlew :app:testDebugUnitTest --tests "com.fuguang.lueying.OfficeSampleTest" --tests "com.fuguang.lueying.StreamRecoveryTest" --tests "com.fuguang.lueying.MotionTimesTest" --tests "com.fuguang.lueying.StepsTest" --tests "com.fuguang.lueying.PayFlowTest" --tests "com.fuguang.lueying.KMigrateTest" --console=plain 2>&1 | tee test.log || {
             { grep -E "^e: |Exception|Error|FAILED|expected" test.log | head -n 30; grep -A 20 "What went wrong" test.log | head -n 20; } | while IFS= read -r line; do echo "::error::${line}"; done
             find app/build/test-results -name "*.xml" -exec grep -h -A8 "<failure" {} \; 2>/dev/null | head -n 20 | while IFS= read -r line; do echo "::error::${line}"; done
             exit 1

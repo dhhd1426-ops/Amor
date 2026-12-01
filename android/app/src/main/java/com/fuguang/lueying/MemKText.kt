@@ -21,8 +21,14 @@ object MemKText {
     const val INTRO_EN = "The following context is provided by the system. It is not what the user said in this turn."
     const val MORE_ZH = "[更多内容请使用 memory_search_profile 查询]"
     const val MORE_EN = "[More entries exist. Use memory_search_profile to look them up.]"
+    const val DISTILL_ZH = "从用户的身份类记忆中提炼稳定的画像字段。\n\n## 当前画像\n{{profileBlock}}\n\n## 身份类记忆\n{{identityEntries}}\n\n可用字段：preferred_name（用户希望被怎么称呼）、gender、pronouns、preferred_language、timezone、occupation、location\n\n规则：\n- 记忆中没有明确依据的字段不要输出\n- 当前画像已经有值、且记忆没有推翻它的字段不要输出\n- preferred_name 只在用户明确表达过希望被怎么称呼时才输出；不要使用记忆中出现的其他人的名字\n- 不确定就不输出\n\n只输出 JSON，不要解释：\n{\"fields\":[{\"key\":\"preferred_name\",\"value\":\"...\"}]}"
+    const val DISTILL_EN = "Distill stable profile fields from the user's identity memories.\n\n## Current profile\n{{profileBlock}}\n\n## Identity memories\n{{identityEntries}}\n\nAvailable fields: preferred_name (how the user wants to be addressed), gender, pronouns, preferred_language, timezone, occupation, location\n\nRules:\n- Do not output a field without clear evidence in the memories\n- Do not output a field that already has a value in the current profile unless the memories overturn it\n- Only output preferred_name when the user has explicitly said how they want to be addressed; never use the name of another person that appears in memory\n- If uncertain, do not output\n\nOutput JSON only, no explanation:\n{\"fields\":[{\"key\":\"preferred_name\",\"value\":\"...\"}]}"
+    const val MIGRATE_ZH = "你正在把旧版长期记忆迁入带类型的记忆系统。\n\n对每一条输入，返回一条 id 相同的输出。保留全部事实、偏好、否定、限定和不确定表述。保持原文语言。只做让记忆简洁、自包含、脱离对话上下文也能看懂的改写。适合时用第三人称描述用户。\n\n只选一个类型：\n- identity：稳定事实、偏好、背景、人际关系、兴趣或个人上下文\n- workflow：用户做事、决策、规划或使用工具的惯常方式\n- voice：偏好的语气、措辞、语言、格式或沟通风格\n- instruction：对助手应如何表现或回复的持久规则\n\n不要编造、翻译、合并、拆分、省略、去重、解释或添加建议。\n\n只返回这种形状的 JSON 数组：\n[{\"id\":1,\"type\":\"identity\",\"content\":\"...\"}]\n\n输入：\n{{items}}"
+    const val MIGRATE_EN = "You are migrating legacy long-term memories into a typed memory system.\n\nFor every input item, return exactly one output item with the same integer id. Preserve every fact, preference, negation, qualification, and uncertainty. Keep the original language. Rewrite only enough to make the memory concise, self-contained, and understandable without conversation context. When appropriate, phrase it as a third-person statement about the user.\n\nChoose exactly one type:\n- identity: stable facts, preferences, background, relationships, interests, or personal context\n- workflow: recurring ways the user works, decides, plans, or uses tools\n- voice: preferred tone, wording, language, formatting, or communication style\n- instruction: durable rules for how an assistant should behave or respond\n\nDo not invent, translate, merge, split, omit, deduplicate, explain, or add advice.\n\nReturn only a JSON array in this exact shape:\n[{\"id\":1,\"type\":\"identity\",\"content\":\"...\"}]\n\nInput:\n{{items}}"
+    const val MIGRATE_KEEP_ZH = "你正在把旧版长期记忆分类到带类型的记忆系统。内容由系统原样保留，你只负责分类。\n\n对每一条输入，返回一条 id 相同的输出。只选一个类型：\n- identity：稳定事实、偏好、背景、人际关系、兴趣或个人上下文\n- workflow：用户做事、决策、规划或使用工具的惯常方式\n- voice：偏好的语气、措辞、语言、格式或沟通风格\n- instruction：对助手应如何表现或回复的持久规则\n\n不要改写、翻译、编造、合并、拆分或省略。不要输出 content。\n\n只返回这种形状的 JSON 数组：\n[{\"id\":1,\"type\":\"identity\"}]\n\n输入：\n{{items}}"
+    const val MIGRATE_KEEP_EN = "You are classifying legacy long-term memories into a typed memory system. The system will keep each memory's original wording. You only assign a type.\n\nFor every input item, return exactly one output item with the same integer id. Choose exactly one type:\n- identity: stable facts, preferences, background, relationships, interests, or personal context\n- workflow: recurring ways the user works, decides, plans, or uses tools\n- voice: preferred tone, wording, language, formatting, or communication style\n- instruction: durable rules for how an assistant should behave or respond\n\nDo not rewrite, translate, invent, merge, split, or omit items. Do not output content.\n\nReturn only a JSON array in this exact shape:\n[{\"id\":1,\"type\":\"identity\"}]\n\nInput:\n{{items}}"
     const val SUMMARY = "I will give you user messages from a conversation in the `<messages>` block.\nGenerate or update a brief summary of the user's questions and intentions.\n\n1. The summary should be in the same language as the user messages\n2. Focus on the user's core questions and intentions\n3. Keep it under 100 characters\n4. Output the summary directly without any prefix\n5. If a previous summary exists, incorporate it with the new messages\n\n<previous_summary>\n{previous_summary}\n</previous_summary>\n\n<messages>\n{user_messages}\n</messages>"
-    /** 工具和参数的说明，顺序：read、read.type、read.include_archived、read.limit、read.offset、update.type、update.content、update.scope、update、search、search.query、search.type、search.limit、edit、edit.id、edit.content、delete、delete.id。 */
+    /** 工具和参数的说明，顺序：read、read.type、read.include_archived、read.limit、read.offset、update.type、update.content、update.scope、update、search、search.query、search.type、search.limit、edit、edit.id、edit.content、delete、delete.id、profile、profile.fields、profile.key、profile.value。 */
     val TOOL_ZH = listOf(
         "读取用户的长期记忆。可选按 type 筛选，省略则返回全部类型。用 limit 和 offset 分页；结果中 total 为筛选后的总条数，has_more 为 true 时，保持筛选条件不变，将 next_offset 作为下次调用的 offset 继续读取，最后一页 next_offset 为 null。对话中已有记忆摘要，仅在摘要标了 mode=\"summary\" 被截断、或需要条目 id 时调用。",
         "只返回该类型的记忆。省略则返回全部类型。",
@@ -42,6 +48,10 @@ object MemKText {
         "修改后的完整内容，会整体替换原内容。",
         "归档一条记忆（软删除）。归档后不再出现在记忆摘要和搜索结果里，用户仍可以在设置中看到并恢复。需要先用 memory_read 或 memory_search_profile 拿到条目 id。只在用户明确表示某条记忆不再成立时使用。",
         "条目 id，形如 mem_a1b2c3d4。",
+        "更新用户画像字段。这些是最稳定的身份信息。不确定的时候不要写。",
+        "要更新的字段列表。",
+        "可用字段：preferred_name（用户希望你怎么称呼他）、gender、pronouns、preferred_language、timezone、occupation、location。其他稳定字段用 custom.<名称>，名称只能是字母、数字、下划线或连字符。",
+        "字段取值。传空字符串表示清除该字段。",
     )
     val TOOL_EN = listOf(
         "Read the user's long-term memory. Optionally filter by type; omit type to return all types. Paginate with limit and offset. The result total counts all entries matching the filters. When has_more is true, keep the same filters and pass next_offset as offset to read the next page; next_offset is null on the last page. A memory summary is already in the conversation; call this only when a block is marked mode=\"summary\" (truncated) or you need entry ids.",
@@ -62,5 +72,9 @@ object MemKText {
         "The full replacement content.",
         "Archive a memory (soft delete). Archived entries disappear from the memory summary and search results, but the user can still see and restore them in settings. First obtain the entry id via memory_read or memory_search_profile. Use only when the user clearly says a memory no longer holds.",
         "Entry id, e.g. mem_a1b2c3d4.",
+        "Update user profile fields. These are the most stable identity facts. Do not write when uncertain.",
+        "List of fields to update.",
+        "Allowed keys: preferred_name (how the user wants to be addressed), gender, pronouns, preferred_language, timezone, occupation, location. Other stable fields use custom.<name> where name is letters, digits, underscore, or hyphen only.",
+        "Field value. An empty string clears the field.",
     )
 }

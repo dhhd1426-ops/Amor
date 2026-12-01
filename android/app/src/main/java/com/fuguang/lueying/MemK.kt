@@ -34,11 +34,16 @@ data class KMem(
     val related: List<String> = emptyList(),
     val created: Long = System.currentTimeMillis(),
     val updated: Long = created,
+    /** 从旧版记忆迁来的标记（KMigrate.migrationId）：同一条旧记忆往同一个去处只迁一次。 */
+    val mig: List<String> = emptyList(),
 ) {
     val global: Boolean get() = scope == "global"
     val active: Boolean get() = status == "active"
     fun seenBy(assistant: String): Boolean = global || aid == assistant
 }
+
+/** 用户画像的一个字段（lib/core/models/user_profile_field.dart）。source：manual 手动 / tool 她用工具写的 / distilled 蒸馏。 */
+data class KField(val key: String, val value: String, val source: String = "manual", val updated: Long = 0L)
 
 /**
  * 照 Kelivo lib/core/services/memory 搬的记忆：注入（memory_block_builder）、五个记忆工具（memory_tools）、
@@ -47,7 +52,8 @@ data class KMem(
  *
  * Amor 原来那套（Memory.kt 的目录和记忆本、MemoryLearn.kt 的回想）算「旧版记忆」：[legacy] 开着时原样接着用，这里的不参与；
  * 关着（默认）时聊天只带这里的记忆，旧的一条不动，随时能切回去。
- * 还没搬的：用户画像和提炼、流程追踪、提示词模板编辑、旧版迁移。
+ * 用户画像（[KField]、update_user_profile、蒸馏）也在这里；旧版记忆迁过来的那段在 MemKMigrate.kt。
+ * 还没搬的：流程追踪、提示词模板编辑。
  */
 object MemK {
     private const val KEY = "memk-v1"
@@ -58,12 +64,15 @@ object MemK {
     const val SEARCH = "memory_search_profile"
     const val EDIT = "memory_edit"
     const val DELETE = "memory_delete"
+    const val PROFILE = "update_user_profile"
 
     private var prefs: Prefs? = null
     private var loaded = false
     private var ver = "?"
 
     val items = mutableStateListOf<KMem>()
+    /** 画像里除称呼以外的字段；称呼就是名片上你的名字（Memory.userName），不另存一份。 */
+    private val fields = mutableStateListOf<KField>()
     /** 使用旧版记忆（全局）：开着就全走 Amor 原来那套。 */
     var legacy by mutableStateOf(false)
     /** 每类注入条数。 */
@@ -107,7 +116,15 @@ object MemK {
                     items += KMem(
                         id, scope, if (scope == "assistant") e.optString("a") else "", type, e.optString("c"),
                         if (e.optString("st") == "archived") "archived" else "active", e.optString("src", "manual"), rel, e.optLong("ca"), e.optLong("ua"),
+                        e.optJSONArray("m")?.let { r -> (0 until r.length()).map { r.optString(it) }.filter { it.isNotEmpty() } }.orEmpty(),
                     )
+                }
+            }
+            o.optJSONArray("profile")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val e = a.optJSONObject(i) ?: continue
+                    val k = e.optString("k"); val v = e.optString("v")
+                    if (k != NAME_KEY && validKey(k) && v.isNotBlank() && fields.none { it.key == k }) fields += KField(k, v, e.optString("src", "manual"), e.optLong("at"))
                 }
             }
             o.optJSONObject("marks")?.let { m -> m.keys().forEach { k -> marks[k] = m.optInt(k, -1) } }
@@ -120,11 +137,13 @@ object MemK {
         items.forEach { e ->
             a.put(
                 JSONObject().put("id", e.id).put("s", e.scope).put("a", e.aid).put("t", e.type).put("c", e.content)
-                    .put("st", e.status).put("src", e.source).put("r", JSONArray(e.related)).put("ca", e.created).put("ua", e.updated),
+                    .put("st", e.status).put("src", e.source).put("r", JSONArray(e.related)).put("ca", e.created).put("ua", e.updated)
+                    .apply { if (e.mig.isNotEmpty()) put("m", JSONArray(e.mig)) },
             )
         }
         val o = JSONObject().put("legacy", legacy).put("max", maxItems).put("lang", lang).put("lastAt", lastAt).put("lastNote", lastNote)
             .put("items", a).put("marks", JSONObject(marks as Map<*, *>)).put("sums", JSONObject(sums as Map<*, *>))
+            .put("profile", JSONArray().apply { fields.forEach { put(JSONObject().put("k", it.key).put("v", it.value).put("src", it.source).put("at", it.updated)) } })
         prefs?.putString(KEY, o.toString())
     }
 
@@ -150,9 +169,9 @@ object MemK {
         }
     }
 
-    fun create(scope: String, aid: String, type: String, content: String, source: String): KMem {
+    fun create(scope: String, aid: String, type: String, content: String, source: String, mig: String? = null): KMem {
         val now = System.currentTimeMillis()
-        val m = KMem(newId(), scope, if (scope == "assistant") aid else "", type, content.trim(), source = source, created = now, updated = now)
+        val m = KMem(newId(), scope, if (scope == "assistant") aid else "", type, content.trim(), source = source, created = now, updated = now, mig = listOfNotNull(mig))
         items.add(m)
         save()
         return m
@@ -220,20 +239,61 @@ object MemK {
         return sb.toString()
     }
 
-    /** 用户画像还没搬；「你的称呼」填了就当 preferred_name（记忆规则里按它称呼）。 */
-    private fun profile(): String {
-        val n = Memory.userName.trim()
-        return if (n.isEmpty()) "<user_profile/>\n" else "<user_profile>\n<preferred_name>${esc(n)}</preferred_name>\n</user_profile>\n"
+    /* ---------- 用户画像（user_profile_field.dart、memory_block_builder.dart 的 buildProfileBlock） ---------- */
+
+    const val NAME_KEY = "preferred_name"
+    val KNOWN_KEYS = listOf(NAME_KEY, "gender", "pronouns", "preferred_language", "timezone", "occupation", "location")
+    private val KEY_RE = Regex("^(preferred_name|gender|pronouns|preferred_language|timezone|occupation|location|custom\\.[A-Za-z0-9_-]{1,32})$")
+    fun validKey(k: String): Boolean = KEY_RE.matches(k)
+
+    /** 画像的全部字段：七个固定的按顺序在前，自定义的按键名排在后；空的不出现。 */
+    fun profileFields(): List<KField> {
+        val name = Memory.userName.trim()
+        val by = fields.associateBy { it.key }
+        return (if (name.isEmpty()) emptyList() else listOf(KField(NAME_KEY, name))) +
+            KNOWN_KEYS.drop(1).mapNotNull { by[it] } + fields.filter { it.key.startsWith("custom.") }.sortedBy { it.key }
+    }
+    fun profileValue(key: String): String = if (key == NAME_KEY) Memory.userName.trim() else fields.firstOrNull { it.key == key }?.value.orEmpty()
+
+    /** 写一个字段；值是空的就清掉。称呼写到名片上你的名字里（两头是同一个值），照名片的规矩最多 16 个字。 */
+    fun profilePut(key: String, value: String, source: String): Boolean {
+        if (!validKey(key)) return false
+        val v = value.trim()
+        if (v.isEmpty()) return profileRemove(key)
+        if (key == NAME_KEY) { Memory.userName = v.take(16); Memory.save(); return true }
+        val i = fields.indexOfFirst { it.key == key }
+        val f = KField(key, v, source, System.currentTimeMillis())
+        if (i >= 0) fields[i] = f else fields.add(f)
+        save()
+        return true
+    }
+    fun profileRemove(key: String): Boolean {
+        if (!validKey(key)) return false
+        if (key == NAME_KEY) { Memory.userName = ""; Memory.save(); return true }
+        fields.removeAll { it.key == key }
+        save()
+        return true
+    }
+
+    fun profileBlock(): String {
+        val all = profileFields()
+        if (all.isEmpty()) return "<user_profile/>\n"
+        val sb = StringBuilder("<user_profile>\n")
+        all.forEach { f ->
+            if (f.key.startsWith("custom.")) sb.append("<custom name=\"").append(esc(f.key.removePrefix("custom.")).replace("\"", "&quot;")).append("\">").append(esc(f.value)).append("</custom>\n")
+            else sb.append('<').append(f.key).append('>').append(esc(f.value)).append("</").append(f.key).append(">\n")
+        }
+        return sb.append("</user_profile>\n").toString()
     }
 
     /** 放进 system 的那一段：记忆规则 + 整份快照（照 buildFullSnapshotPrefix）。每轮重拼，所以总是最新的。 */
     fun system(p: Persona): String =
         (if (zh) MemKText.RULES_ZH else MemKText.RULES_EN) + "\n\n" + (if (zh) MemKText.INTRO_ZH else MemKText.INTRO_EN) + "\n" +
-            profile() + block(p.id, AssistantExt.of(p).fullTypes.toList()) + "\n"
+            profileBlock() + block(p.id, AssistantExt.of(p).fullTypes.toList()) + "\n"
 
     /* ---------- 记忆工具（照 memory_tools.dart） ---------- */
 
-    fun isTool(n: String): Boolean = n == READ || n == UPDATE || n == SEARCH || n == EDIT || n == DELETE
+    fun isTool(n: String): Boolean = n == READ || n == UPDATE || n == SEARCH || n == EDIT || n == DELETE || n == PROFILE
 
     private fun d(i: Int): String = (if (zh) MemKText.TOOL_ZH else MemKText.TOOL_EN)[i]
     private fun prop(type: String, desc: String) = JSONObject().put("type", type).put("description", desc)
@@ -262,6 +322,17 @@ object MemK {
             ToolSpec(UPDATE, d(8), schema(update, "type", "content")),
             ToolSpec(EDIT, d(13), schema(JSONObject().put("id", prop("string", d(14))).put("content", prop("string", d(15))), "id", "content")),
             ToolSpec(DELETE, d(16), schema(JSONObject().put("id", prop("string", d(17))), "id")),
+            ToolSpec(
+                PROFILE, d(18),
+                schema(
+                    JSONObject().put(
+                        "fields",
+                        JSONObject().put("type", "array").put("description", d(19))
+                            .put("items", schema(JSONObject().put("key", prop("string", d(20))).put("value", prop("string", d(21))), "key", "value")),
+                    ),
+                    "fields",
+                ),
+            ),
         )
     }
 
@@ -308,6 +379,7 @@ object MemK {
     suspend fun runTool(p: Persona, name: String, a: JSONObject): ToolOut {
         val x = AssistantExt.of(p)
         when (name) {
+            PROFILE -> return runProfile(a)
             READ -> {
                 val (type, ok) = typeArg(a)
                 if (!ok) return err("invalid_memory_type", "type must be one of: identity, workflow, voice, instruction.", READ)
@@ -378,10 +450,57 @@ object MemK {
         return err("unsupported_tool", "Unsupported memory tool.", name)
     }
 
+    /** update_user_profile（_handleUpdateUserProfile）：一次改几个字段；值是空的清掉；键名不认的退回给她。 */
+    private fun runProfile(a: JSONObject): ToolOut {
+        val raw = a.optJSONArray("fields") ?: return err("invalid_profile_fields", "fields must be an array of {key, value} objects.", PROFILE)
+        val updated = JSONArray(); val cleared = JSONArray(); val rejected = JSONArray()
+        for (i in 0 until raw.length()) {
+            val o = raw.optJSONObject(i)
+            if (o == null) { rejected.put(JSONObject().put("key", "").put("reason", "invalid_item")); continue }
+            val key = o.optString("key"); val value = o.optString("value")
+            if (!validKey(key)) { rejected.put(JSONObject().put("key", key).put("reason", "unknown_key")); continue }
+            if (value.isBlank()) { profileRemove(key); cleared.put(key) } else { profilePut(key, value, "tool"); updated.put(key) }
+        }
+        return ToolOut(JSONObject().put("action", "PROFILE_UPDATE").put("updated", updated).put("cleared", cleared).put("rejected", rejected).toString())
+    }
+
+    /* ---------- 画像蒸馏（memory_profile_distiller.dart）：身份类记忆有新写入时，从里面提炼画像字段 ---------- */
+
+    internal fun parseDistill(response: String): List<Pair<String, String>>? {
+        var text = response.trim()
+        Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE).find(text)?.let { text = it.groupValues[1].trim() }
+        val a = text.indexOf('{'); val b = text.lastIndexOf('}')
+        if (a < 0 || b <= a) return null
+        val o = runCatching { JSONObject(text.substring(a, b + 1)) }.getOrNull() ?: return null
+        val list = o.optJSONArray("fields") ?: return null
+        val out = ArrayList<Pair<String, String>>()
+        for (i in 0 until list.length()) {
+            val f = list.optJSONObject(i) ?: continue
+            val k = f.optString("key").trim(); val v = f.optString("value").trim()
+            if (k.isNotEmpty() && v.isNotEmpty() && validKey(k)) out += k to v
+        }
+        return out
+    }
+
+    internal suspend fun distill(aid: String): Boolean {
+        val identity = visible(aid, "identity")
+        if (identity.isEmpty()) return true
+        val prompt = (if (zh) MemKText.DISTILL_ZH else MemKText.DISTILL_EN)
+            .replace("{{profileBlock}}", profileBlock()).replace("{{identityEntries}}", identity.joinToString("\n") { it.id + " " + it.content })
+        val got = parseDistill(ask(prompt)) ?: return false
+        got.forEach { (k, v) -> profilePut(k, v, "distilled") }
+        return true
+    }
+
     /* ---------- 问记忆模型 ---------- */
 
-    private suspend fun ask(prompt: String): String =
-        MemModel.ask("You are a helpful assistant.", prompt, 2000) ?: throw IllegalStateException(MemModel.lastError.ifBlank { "记忆模型没有回应" })
+    /** 迁移一批旧记忆时回的字多，口子开大一点。 */
+    internal suspend fun askMax(prompt: String, max: Int): String =
+        MemModel.ask("You are a helpful assistant.", prompt, max) ?: throw IllegalStateException(MemModel.lastError.ifBlank { "记忆模型没有回应" })
+    private suspend fun ask(prompt: String): String = askMax(prompt, 2000)
+
+    /** App 版本号（迁移弹层的诊断框用）。 */
+    internal val build: String get() = ver
 
     /* ---------- 去重（照 memory_smart_add.dart、memory_tokenizer.dart） ---------- */
 
@@ -696,7 +815,10 @@ object MemK {
                 val s = writeScope(x.writeScope, scopeAttr)
                 Item(type, content, s, if (s == "assistant") p.id else "")
             }
-            addMany(list, p.id, "extracted", x.smartMode, ::ask)
+            val res = addMany(list, p.id, "extracted", x.smartMode, ::ask)
+            // 身份类记忆新建、合并或改写过，才去提炼画像；提炼失败不影响这一轮算整理过了（memory_pipeline.dart §12.8）
+            val changed = res.indices.any { i -> list[i].type == "identity" && res[i].action.let { it == "NEW" || it == "MERGE" || it == "CONFLICT" } }
+            if (changed) try { distill(p.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
         advance(conv, win.end)
         fails.remove(key)
@@ -737,6 +859,43 @@ object MemK {
         scope.launch {
             if (p.noteOn && x.autoOrganize) runCatching { organize(p, conv, msgs, false) }
             if (p.memOn && x.genSummary) runCatching { summarize(p, store, conv, msgs) }
+        }
+    }
+
+    /* ---------- 旧版记忆迁过来（服务在 MemKMigrate.kt；这里管起跑、写入和进度） ---------- */
+
+    /** 已经迁过的标记。 */
+    private fun migrated(): Set<String> = items.flatMap { it.mig }.toSet()
+
+    /** 还有几条旧记忆没迁到这个去处（迁移弹层上写的那个数）。 */
+    fun migrateLeft(global: Boolean): Int {
+        val known = migrated()
+        return KMigrate.inputs(Memory.all.toList()).map { KMigrate.migrationId(it.aid, it.content, global) }.toSet().count { it !in known }
+    }
+
+    /**
+     * 开始迁：[global] 存成全局，否则存回原来那位助理名下；[preserve] 保留原文，否则让模型整理成一句。
+     * 在后台跑，离开页面也接着跑；进度和结果在 [KMigrate.state]。来源标「提取」（照 Kelivo：MemorySource.extracted）。
+     */
+    fun migrate(global: Boolean, preserve: Boolean, batch: Int) {
+        if (KMigrate.state.running) return
+        val inputs = KMigrate.inputs(Memory.all.toList())
+        KMigrate.state = KMigrate.State(true, 0, inputs.size)
+        val template = if (preserve) (if (zh) MemKText.MIGRATE_KEEP_ZH else MemKText.MIGRATE_KEEP_EN) else (if (zh) MemKText.MIGRATE_ZH else MemKText.MIGRATE_EN)
+        scope.launch {
+            val out = try {
+                KMigrate.migrate(
+                    inputs, global, preserve, batch, template, migrated(),
+                    llm = { askMax(it, 6000) },
+                    write = { sc, aid, type, content, mig -> if (items.any { mig in it.mig }) false else { create(sc, aid, type, content, "extracted", mig); true } },
+                    onProgress = { done, total -> KMigrate.state = KMigrate.State(true, done, total) },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                KMigrate.Outcome(0, 0, inputs.size, e.message ?: e.javaClass.simpleName)
+            }
+            KMigrate.state = KMigrate.State(false, inputs.size, inputs.size, out)
         }
     }
 

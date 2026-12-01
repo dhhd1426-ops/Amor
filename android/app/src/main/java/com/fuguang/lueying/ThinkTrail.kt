@@ -88,7 +88,7 @@ object Trail {
         MotionTools.INSPECT -> "正在查看参考视频"; MotionTools.FRAMES -> "正在细看视频动作"
         MotionTools.RENDER -> "正在检查动画过程"; MotionTools.COMPARE -> "正在对照参考画面"
         Lessons.STEP -> "想起上次"; QwenSearch.STEP -> "正在上网查"; Fold.LOOK -> Fold.liveTitle()
-        MemK.UPDATE -> "正在记下"; MemK.READ, MemK.SEARCH -> "正在翻记忆"; MemK.EDIT -> "正在改记忆"; MemK.DELETE -> "正在归档记忆"; Memory.REMEMBER -> "正在记下"; Memory.READ -> "正在翻记忆"; Memory.FORGET -> "正在忘掉"; Recall.TOOL -> "正在翻看以前的聊天"; Recall.OPEN -> "正在回忆"; Recall.AUTO -> "想起之前聊过的"; WebSearch.TOOL -> "正在上网查"
+        MemK.UPDATE -> "正在记下"; MemK.READ, MemK.SEARCH -> "正在翻记忆"; MemK.EDIT -> "正在改记忆"; MemK.DELETE -> "正在归档记忆"; MemK.PROFILE -> "正在改画像"; Memory.REMEMBER -> "正在记下"; Memory.READ -> "正在翻记忆"; Memory.FORGET -> "正在忘掉"; Recall.TOOL -> "正在翻看以前的聊天"; Recall.OPEN -> "正在回忆"; Recall.AUTO -> "想起之前聊过的"; WebSearch.TOOL -> "正在上网查"
         Skills.OPEN -> "正在翻开本事"; Skills.FIND -> "正在 GitHub 上找本事"; Skills.LEARN -> "等你点头"
         Materials.OPEN -> "正在打开网页"; Materials.LOOK -> "正在看素材"; VideoParse.TOOL -> "正在解析抖音"; VideoParse.SAVE -> "正在存视频"
         PanTools.OPEN -> "正在打开网盘分享"; PanTools.GET -> "正在下网盘里的文件"
@@ -103,7 +103,7 @@ object Trail {
         MotionTools.INSPECT -> "查看了视频概览"; MotionTools.FRAMES -> "查看了视频帧图"
         MotionTools.RENDER -> "检查了动画过程"; MotionTools.COMPARE -> "对照了参考画面"
         Lessons.STEP -> "想起上次"; QwenSearch.STEP -> "用千问自带搜索查过了"; Fold.LOOK -> Fold.doneTitle(a)
-        MemK.UPDATE -> "记下了一条"; MemK.READ -> "翻了记忆"; MemK.SEARCH -> "搜了记忆"; MemK.EDIT -> "改了一条记忆"; MemK.DELETE -> "归档了一条记忆"; Memory.REMEMBER -> "记下了一条"; Memory.READ -> "翻了 ${a.optJSONArray("ids")?.length() ?: 1} 条记忆"; Memory.FORGET -> "忘掉了一些"; Recall.TOOL -> "翻了以前的聊天"; Recall.OPEN -> "回忆起那段聊天"; Recall.AUTO -> "想起之前聊过的"; WebSearch.TOOL -> "上网查了「${a.optString("query").trim().take(16)}」"
+        MemK.UPDATE -> "记下了一条"; MemK.READ -> "翻了记忆"; MemK.SEARCH -> "搜了记忆"; MemK.EDIT -> "改了一条记忆"; MemK.DELETE -> "归档了一条记忆"; MemK.PROFILE -> "改了画像"; Memory.REMEMBER -> "记下了一条"; Memory.READ -> "翻了 ${a.optJSONArray("ids")?.length() ?: 1} 条记忆"; Memory.FORGET -> "忘掉了一些"; Recall.TOOL -> "翻了以前的聊天"; Recall.OPEN -> "回忆起那段聊天"; Recall.AUTO -> "想起之前聊过的"; WebSearch.TOOL -> "上网查了「${a.optString("query").trim().take(16)}」"
         Skills.OPEN -> a.optJSONArray("names")?.takeIf { it.length() > 1 }?.let { arr -> "翻开了 ${arr.length()} 样本事，合成一种做法" } ?: "翻开了「${(a.optJSONArray("names")?.optString(0) ?: a.optString("name")).trim().take(12)}」"; Skills.FIND -> "在 GitHub 上找了「${a.optString("query").trim().take(16)}」"
         Skills.LEARN -> if (Skills.has(SkillHub.cand(a.optString("repo"), a.optString("path")))) "学会了「${a.optString("title").trim().take(12)}」" else "没学「${a.optString("title").trim().take(12)}」"
         Works.MAKE -> (if (a.optString("kind") == "board") "搭好了画板" else "做好了作品") + "「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」"
@@ -139,6 +139,7 @@ object Trail {
         Lessons.STEP -> a.optString("text")
         Fold.LOOK -> Fold.detail(a)
         MemK.UPDATE, MemK.EDIT -> a.optString("content"); MemK.SEARCH -> a.optString("query")
+        MemK.PROFILE -> a.optJSONArray("fields")?.let { f -> (0 until f.length()).mapNotNull { f.optJSONObject(it) }.joinToString("\n") { it.optString("key") + "：" + it.optString("value").ifBlank { "（清除）" } } }.orEmpty()
         Memory.REMEMBER, Memory.FORGET -> a.optString("text")
         Memory.READ -> Memory.titles(a)
         Recall.TOOL, WebSearch.TOOL, Skills.FIND, Novel.FIND -> a.optString("query")
@@ -158,7 +159,7 @@ object Trail {
     fun icon(n: String): Ic = when (n) {
         in MotionTools.names -> Icons.play
         Lessons.STEP -> bulb
-        MemK.UPDATE, MemK.READ, MemK.SEARCH, MemK.EDIT -> bookmark; MemK.DELETE -> eraser; Memory.REMEMBER, Memory.READ -> bookmark; Memory.FORGET -> eraser; Recall.TOOL, Recall.AUTO -> bubble; Recall.OPEN, Fold.LOOK -> folder; WebSearch.TOOL, Materials.OPEN, QwenSearch.STEP -> globe; Materials.LOOK, SentPics.TOOL -> picture; VideoParse.TOOL -> Icons.play; VideoParse.SAVE, PanTools.GET -> saveIcon; PanTools.OPEN -> globe
+        MemK.UPDATE, MemK.READ, MemK.SEARCH, MemK.EDIT, MemK.PROFILE -> bookmark; MemK.DELETE -> eraser; Memory.REMEMBER, Memory.READ -> bookmark; Memory.FORGET -> eraser; Recall.TOOL, Recall.AUTO -> bubble; Recall.OPEN, Fold.LOOK -> folder; WebSearch.TOOL, Materials.OPEN, QwenSearch.STEP -> globe; Materials.LOOK, SentPics.TOOL -> picture; VideoParse.TOOL -> Icons.play; VideoParse.SAVE, PanTools.GET -> saveIcon; PanTools.OPEN -> globe
         Skills.OPEN, Skills.FIND, Skills.LEARN -> skillIcon
         Works.MAKE, Works.EDIT -> shapes; Works.READ, SentFiles.TOOL -> page; Pacts.SET, Pacts.DROP -> alarmIcon; WbTools.WRITE -> KI.worldBook; Steps.TOOL -> todo
         in Novel.names -> page
