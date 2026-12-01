@@ -26,6 +26,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
+import com.fuguang.lueying.PayFlow.Step
 import kotlin.coroutines.resume
 
 /**
@@ -41,8 +43,6 @@ internal object DeepSeekPay {
     /** 脚本自动操作最长等这么久，还没拉起付款 App 就亮出页面。 */
     private const val AUTO_MS = 15_000L
 
-    enum class Step { Amount, Login, Paying, Manual }
-
     var step by mutableStateOf(Step.Amount)
     var amount by mutableStateOf(20.0)
     var wechat by mutableStateOf(true)
@@ -54,12 +54,20 @@ internal object DeepSeekPay {
     @SuppressLint("StaticFieldLeak")
     private var web: WebView? = null
     private var startedAt = 0L
+    /** 这次充值里已经被官方踢回登录页几次（见 [PayFlow.kicked]）。 */
+    private var kicks = 0
+    /** 走过的每一步；停手亮出页面时放进诊断框。 */
+    private val trail = ArrayList<String>()
+    private var lastScript = ""
+    /** 自动操作停手时的诊断；空着就是没出事。 */
+    private var diag by mutableStateOf("")
 
     fun supports(c: ProviderConfig) = c.configured && runCatching { Uri.parse(c.base.trim()).host }.getOrNull() == "api.deepseek.com"
 
     fun open(balance: Double?) {
         before = balance
         step = Step.Amount
+        kicks = 0; trail.clear(); lastScript = ""; diag = ""
         AppSheet.openBare { PaySheet() }
     }
 
@@ -94,8 +102,9 @@ internal object DeepSeekPay {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     view!!.context.startActivity(intent)
                 }.isSuccess
-                // 登录页里的「微信授权登录」也会跳 weixin://，那时不算付款
-                if (ok && (step == Step.Paying || step == Step.Manual)) { launchedAt = System.currentTimeMillis(); close() }
+                // 登录页里的「微信授权登录」也会跳 weixin://，那时不算付款（亮出页面后人还在登录页时也一样）
+                val signIn = PayFlow.onSignIn(runCatching { Uri.parse(view?.url.orEmpty()).path }.getOrNull().orEmpty())
+                if (ok && !signIn && (step == Step.Paying || step == Step.Manual)) { launchedAt = System.currentTimeMillis(); close() }
                 return true
             }
         }
@@ -106,10 +115,26 @@ internal object DeepSeekPay {
         w.evaluateJavascript(code) { v -> if (c.isActive) c.resume(v.orEmpty()) }
     }
 
-    /** 读 localStorage.userToken：有值就是登录着。 */
-    private suspend fun loggedIn(w: WebView): Boolean {
-        val v = js(w, "(function(){try{return localStorage.getItem('userToken')||''}catch(e){return ''}})()")
-        return v.length > 4 && v != "null"
+    /** 网页此刻停在哪、凭证拆开后有多长。{"value":…} 那层壳在页面里拆，凭证本身不取出来。登没登录由 [PayFlow.signedIn] 判。 */
+    private suspend fun page(w: WebView): PayFlow.Page {
+        val v = js(w, "(function(){var t=0;try{var r=localStorage.getItem('userToken'),x=r;try{var o=JSON.parse(r);x=(o&&typeof o==='object')?o.value:o}catch(e){}if(typeof x==='string')t=x.length}catch(e){}return {h:location.host,p:location.pathname,t:t}})()")
+        return runCatching { JSONObject(v).run { PayFlow.Page(optString("h"), optString("p"), optInt("t")) } }.getOrDefault(PayFlow.Page("", "", 0))
+    }
+
+    private fun note(what: String, p: PayFlow.Page) { trail += "$what · ${p.host}${p.path} · 凭证 ${p.token}" }
+
+    /** 自动操作走不下去：亮出页面让用户自己点，带上诊断。 */
+    private fun stop(w: WebView, why: String) {
+        val ctx = w.context
+        val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+        diag = (listOf("DeepSeek 充值：$why") + trail + listOf(
+            "脚本：${lastScript.ifEmpty { "没跑到" }}",
+            "页面：${w.url.orEmpty()}",
+            "WebView：${runCatching { WebView.getCurrentWebViewPackage()?.versionName }.getOrNull() ?: "?"}",
+            "App：第 ${ver.substringAfterLast('.')} 版",
+            "手机：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · 安卓 ${android.os.Build.VERSION.RELEASE}",
+        )).joinToString("\n")
+        step = Step.Manual
     }
 
     private fun script(): String {
@@ -166,7 +191,8 @@ internal object DeepSeekPay {
                     if (!(w.url.orEmpty().startsWith(ORIGIN))) w.loadUrl(SIGN_IN)
                     while (step == Step.Login) {
                         delay(1000)
-                        if (loggedIn(w)) { w.loadUrl(TOP_UP); step = Step.Paying }
+                        val p = page(w)
+                        if (PayFlow.next(p) == Step.Paying) { note("登录好了，去付款", p); w.loadUrl(TOP_UP); step = Step.Paying }
                     }
                 }
                 Step.Paying -> {
@@ -174,10 +200,19 @@ internal object DeepSeekPay {
                     w.evaluateJavascript("delete window.__amorPay", null)
                     if (!w.url.orEmpty().startsWith(TOP_UP)) w.loadUrl(TOP_UP)
                     delay(1200)
+                    var onSignIn = 0
                     while (step == Step.Paying) {
                         val result = js(w, script())
-                        if (result.contains("login")) { step = Step.Login; break }
-                        if (System.currentTimeMillis() - startedAt > AUTO_MS) { step = Step.Manual; break }
+                        // 连续两拍都在登录页才算被踢，页面跳转途中闪过一下不算
+                        onSignIn = if (result.contains("login")) onSignIn + 1 else 0
+                        if (onSignIn >= 2) {
+                            note("付款途中被踢回登录页", page(w))
+                            // 只自动回头一次；再被踢就停手，不和官方页面来回跳
+                            if (PayFlow.kicked(kicks++) == Step.Login) step = Step.Login else stop(w, "登录后还是被踢回登录页")
+                            break
+                        }
+                        if (onSignIn == 0) lastScript = result.replace("\\\"", "\"").trim('"')
+                        if (System.currentTimeMillis() - startedAt > AUTO_MS) { stop(w, "${AUTO_MS / 1000} 秒内没拉起付款 App"); break }
                         delay(700)
                     }
                 }
@@ -185,23 +220,26 @@ internal object DeepSeekPay {
             }
         }
         val showWeb = step == Step.Login || step == Step.Manual
+        // 带诊断框时网页让出高度：先排诊断框，网页拿弹层里剩下的，Fold 展开那种矮屏也放得下
+        val stuck = step == Step.Manual && diag.isNotEmpty()
         val webH by animateDpAsState(if (showWeb) 560.dp else 1.dp, tween(if (showWeb) 420 else 280, easing = if (showWeb) K.decel else K.accel), label = "payWeb")
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
             when (step) {
                 Step.Amount -> AmountPane(onPay = {
-                    scope.launch { step = if (loggedIn(w)) Step.Paying else Step.Login }
+                    scope.launch { val p = page(w); val to = PayFlow.next(p); note(if (to == Step.Paying) "点支付，登录着" else "点支付，没登录", p); step = to }
                 })
                 Step.Login -> KSheetTitle("登录 DeepSeek")
                 Step.Manual -> KSheetTitle("${if (wechat) "微信" else "支付宝"}支付 ¥${fmt(amount)}")
                 Step.Paying -> PayingPane()
             }
             // 同一个 WebView 一直在：自动操作时只露 1dp 且全透明（页面仍按手机尺寸排版、照常运行），登录 / 手动时展开
-            Box(Modifier.fillMaxWidth().height(webH).clipToBounds().clip(RoundedCornerShape(14.dp)).graphicsLayer { alpha = if (showWeb) 1f else 0f }) {
+            Box(Modifier.fillMaxWidth().then(if (stuck) Modifier.weight(1f, fill = false) else Modifier).height(webH).clipToBounds().clip(RoundedCornerShape(14.dp)).graphicsLayer { alpha = if (showWeb) 1f else 0f }) {
                 AndroidView(
                     factory = { (w.parent as? ViewGroup)?.removeView(w); w },
-                    modifier = Modifier.fillMaxWidth().requiredHeight(560.dp),
+                    modifier = if (stuck) Modifier.fillMaxSize() else Modifier.fillMaxWidth().requiredHeight(560.dp),
                 )
             }
+            if (stuck) { Spacer(Modifier.height(10.dp)); DiagBox(diag) }
         }
     }
 

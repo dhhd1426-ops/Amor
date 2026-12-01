@@ -159,15 +159,25 @@ object PanStore {
     }
     fun needLogin(it: PanItem) = it.share.disk.login == 2 && !loggedIn(it.share.disk)
 
-    /** 去内置浏览器登录；登好了（Cookie 出现）自己关掉浏览器回来。 */
+    /** 这家登录 Cookie 那几项（和 [loggedIn] 认的是同一批），连值一起、排好序；没有是空。 */
+    private fun loginCookie(d: Disk): String {
+        val keys = when (d) { Disk.BAIDU -> listOf("BDUSS"); Disk.P115 -> listOf("UID="); Disk.QUARK, Disk.UC -> listOf("__pus=", "__puus="); else -> return "" }
+        return Pan.cookie(d).split(';').map { c -> c.trim() }.filter { c -> keys.any { k -> c.startsWith(k) } }.sorted().joinToString(";")
+    }
+
+    /**
+     * 去内置浏览器登录；登好了自己关掉浏览器回来。
+     * 登好了 = 登录 Cookie 和进登录页那一刻不一样了。只看「Cookie 在不在」不行：过期的旧 Cookie 还留着，登录页一开就被当成登好了关掉，重登不了。
+     */
     fun login(it: PanItem) {
         val u = it.share.disk.loginUrl ?: return
+        val old = loginCookie(it.share.disk)
         it.waitingLogin = true; InBrowser.open(u)
         scope.launch {
             repeat(600) { _ ->
                 delay(1000)
                 if (InBrowser.url == null) { it.waitingLogin = false; if (it.stage == 2 && it.err?.kind == PanError.Kind.LOGIN) open(it); return@launch }
-                if (it.share.disk.login == 2 && loggedIn(it.share.disk) && it.share.disk in setOf(Disk.BAIDU, Disk.P115, Disk.QUARK, Disk.UC)) {
+                if (it.share.disk.login == 2 && loggedIn(it.share.disk) && loginCookie(it.share.disk) != old && it.share.disk in setOf(Disk.BAIDU, Disk.P115, Disk.QUARK, Disk.UC)) {
                     delay(600); InBrowser.close(); it.waitingLogin = false
                     if (it.stage == 2) open(it)
                     return@launch

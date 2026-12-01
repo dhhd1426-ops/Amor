@@ -43,7 +43,8 @@ private val arrow = Ic("M9.5 6l6 6-6 6")
 private val usageWarning = Color(0xFFE07A6E)
 
 private fun money(currency: String, value: Double): String {
-    val formatted = NumberFormat.getNumberInstance().apply { minimumFractionDigits = 2; maximumFractionDigits = 2 }.format(value)
+    // 不到半分钱的正负零头都当 0：不然 -0.004 会显示成「¥-0.00」
+    val formatted = NumberFormat.getNumberInstance().apply { minimumFractionDigits = 2; maximumFractionDigits = 2 }.format(if (kotlin.math.abs(value) < 0.005) 0.0 else value)
     return (if (currency == "CNY") "¥" else "US\$") + formatted
 }
 
