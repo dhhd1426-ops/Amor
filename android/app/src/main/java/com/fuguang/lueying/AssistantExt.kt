@@ -41,8 +41,6 @@ class AsstExt {
     val presets = mutableStateListOf<PresetMsg>()
     var perConvSys by mutableStateOf(false)
     var perConvInject by mutableStateOf(false)
-    var appendTime by mutableStateOf(false)
-    var iso8601 by mutableStateOf(false)
 
     var autoOrganize by mutableStateOf(true)
     var organizeEvery by mutableStateOf(5)
@@ -108,7 +106,7 @@ object AssistantExt {
         x.think?.let { put("think", it) }
         put("template", x.template)
         put("presets", JSONArray(x.presets.map { JSONObject().put("role", it.role).put("text", it.text) }))
-        put("perConvSys", x.perConvSys).put("perConvInject", x.perConvInject).put("appendTime", x.appendTime).put("iso8601", x.iso8601)
+        put("perConvSys", x.perConvSys).put("perConvInject", x.perConvInject)
         put("autoOrganize", x.autoOrganize).put("organizeEvery", x.organizeEvery)
         put("fullTypes", JSONArray(x.fullTypes.toList())).put("smartMode", x.smartMode).put("writeScope", x.writeScope).put("genSummary", x.genSummary).put("sumEvery", x.sumEvery)
         put("toolsOff", JSONArray(x.toolsOff.toList())).put("allSkills", x.allSkills).put("skills", JSONArray(x.skills.toList()))
@@ -135,7 +133,6 @@ object AssistantExt {
         template = o.optString("template", "{{ message }}")
         o.optJSONArray("presets")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { presets += PresetMsg(it.optString("role", "user"), it.optString("text")) } }
         perConvSys = o.optBoolean("perConvSys"); perConvInject = o.optBoolean("perConvInject")
-        appendTime = o.optBoolean("appendTime"); iso8601 = o.optBoolean("iso8601")
         autoOrganize = o.optBoolean("autoOrganize", true); organizeEvery = o.optInt("organizeEvery", 5).coerceIn(1, 20)
         fullTypes.addAll(strings(o.optJSONArray("fullTypes")).filter { it in MemK.TYPES })
         smartMode = if (o.optString("smartMode") == "perItem") "perItem" else "batched"
@@ -161,16 +158,14 @@ object AssistantExt {
     private val weekday = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     private fun p2(n: Int) = n.toString().padStart(2, '0')
 
-    /** 消息末尾的时间标签：<current_time>EEE yyyy-MM-dd HH:mm:ss</current_time>，或 ISO 8601 带时区。 */
-    fun timeTag(at: Long, iso: Boolean): String {
+    /**
+     * 每条用户消息末尾都带的发送时刻：<current_time>EEE yyyy-MM-dd HH:mm:ss</current_time>（Kelivo 的默认格式，当地时间）。
+     * 标配，没有开关（用户定的）。跟着消息走、发出后不再变，所以不碰 Prompt 缓存；别把时刻写进 system。
+     */
+    fun timeTag(at: Long): String {
         val c = Calendar.getInstance().apply { timeInMillis = at }
         val y = c.get(Calendar.YEAR).toString().padStart(4, '0'); val mo = p2(c.get(Calendar.MONTH) + 1); val d = p2(c.get(Calendar.DAY_OF_MONTH))
         val h = p2(c.get(Calendar.HOUR_OF_DAY)); val mi = p2(c.get(Calendar.MINUTE)); val s = p2(c.get(Calendar.SECOND))
-        if (iso) {
-            val off = TimeZone.getDefault().getOffset(at) / 60000
-            val sign = if (off < 0) "-" else "+"
-            return "<current_time>$y-$mo-${d}T$h:$mi:$s$sign${p2(kotlin.math.abs(off) / 60)}:${p2(kotlin.math.abs(off) % 60)}</current_time>"
-        }
         val dow = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7 // 周一 = 0
         return "<current_time>${weekday[dow]} $y-$mo-$d $h:$mi:$s</current_time>"
     }

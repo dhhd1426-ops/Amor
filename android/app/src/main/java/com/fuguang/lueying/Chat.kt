@@ -401,7 +401,7 @@ class ChatState(val history: ConvStore) {
                     if (m.role == "user") {
                         var t = AssistantExt.applyRegex(ax, m.text, false, AssistantExt.Target.SEND)
                         t = AssistantExt.applyTemplate(ax.template, "user", t, m.at)
-                        if (ax.appendTime) t = t + "\n\n" + AssistantExt.timeTag(m.at, ax.iso8601)
+                        if (m.at > 0) t = t + "\n\n" + AssistantExt.timeTag(m.at)
                         m.copy(text = t)
                     } else if (m.role == "assistant") m.copy(text = AssistantExt.applyRegex(ax, m.text, true, AssistantExt.Target.SEND)) else m
                 }

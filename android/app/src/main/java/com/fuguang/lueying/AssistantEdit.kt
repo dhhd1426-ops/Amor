@@ -203,11 +203,11 @@ private fun PromptPage(p: Persona, x: AsstExt, blur: Dp, sheet: KSheetState) {
                     val add = { p.sys = p.sys.trimEnd() + (if (p.sys.isBlank()) "" else " ") + "{$k}"; Memory.save(); ver++ }
                     if (k.startsWith("cur_")) sheet.open {
                         KSheetTitle("系统提示词中含时间变量")
-                        Txt("你的系统提示词里用了 {$k}。系统提示词每次请求都会重新渲染，含时间变量会让每一轮请求的开头都不同，Prompt 缓存无法命中。建议移除这些变量，改用「追加当前时间」——它把时间放在请求末尾，不影响前缀。", K.ink, 13.5.sp, lineHeight = 21.sp)
+                        Txt("每条消息末尾已经带着发送时刻。再把 {$k} 写进系统提示词，每一轮请求的开头都会不同，Prompt 缓存无法命中。", K.ink, 13.5.sp, lineHeight = 21.sp)
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            KButton("仍然开启", Modifier.weight(1f)) { add(); sheet.close() }
-                            KButton("改用追加时间", Modifier.weight(1f), primary = true) { x.appendTime = true; saveX(); sheet.close() }
+                            KButton("仍然加上", Modifier.weight(1f)) { add(); sheet.close() }
+                            KButton("不加", Modifier.weight(1f), primary = true) { sheet.close() }
                         }
                     } else add()
                 }
@@ -242,8 +242,6 @@ private fun PromptPage(p: Persona, x: AsstExt, blur: Dp, sheet: KSheetState) {
     }
     KCard {
         KRow("独立对话指令注入", sub = "每个对话单独选择指令注入和世界书，默认不选中。") { KSwitch(x.perConvInject) { x.perConvInject = it; saveX() } }
-        KRow("追加当前时间", sub = "在每条用户消息末尾追加发送时刻。时间在请求末尾，不影响 Prompt 缓存。", divider = true) { KSwitch(x.appendTime) { x.appendTime = it; saveX() } }
-        if (x.appendTime) KRow("使用 ISO 8601 格式", sub = "包含时区偏移，例如 2026-08-08T14:30:05+08:00", divider = true) { KSwitch(x.iso8601) { x.iso8601 = it; saveX() } }
     }
 }
 
