@@ -1,0 +1,30 @@
+name: Publish check APK 573
+
+on:
+  push:
+    branches: [release/check-apk-573]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15510505101/zip" > artifact.zip
+          echo "ec9fea0a9834d00fc391859aca89e2ac44371bbbdbc2b2b813b92ee663945986  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-573.apk > fuguang-lueying-573.apk
+          test -s fuguang-lueying-573.apk
+          unzip -tq fuguang-lueying-573.apk
+          gh release create app-build-573 fuguang-lueying-573.apk \
+            --target 0f76ac138b5930c130ec20a882381e97bd8c09a1 --prerelease \
+            --title "浮光掠影 App 第 573 版" \
+            --notes "记忆第二包：用户画像和第七个工具（update_user_profile）、旧版记忆迁移；聊天固定带当前时间，删掉「追加当前时间」开关。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46684349374"
