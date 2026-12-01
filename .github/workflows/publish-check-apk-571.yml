@@ -1,0 +1,30 @@
+name: Publish check APK 571
+
+on:
+  push:
+    branches: [release/check-apk-571]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15457864457/zip" > artifact.zip
+          echo "bdb350b974642e74be95040789b1d079dba290b1596ccbea80aa42825112e69f  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-571.apk > fuguang-lueying-571.apk
+          test -s fuguang-lueying-571.apk
+          unzip -tq fuguang-lueying-571.apk
+          gh release create app-build-571 fuguang-lueying-571.apk \
+            --target e920fe3c43cfb356f44b345cb6bf6f6d55ea57d7 --prerelease \
+            --title "浮光掠影 App 第 571 版" \
+            --notes "记忆页照 Kelivo 最新源码搬（第一包）：四类记忆、全局和助手范围、守门提取去重、会话摘要；「使用旧版记忆」开着时原来那套照旧。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46588530115"
