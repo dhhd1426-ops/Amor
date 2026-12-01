@@ -46,6 +46,12 @@ class AsstExt {
 
     var autoOrganize by mutableStateOf(true)
     var organizeEvery by mutableStateOf(5)
+    /** 照 Kelivo 的记忆页（MemK.kt）：全量注入类型、去重方式（batched 合并 / perItem 逐条）、记忆写入范围、生成会话摘要、摘要更新频率。 */
+    val fullTypes = mutableStateListOf<String>()
+    var smartMode by mutableStateOf("batched")
+    var writeScope by mutableStateOf("alwaysGlobal")
+    var genSummary by mutableStateOf(false)
+    var sumEvery by mutableStateOf(5)
 
     /** 本地工具里关掉的那几样（LocalTools 的 key）。Kelivo 默认不带；这里沿用你原来全开、新加的 6 样默认关。 */
     val toolsOff = mutableStateListOf<String>()
@@ -104,6 +110,7 @@ object AssistantExt {
         put("presets", JSONArray(x.presets.map { JSONObject().put("role", it.role).put("text", it.text) }))
         put("perConvSys", x.perConvSys).put("perConvInject", x.perConvInject).put("appendTime", x.appendTime).put("iso8601", x.iso8601)
         put("autoOrganize", x.autoOrganize).put("organizeEvery", x.organizeEvery)
+        put("fullTypes", JSONArray(x.fullTypes.toList())).put("smartMode", x.smartMode).put("writeScope", x.writeScope).put("genSummary", x.genSummary).put("sumEvery", x.sumEvery)
         put("toolsOff", JSONArray(x.toolsOff.toList())).put("allSkills", x.allSkills).put("skills", JSONArray(x.skills.toList()))
         put("mcpPerConv", x.mcpPerConv)
         x.mcpIds?.let { put("mcpIds", JSONArray(it)) }
@@ -130,6 +137,10 @@ object AssistantExt {
         perConvSys = o.optBoolean("perConvSys"); perConvInject = o.optBoolean("perConvInject")
         appendTime = o.optBoolean("appendTime"); iso8601 = o.optBoolean("iso8601")
         autoOrganize = o.optBoolean("autoOrganize", true); organizeEvery = o.optInt("organizeEvery", 5).coerceIn(1, 20)
+        fullTypes.addAll(strings(o.optJSONArray("fullTypes")).filter { it in MemK.TYPES })
+        smartMode = if (o.optString("smartMode") == "perItem") "perItem" else "batched"
+        writeScope = o.optString("writeScope").let { if (it == "alwaysAssistant" || it == "toolDefaultGlobal" || it == "toolDefaultAssistant") it else "alwaysGlobal" }
+        genSummary = o.optBoolean("genSummary"); sumEvery = o.optInt("sumEvery", 5).coerceAtLeast(1)
         toolsOff.addAll(strings(o.optJSONArray("toolsOff"))); allSkills = o.optBoolean("allSkills", true); skills.addAll(strings(o.optJSONArray("skills")))
         mcpPerConv = o.optBoolean("mcpPerConv")
         mcpIds = o.optJSONArray("mcpIds")?.let { strings(it) }

@@ -64,7 +64,8 @@ internal fun ColumnScope.AssistantEditScreen(store: AssistantStore, p: Persona, 
                 when (page) {
                     0 -> BasicPage(store, p, x, blur, sheet, nav)
                     1 -> PromptPage(p, x, blur, sheet)
-                    2 -> MemoryPage(p, x, nav, sheet)
+                    // 记忆页照 Kelivo 最新源码（MemKUi.kt）；「使用旧版记忆」开着时还是原来那一页
+                    2 -> if (MemK.legacy) MemoryPage(p, x, nav, sheet) else MemKPage(p, x, nav, sheet)
                     3 -> ToolsPage(x)
                     4 -> SkillsTabPage(p, x, nav)
                     5 -> McpTabPage(x, nav)
@@ -75,6 +76,8 @@ internal fun ColumnScope.AssistantEditScreen(store: AssistantStore, p: Persona, 
             }
         }
         MemUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        MkUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        MkTipLayer()
         KSheetHost(sheet)
     }
 }
@@ -280,7 +283,7 @@ private fun MemoryPage(p: Persona, x: AsstExt, nav: MineNav, sheet: KSheetState)
             }
         }
     }
-    KCard { KRow("记忆", KI.book, "记忆模式、模型与提示词", onClick = { nav.screen = "memmodel" }) }
+    KCard { KRow("记忆", KI.book, "记忆模式、模型与提示词", onClick = { nav.screen = "memset" }) }
     KCard {
         KRow("使用长期记忆", KI.book, "把已保存的记忆注入对话，并允许此助手写入新记忆") { KSwitch(p.noteOn) { p.noteOn = it; Memory.save() } }
         KRow("自动整理记忆", KI.sparkle, "对话后自动运行记忆管线", enabled = p.noteOn, divider = true) { KSwitch(x.autoOrganize) { x.autoOrganize = it; saveX() } }

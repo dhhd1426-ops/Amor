@@ -25,7 +25,9 @@ object Prompt {
         sb.append("以前的聊天里，你要是叫过别的名字、或者说过自己还没有名字，那都是过去的事，现在你就叫").append(p.name).append("。")
         sb.append("\n\n").append(Memory.fill(p.sys.trim().ifEmpty { Memory.DEFAULT_SYS }, p, model))
         // 第 345 版：只带目录（每条一个标题），常驻的带正文；要细节她自己翻（Memory.READ），只在相关时翻
-        if (p.noteOn) MemTree.catalog(p).takeIf { it.isNotBlank() }?.let { cat ->
+        // 记忆照 Kelivo（MemK.kt）：记忆规则 + 四类快照；「使用旧版记忆」开着才走下面原来的目录
+        if (p.noteOn && !MemK.legacy) sb.append("\n\n").append(MemK.system(p))
+        if (p.noteOn && MemK.legacy) MemTree.catalog(p).takeIf { it.isNotBlank() }?.let { cat ->
             sb.append("\n\n你记得的事，这里是目录（方括号里是编号）：\n").append(cat)
             sb.append("\n\n「一直记着」那组的正文都在上面，做相关的事时照着做，不用翻。聊过的事只有标题：${who}说的话和某件直接有关时，才用 ${Memory.READ} 翻那条的正文；翻到了，只用和他这句话有关的内容，不要顺带讲别的记忆，也不要主动提起以前的事。常驻的那几句每句话都照着做。")
         }

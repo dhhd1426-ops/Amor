@@ -350,7 +350,7 @@ class ChatState(val history: ConvStore) {
                 val videoRefs = MotionTools.references(history)
                 val motionReviewer = AttachLook.helper(store)?.let { (id, name) -> ArtworkJob.Model(provider(id), store.config(id), name, store.effort(id, name)) }
                 val motion = MotionTools.Session(videoRefs, Attach.vision(p.id, store.activeModel), motionReviewer)
-                val specs = listOf(Steps.spec) + (if (who.noteOn) Memory.toolSpecs else emptyList()) +
+                val specs = listOf(Steps.spec) + (if (!who.noteOn) emptyList() else if (MemK.legacy) Memory.toolSpecs else MemK.specs(AssistantExt.of(who))) +
                     (if (on("works")) Works.specs.filter { it.name != Works.MAKE } + WorkJobs.spec + WorkJobs.statusSpec + WorkJobs.stopSpec + WorkJobs.resumeSpec else emptyList()) +
                     (if (on("file")) listOf(SentFiles.spec) else emptyList()) + (if (on("pic")) listOf(SentPics.spec) else emptyList()) +
                     (if (on("pact")) Pacts.specs else emptyList()) + (if (on("worldbook")) listOf(WbTools.spec) else emptyList()) + (if (on("material")) Materials.specs else emptyList()) + (if (on("video")) VideoParse.specs else emptyList()) +
@@ -364,7 +364,7 @@ class ChatState(val history: ConvStore) {
                 fun photos(): List<java.io.File> = history.filter { it.role == "user" }.flatMap { it.files }.filter { Attach.isImage(it) }.reversed().map { Attach.file(it) }
                 val extra = buildString {
                     append("\n\n你手边还有这些东西，需要时再用，不需要就不用：")
-                    if (who.noteOn) append("\n").append(Memory.toolRule())
+                    if (who.noteOn && MemK.legacy) append("\n").append(Memory.toolRule())
                     append(Steps.note(cur))
                     if (on("works")) append("\n").append(Works.system(Memory.userCall, history, who.id))
                     if (on("works")) append(WorkJobs.brief(cur, history.flatMap { it.works }))
@@ -435,6 +435,7 @@ class ChatState(val history: ConvStore) {
                                 if (!r.failed && idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = Steps.encode(a))
                             }
                             else if (n == Memory.REMEMBER || n == Memory.FORGET || n == Memory.READ) Memory.runTool(who, n, a, cur.orEmpty(), convTitle0)
+                            else if (MemK.isTool(n)) MemK.runTool(who, n, a)
                             else if (n == Fold.LOOK) Fold.look(store0, cur, a)
                             else if (n == Recall.TOOL) Recall.run(store0, cur, a.optString("query"))
                             else if (n == Recall.OPEN) Recall.open(store0, a)
@@ -530,7 +531,9 @@ class ChatState(val history: ConvStore) {
                     val title = this@ChatState.history.get(convId)?.title ?: firstSentence(question, 18)
                     // 助理设置 › 记忆：自动整理记忆关着就不回看；整理频率 = 攒够几轮就马上回看（照 Kelivo）
                     val mx = AssistantExt.of(who)
-                    if (mx.autoOrganize) Reflect.later(cid, messages.toList(), mx.organizeEvery) { w -> Reflect.run(who, w, cid, title) }
+                    // 照 Kelivo 的记忆（MemK.kt）：守门 → 提取 → 去重，外加会话摘要；「使用旧版记忆」开着才走原来的回想
+                    if (!MemK.legacy) MemK.after(who, this@ChatState.history, cid, messages.toList())
+                    else if (mx.autoOrganize) Reflect.later(cid, messages.toList(), mx.organizeEvery) { w -> Reflect.run(who, w, cid, title) }
                     // 前情：这轮发出去的快到窗口的 75% 了，后台整理（供应商回了用量就按它，顺手校准估算）
                     val real = ChatApi.firstInput
                     if (real > 0) CtxWin.calibrate(p.id, model0, real, sentEst)

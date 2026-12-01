@@ -127,7 +127,7 @@ class MineNav {
             screen == "search" || screen == "skills" || screen == "gallery" || screen == "gpt" -> "features"
             screen.startsWith("skills/") -> "skills"
             screen.startsWith("letter/") -> letterFrom.ifEmpty { "memories" }.also { letterFrom = "" }
-            screen == "memories" -> "persona"
+            screen == "memories" || screen == "memset" -> "persona"
             screen == "memmodel" -> if (persona.isNotEmpty() && Memory.get(persona) != null) "memories" else "mine"
             screen == "memprompt" -> "memmodel"
             screen == "memcatalog" -> "memories"
@@ -166,6 +166,7 @@ internal fun ColumnScope.MineSub(store: AssistantStore, screen: String, compact:
         screen == "memcatalog" -> { val p = Memory.get(nav.persona); if (p != null) MemCatalogScreen(p, compact, blur, nav) else LaunchedEffect(screen) { nav.back() } }
         screen == "fold" -> FoldScreen(store, compact, blur, nav)
         screen == "memmodel" -> MemModelScreen(store, compact, blur, nav)
+        screen == "memset" -> MemSetScreen(store, compact, nav)
         screen == "memprompt" -> MemPromptScreen(compact, blur, nav)
         else -> AssistantScreen(compact, blur, nav)
     }

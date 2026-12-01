@@ -295,8 +295,16 @@ class KSheetState {
     var shown by mutableStateOf(false)
     /** true = 内容自己管边距和滚动（选择模型那两页），弹层不再套一层滚动。 */
     var bare by mutableStateOf(false)
-    fun open(c: @Composable ColumnScope.() -> Unit) { content = c; bare = false; shown = true }
-    fun openBare(c: @Composable ColumnScope.() -> Unit) { content = c; bare = true; shown = true }
+    /**
+     * true = 照 Kelivo 原版弹层的样子（Flutter showModalBottomSheet，录屏逐帧量过）：升起 250ms、收回 200ms、遮罩 54%、
+     * 上圆角 16、底色比卡片暗一档、最宽 640；内容自己管边距。记忆页的弹层用它（MemKUi.kt）。
+     */
+    var kelivo by mutableStateOf(false)
+    /** 顶上那根把手画不画（Kelivo 的选项单没有把手）。 */
+    var handle by mutableStateOf(true)
+    fun open(c: @Composable ColumnScope.() -> Unit) { content = c; bare = false; kelivo = false; handle = true; shown = true }
+    fun openBare(c: @Composable ColumnScope.() -> Unit) { content = c; bare = true; kelivo = false; handle = true; shown = true }
+    fun openK(handle: Boolean = true, c: @Composable ColumnScope.() -> Unit) { content = c; bare = true; kelivo = true; this.handle = handle; shown = true }
     fun close() { shown = false }
 }
 
@@ -325,7 +333,11 @@ fun SheetLayerHost() {
 
 @Composable
 private fun RootSheet(s: KSheetState) {
-    val t by animateFloatAsState(if (s.shown) 1f else 0f, if (s.shown) tween(340, easing = K.decel) else tween(220, easing = K.accel), label = "ksheet",
+    val t by animateFloatAsState(
+        if (s.shown) 1f else 0f,
+        if (s.kelivo) (if (s.shown) tween(250, easing = CubicBezierEasing(0f, 0f, .2f, 1f)) else tween(200, easing = CubicBezierEasing(.8f, 0f, 1f, 1f)))
+        else if (s.shown) tween(340, easing = K.decel) else tween(220, easing = K.accel),
+        label = "ksheet",
         finishedListener = { if (!s.shown) s.content = null })
     // 关弹层时先收键盘、清焦点，键盘和弹层一起退场，不会弹层先落、键盘后掉造成页面跳一下
     val focus = LocalFocusManager.current
@@ -342,31 +354,31 @@ private fun RootSheet(s: KSheetState) {
     var drag by remember { mutableFloatStateOf(0f) }
     var h by remember { mutableFloatStateOf(0f) }
     val d = LocalDensity.current
-    val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    val shape = if (s.kelivo) RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = t }.background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures { s.close() } })
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = t }.background(if (s.kelivo) Color(0x8A000000) else Color(0x99000000)).pointerInput(Unit) { detectTapGestures { s.close() } })
         // edge-to-edge 下 adjustResize 不生效：用 ime 内边距把弹层托在键盘上方，跟着键盘动画逐帧走；
         // 可用高度随之缩小，弹层内容滚动，获得焦点的输入框由 Compose 自动滚进可见区域。
         Box(Modifier.matchParentSize().windowInsetsPadding(WindowInsets.statusBars).imePadding()) {
             Column(
-                Modifier.align(Alignment.BottomCenter).widthIn(max = 720.dp).fillMaxWidth().fillMaxHeight(.9f).wrapContentHeight(Alignment.Bottom)
+                Modifier.align(Alignment.BottomCenter).widthIn(max = if (s.kelivo) 640.dp else 720.dp).fillMaxWidth().fillMaxHeight(.9f).wrapContentHeight(Alignment.Bottom)
                     .onSizeChanged { h = it.height.toFloat() }
                     .graphicsLayer { translationY = (1f - t) * (h + 40f) + drag }
-                    .clip(shape).background(K.card)
+                    .clip(shape).background(if (s.kelivo) MK.sheet else K.card)
                     .pointerInput(Unit) { detectTapGestures { } }
                     // 底色铺到屏幕底边，内容让开导航条
                     .navigationBarsPadding(),
             ) {
                 Box(
-                    Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp).pointerInput(Unit) {
+                    Modifier.fillMaxWidth().padding(top = if (s.handle) 10.dp else 5.dp, bottom = if (s.handle) 12.dp else 5.dp).pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onDragEnd = { if (drag > with(d) { 80.dp.toPx() } || drag > h * .28f) s.close(); drag = 0f },
                             onDragCancel = { drag = 0f },
                         ) { _, dy -> drag = (drag + dy).coerceAtLeast(0f) }
                     },
                     contentAlignment = Alignment.Center,
-                ) { Box(Modifier.size(40.dp, 4.dp).clip(RoundedCornerShape(50)).background(K.ink.copy(alpha = .2f))) }
-                if (s.bare) Column(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = 10.dp)) { c() }
+                ) { Box(Modifier.size(40.dp, 4.dp).clip(RoundedCornerShape(50)).background(K.ink.copy(alpha = if (s.handle) .2f else 0f))) }
+                if (s.bare) Column(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = if (s.kelivo) 0.dp else 10.dp)) { c() }
                 else Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) { c() }
             }
         }

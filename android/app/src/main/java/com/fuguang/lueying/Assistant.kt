@@ -702,7 +702,7 @@ object ChatApi {
     /** 能一起并发着做的工具（只读、不问人）。 */
     internal fun isReadOnly(name: String) = name in READ_ONLY || name == "get_work_status"
 
-    private val READ_ONLY = setOf(Fold.LOOK, Memory.READ, Skills.OPEN, Skills.FIND, WebSearch.TOOL, Recall.TOOL, Works.READ, Materials.OPEN, Materials.LOOK, VideoParse.TOOL, PanTools.OPEN, ClockTools.NEXT, ClockTools.LIST)
+    private val READ_ONLY = setOf(Fold.LOOK, Memory.READ, MemK.READ, MemK.SEARCH, Skills.OPEN, Skills.FIND, WebSearch.TOOL, Recall.TOOL, Works.READ, Materials.OPEN, Materials.LOOK, VideoParse.TOOL, PanTools.OPEN, ClockTools.NEXT, ClockTools.LIST)
 
     private fun args(call: Call) = runCatching { JSONObject(call.args.toString().ifBlank { "{}" }) }.getOrDefault(JSONObject())
 

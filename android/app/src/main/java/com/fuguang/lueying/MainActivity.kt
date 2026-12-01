@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
         Injections.init(prefs); ConvSkills.init(prefs); CtxCut.init(prefs)
         LocalTools.init(this)
         MemModel.init(prefs)
+        MemK.init(prefs)
         FoldModel.init(prefs); CtxWin.init(prefs)
         ArchivedTeamWorks.load(prefs)
         Mcp.init(this, prefs)

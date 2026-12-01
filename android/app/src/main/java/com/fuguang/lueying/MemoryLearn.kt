@@ -160,7 +160,8 @@ $OPS
      */
     fun daily(p: Persona) {
         val today = MemTree.dayKey(System.currentTimeMillis())
-        if (!p.noteOn || p.tidyDay == today || p.id in tidying) return
+        // 旧版记忆才有每天整理；照 Kelivo 的那套（MemK.kt）不按天收拢
+        if (!MemK.legacy || !p.noteOn || p.tidyDay == today || p.id in tidying) return
         // 理完才标「今天理过」；中途失败的，今天之后发消息再试，一天最多 3 次（第 357 版）
         val key = p.id + today
         val n = tries[key] ?: 0
