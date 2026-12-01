@@ -1,0 +1,30 @@
+name: Publish check APK 570
+
+on:
+  push:
+    branches: [release/check-apk-570]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15439263240/zip" > artifact.zip
+          echo "a1e2ea655b2d22424fdbd778fc376c4c7477f18a824bca00d0327aaac67b162c  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-570.apk > fuguang-lueying-570.apk
+          test -s fuguang-lueying-570.apk
+          unzip -tq fuguang-lueying-570.apk
+          gh release create app-build-570 fuguang-lueying-570.apk \
+            --target 10108727219d684961740bc0025248e463e50b49 --prerelease \
+            --title "浮光掠影 App 第 570 版" \
+            --notes "换助理只留一种：点侧栏名字，左边滑出助理栏，点空白收回；删掉主题页里的「换助理的方式」。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46546384930"
