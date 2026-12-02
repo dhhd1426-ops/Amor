@@ -1,0 +1,30 @@
+name: Publish check APK 574
+
+on:
+  push:
+    branches: [release/check-apk-574]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15556611237/zip" > artifact.zip
+          echo "0ead8daee8ed6bc5d9a436eb0e2f5612b932f8dc49781464a64f1a088202c951  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-574.apk > fuguang-lueying-574.apk
+          test -s fuguang-lueying-574.apk
+          unzip -tq fuguang-lueying-574.apk
+          gh release create app-build-574 fuguang-lueying-574.apk \
+            --target 5eebcd7797c7ba3e38ae532870205829090be343 --prerelease \
+            --title "浮光掠影 App 第 574 版" \
+            --notes "壁纸不再因为装新版被换成自带渲染器：官方引擎的记号留着时，问系统记的退出原因，只有原生崩溃才算引擎崩；以前记下的「崩过」作废；长按场景壁纸的诊断框多一段最近几次退出原因。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46778308210"
