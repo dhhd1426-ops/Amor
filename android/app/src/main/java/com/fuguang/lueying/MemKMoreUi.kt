@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -305,12 +304,18 @@ internal fun ColumnScope.MemLegacyScreen(compact: Boolean, nav: MineNav) {
         }
     }
     // 导出好了、没有可导入的：底下浮一句话，2.6 秒自己收；导入成功走撤销条
-    AnimatedVisibility(note.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp), enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
-        var last by remember { mutableStateOf(note) }
-        if (note.isNotEmpty()) last = note
-        Txt(last, K.ink, 14.sp, Modifier.clip(RoundedCornerShape(50)).background(K.pill).padding(horizontal = 18.dp, vertical = 11.dp), maxLines = 2)
-    }
+    LegacyNote(note, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     MkUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+    }
+}
+
+/** 底下浮的那句话。单独一个函数：在 Box 里直接写 AnimatedVisibility 会撞上 ColumnScope 的那个同名扩展，编不过。 */
+@Composable
+private fun LegacyNote(note: String, modifier: Modifier) {
+    var last by remember { mutableStateOf(note) }
+    if (note.isNotEmpty()) last = note
+    AnimatedVisibility(note.isNotEmpty(), modifier, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+        Txt(last, K.ink, 14.sp, Modifier.clip(RoundedCornerShape(50)).background(K.pill).padding(horizontal = 18.dp, vertical = 11.dp), maxLines = 2)
     }
 }
 
