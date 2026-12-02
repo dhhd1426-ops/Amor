@@ -1,0 +1,30 @@
+name: Publish check APK 581
+
+on:
+  push:
+    branches: [release/check-apk-581]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15627560099/zip" > artifact.zip
+          echo "08a7057e4e98cc855e51198b26ee4d4f29c4ca6090a3402ad505841b1c83b97c  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-581.apk > fuguang-lueying-581.apk
+          test -s fuguang-lueying-581.apk
+          unzip -tq fuguang-lueying-581.apk
+          gh release create app-build-581 fuguang-lueying-581.apk \
+            --target 144bf76dcf26fc52175bb8586e93bea7f602bfd1 --prerelease \
+            --title "浮光掠影 App 第 581 版" \
+            --notes "聊天页底部渐隐：对话垫到输入胶囊身后，不再被平切。助理申请后可以动别的助理的记忆：改一条、换一整套、换回原来的；换整套时原来那套原样收着，记忆页顶上一行能换回。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46917148712"
