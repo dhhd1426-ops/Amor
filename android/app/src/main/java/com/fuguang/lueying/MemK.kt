@@ -853,12 +853,13 @@ object MemK {
     /**
      * 每轮回答完调一次（Chat.kt）：自动整理开着就看攒没攒够轮数；会话摘要开着就看要不要更新。都在后台，失败不打扰聊天。
      */
-    fun after(p: Persona, store: ConvStore, conv: String, msgs: List<ChatMsg>) {
+    fun after(p: Persona, store: ConvStore, conv: String, msgs: List<ChatMsg>, guest: Boolean = false) {
         if (conv.isEmpty()) return
         val x = AssistantExt.of(p)
         scope.launch {
-            if (p.noteOn && x.autoOrganize) runCatching { organize(p, conv, msgs, false) }
-            if (p.memOn && x.genSummary) runCatching { summarize(p, store, conv, msgs) }
+            // 群聊里被拉进来的那位（Groups.kt）：整理进度按「对话 + 她」另记，各记各的；会话摘要是这段对话的，只由它自己的那位写
+            if (p.noteOn && x.autoOrganize) runCatching { organize(p, if (guest) "$conv#${p.id}" else conv, msgs, false) }
+            if (!guest && p.memOn && x.genSummary) runCatching { summarize(p, store, conv, msgs) }
         }
     }
 

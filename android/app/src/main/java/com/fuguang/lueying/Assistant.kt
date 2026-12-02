@@ -360,7 +360,8 @@ data class ChatMsg(val role: String, val text: String, val think: String = "", v
     /** 想了多久（毫秒）；旧记录是 0。 */ val thinkMs: Long = 0,
     /** 这一轮之后她记下的做事经验（Mem.id，Lessons.kt）；回复下面多一行「记住了一件事」。 */ val lesson: String = "",
     /** 她按约定主动来找你说的这句（Pacts.kt）：约定的名字；回复上面一行小字「早报 · 按约定」。 */ val pact: String = "",
-    /** Durable partial reply; never treated as a successfully finished turn. */ val interrupted: Boolean = false)
+    /** Durable partial reply; never treated as a successfully finished turn. */ val interrupted: Boolean = false,
+    /** 群聊里这条是谁说的（Persona.id，Groups.kt）；空的 = 这段对话自己的那位。 */ val by: String = "")
 
 /** 把思考原文切成段：按空行分；只有一段时按句号分成几小段。 */
 fun thinkSegments(raw: String): List<String> {

@@ -64,9 +64,10 @@ internal object SideIcons {
     val artifacts = Ic("M13 5l6 1 1 1-1 10-1 1-3-.5M4 9l7-1 1.5 1 1 10-1 1.5-7 1-1.5-1-1-10Z")
 }
 
-/** 这段对话的图标：项目里的是项目图标，做过作品是作品图标，其余是圆气泡（置顶的也是，靠分组标题区分）。 */
+/** 这段对话的图标：项目里的是项目图标，群聊是两个人（Groups.kt），做过作品是作品图标，其余是圆气泡（置顶的也是，靠分组标题区分）。 */
 internal fun convIcon(c: Conv): Ic = when {
     Projects.of(c.id) != null -> ProjIcons.proj
+    Groups.isGroup(c) -> GroupIcons.group
     c.msgs.any { it.works.isNotEmpty() } -> SideIcons.work
     else -> SideIcons.chat
 }

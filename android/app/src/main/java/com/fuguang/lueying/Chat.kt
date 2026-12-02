@@ -175,12 +175,19 @@ class ChatState(val history: ConvStore) {
     private var userStopped = false
     /** 是不是手上正看着的这段；切走后在后台写完（Chats.kt）。 */
     var onScreen = true
+    /** 群聊（Groups.kt）：这一轮正在说话的是谁（Persona.id）；单聊时就是这段对话自己的那位。 */
+    var turnWho by mutableStateOf("")
+    /** 群聊：这一轮后面还排着谁（按进群先后）。出错时留着，「重试」后接着轮；点停止、开新一轮时清掉。 */
+    private val roster = ArrayDeque<String>()
+    /** 群聊这一轮出的岔子，给诊断框看（GroupUi.kt 的 GroupDiag）；没出岔子是空的。 */
+    var turnDiag by mutableStateOf("")
 
     fun reset() {
         job?.cancel(); job = null
         messages.clear(); queue.clear(); partial = ""; shown = 0f; busy = false; thinking = false; thinkText = ""; error = null; needsSetup = false
         convId = null
         project = null
+        roster.clear(); turnWho = ""; turnDiag = ""
     }
 
     /** 打开记录里的一段对话。 */
@@ -244,55 +251,96 @@ class ChatState(val history: ConvStore) {
         Reflect.daily(Memory.active)
         persist()
         sent++
-        ask(store)
+        begin(store)
         return messages.lastIndex
     }
 
     /** 让 Amor 对最后一个问题重新回答。 */
     fun regenerate(scope: CoroutineScope, store: AssistantStore) {
         if (busy) return
+        // 群聊里只重答最后这一条，还是她来说（她已经不在群里了就照单聊的规矩）
+        val again = messages.lastOrNull()?.takeIf { it.role == "assistant" && Groups.multi(convId) }?.let { member(GroupTalk.speaker(it, convHost())) }
         if (messages.lastOrNull()?.role == "assistant") messages.removeAt(messages.lastIndex)
-        if (messages.lastOrNull()?.role != "user") return
+        if (again == null && messages.lastOrNull()?.role != "user") return
         error = null; needsSetup = false
         slips += Lessons.REDO
         persist()
-        ask(store)
+        if (again != null) { roster.clear(); ask(store, again) } else begin(store)
     }
 
     /** 上一次出错时，用同样的对话再问一次。 */
     fun retry(scope: CoroutineScope, store: AssistantStore) {
         if (busy) return
         val last = messages.lastOrNull() ?: return
-        if (last.role != "user" && !last.interrupted) return
+        // 群聊：写到一半断掉的那位接着写；这一轮是谁出的错就还是她来（后面排着的照旧接着轮）
+        val again = when {
+            !Groups.multi(convId) -> null
+            last.role == "assistant" && last.interrupted -> member(GroupTalk.speaker(last, convHost()))
+            error != null && turnWho.isNotEmpty() -> member(turnWho)
+            else -> null
+        }
+        if (again == null && last.role != "user" && !last.interrupted) return
         error = null; needsSetup = false
-        ask(store)
+        if (again != null) ask(store, again) else begin(store)
     }
 
-    private fun ask(store: AssistantStore) {
+    /** 这段对话自己的那位（Conv.who）；还没存过就是现在选着的这位。 */
+    private fun convHost(): String = history.get(convId)?.who?.ifEmpty { null } ?: Memory.activeId
+
+    /** 现在还在这段对话里的这位助理；不在了（被请出去、被删了）是 null。 */
+    private fun member(id: String): Persona? = Groups.members(history.get(convId)).firstOrNull { it.id == id }
+
+    /** 开始一轮。单聊：她回。群聊：话里叫到谁谁回，谁也没叫就每位按进群先后各回一句（GroupTalk）。 */
+    private fun begin(store: AssistantStore) {
+        roster.clear()
+        val ms = Groups.members(history.get(convId))
+        if (ms.size < 2) { ask(store, Memory.active); return }
+        val ids = GroupTalk.speakers(messages.lastOrNull { it.role == "user" }?.text.orEmpty(), ms.map { it.id to it.name })
+        roster.addAll(ids.drop(1))
+        ask(store, ms.firstOrNull { it.id == ids.firstOrNull() } ?: ms.first())
+    }
+
+    /** 群聊的诊断：轮到谁、她用的哪家哪个模型、卡在哪一步、完整报错、群里有谁、后面还排着谁。 */
+    private fun groupDiag(who: Persona, provider: String, model: String, step: String, err: String): String {
+        val ms = Groups.members(history.get(convId))
+        return "群聊 · 轮到「${who.name}」时出错\n哪一步：$step\n完整报错：$err\n她用的模型：$provider · ${model.ifBlank { "（没选）" }}" +
+            "\n群里：${ms.joinToString("、") { it.name }}\n后面还排着：${roster.mapNotNull { id -> ms.firstOrNull { it.id == id }?.name }.joinToString("、").ifEmpty { "没有了" }}"
+    }
+
+    private fun ask(store: AssistantStore, who: Persona) {
         val scope = ReplyRuntime.scope
-        val p = provider(store.activeProvider)
-        val c = store.config(store.activeProvider)
-        if (!c.configured || store.activeModel.isBlank()) {
+        // 群里别的助理：她设了自己的默认聊天模型就用她的，没设就跟着现在这个
+        val own = if (who.id == Memory.activeId) null else AssistantExt.of(who).chatModel?.split("|", limit = 2)?.takeIf { it.size == 2 && PROVIDERS.any { x -> x.id == it[0] } }
+        val pid0 = own?.get(0) ?: store.activeProvider
+        val model0 = own?.get(1) ?: store.activeModel
+        val p = provider(pid0)
+        val c = store.config(pid0)
+        turnWho = who.id; turnDiag = ""
+        if (!c.configured || model0.isBlank()) {
             needsSetup = true
             error = "还没设置好 ${c.name} 的密钥或模型"
+            if (Groups.multi(convId)) turnDiag = groupDiag(who, c.name, model0, "还没发出去", "这家没填密钥，或者没选模型")
             return
         }
-        busy = true; thinking = false; thinkText = ""; partial = ""; shown = 0f; streamDone = false; landed = -1; turnPid = store.activeProvider; thinkAt = 0L; thinkEnd = 0L
+        busy = true; thinking = false; thinkText = ""; partial = ""; shown = 0f; streamDone = false; landed = -1; turnPid = pid0; thinkAt = 0L; thinkEnd = 0L
         pendingImgs.clear(); pendingWorks.clear(); pendingWorkAt.clear(); workDraft = null; pendingClips.clear(); liveSteps.clear(); happened.clear()
-        val who = Memory.active
         userStopped = false
+        // 群聊：这段对话有过别人，每条回复就记上是谁说的；她读到的对话里，别人的话换成「名字：……」
+        val hostId = convHost()
+        val grouped = Groups.multi(convId)
         replyAt = System.currentTimeMillis()
         checkpointKey = ""
         val previous = messages.toList()
-        val history = if (previous.lastOrNull()?.interrupted == true) previous + ChatMsg("user",
+        // 接着写只对她自己断掉的那条说（群聊里断的是别人的，就照常回她的）
+        val history = if (previous.lastOrNull()?.let { it.interrupted && (!grouped || GroupTalk.speaker(it, hostId) == who.id) } == true) previous + ChatMsg("user",
             "上一条回答因连接中断未完成，请接着已有内容继续，不要重复前文。已完成的工具操作不要重做；需要操作时先确认当前结果。") else previous
         // 做事经验：按这一轮要做的事想起几条，时间线上记一步「想起上次」
-        val pv = store.activeProvider + "|" + store.activeModel.trim().lowercase()
+        val pv = pid0 + "|" + model0.trim().lowercase()
         shownLessons = Lessons.pick(who, history, pv)
         if (shownLessons.isNotEmpty()) liveSteps.add(ToolStep(0, Lessons.STEP, "想起上次", shownLessons.joinToString("；") { it.text }, done = true))
         if (history.lastOrNull()?.files?.any { Attach.isImage(it) } == true) happened += "photo"
         // 思考档位照 Claude App：选哪档就原样发哪档（每个型号各记各的），App 不替模型猜
-        val effort = store.effort()
+        val effort = store.effort(pid0, model0)
         ChatApi.temperature = if (who.tempOn) who.temp else null
         ChatApi.topP = if (who.topOn) who.top else null
         // 助理设置（Kelivo）：最大 Token 数、自定义请求、工具开关、提示词模板、世界书……
@@ -303,7 +351,6 @@ class ChatState(val history: ConvStore) {
         val mine = history.lastOrNull { it.role == "user" }?.text
         val live = Notify.startLive(convId, this@ChatState.history, mine)
         ReplyRuntime.note("turn_started")
-        val model0 = store.activeModel
         job = scope.launch {
             val checkpoints = launch {
                 while (true) {
@@ -316,7 +363,7 @@ class ChatState(val history: ConvStore) {
             var tooLong = false
             try {
                 // 她看不了图：先请能看图的帮她看一眼（AttachLook.kt），时间线上记一步
-                if (!Attach.vision(p.id, store.activeModel)) {
+                if (!Attach.vision(p.id, model0)) {
                     val pics = history.filter { it.role == "user" && it.files.isNotEmpty() }.takeLast(2).flatMap { it.files }.filter { Attach.isImage(it) && AttachLook.seen(it) == null }
                     if (pics.isNotEmpty()) {
                         val idx = liveSteps.size
@@ -327,7 +374,8 @@ class ChatState(val history: ConvStore) {
                     }
                 }
                 // 开着跨聊天回忆：给一个翻以前聊天的工具
-                val recall = who.memOn
+                // 翻以前的聊天按现在选着的助理翻（Recall.kt 的 store.of()）：群里被拉进来的那位翻到的会是别人的聊天，先不给她
+                val recall = who.memOn && who.id == hostId
                 val store0 = this@ChatState.history
                 val cur = convId
                 // 勾着的小说世界书（子助理读成的）：查原文的工具
@@ -344,12 +392,12 @@ class ChatState(val history: ConvStore) {
                 fun on(k: String) = LocalTools.on(ax, k)
                 val mcp = Mcp.specs.filter { s -> ax.mcpIds?.let { ids -> s.name.substringBefore("__") in ids } ?: true }
                 // 开着千问自带搜索：她自己会查，App 的 web_search 这一轮不给（免得查两遍）
-                val native = store.search()
+                val native = store.search(pid0, model0)
                 val web = WebSearch.usable && !native && on("search")
                 val skills = Skills.specs()
                 val videoRefs = MotionTools.references(history)
                 val motionReviewer = AttachLook.helper(store)?.let { (id, name) -> ArtworkJob.Model(provider(id), store.config(id), name, store.effort(id, name)) }
-                val motion = MotionTools.Session(videoRefs, Attach.vision(p.id, store.activeModel), motionReviewer)
+                val motion = MotionTools.Session(videoRefs, Attach.vision(p.id, model0), motionReviewer)
                 val specs = listOf(Steps.spec) + (if (!who.noteOn) emptyList() else if (MemK.legacy) Memory.toolSpecs else MemK.specs(AssistantExt.of(who))) +
                     (if (on("works")) Works.specs.filter { it.name != Works.MAKE } + WorkJobs.spec + WorkJobs.statusSpec + WorkJobs.stopSpec + WorkJobs.resumeSpec else emptyList()) +
                     (if (on("file")) listOf(SentFiles.spec) else emptyList()) + (if (on("pic")) listOf(SentPics.spec) else emptyList()) +
@@ -393,7 +441,15 @@ class ChatState(val history: ConvStore) {
                 val stepNudge = Steps.Nudge()
                 var searchedOnce = false
                 // 项目里的对话：自定义指令和文字资料接在最后（每轮一样，能缓存）
-                val sysBase = AssistantExt.fillVars(Prompt.system(who, model0), AssistantExt.placeholders(who, model0, null)) + Projects.system(this@ChatState.project ?: Projects.of(cur)) + (if (Talk.open) Talk.RULE else "") +
+                // 群聊：告诉她还有谁在、别人的话在对话里长什么样（每轮一样，能缓存）
+                val here = Groups.members(conv0)
+                val groupNote = if (!grouped) "" else GroupTalk.system(
+                    Memory.userCall,
+                    here.filter { it.id != who.id }.map { it.name.trim() }.filter { it.isNotEmpty() },
+                    history.filter { it.role == "assistant" }.map { GroupTalk.speaker(it, hostId) }.distinct()
+                        .filter { id -> id != who.id && here.none { it.id == id } }.map { Groups.nameOf(it, cur) }.filter { it.isNotEmpty() },
+                )
+                val sysBase = AssistantExt.fillVars(Prompt.system(who, model0), AssistantExt.placeholders(who, model0, null)) + Projects.system(this@ChatState.project ?: Projects.of(cur)) + groupNote + (if (Talk.open) Talk.RULE else "") +
                     // ＋ › 指令注入：勾上的卡片追加在系统提示词末尾（Kelivo injectInstructionPrompts）
                     Injections.prompt(who, cur).let { if (it.isEmpty()) "" else "\n\n$it" }
                 // 照 Kelivo：发出去的每条先过「仅替换」正则；你的话套聊天内容模板、末尾追加时间；最前面放预设对话；再按世界书放条目
@@ -405,7 +461,8 @@ class ChatState(val history: ConvStore) {
                         m.copy(text = t)
                     } else if (m.role == "assistant") m.copy(text = AssistantExt.applyRegex(ax, m.text, true, AssistantExt.Target.SEND)) else m
                 }
-                val woven = Entries.weave(who, shaped, (Lessons.aside(shownLessons, slips) + Recall.note(hits).let { if (it.isEmpty()) "" else "\n$it" } + Fold.note(conv0).let { if (it.isEmpty()) "" else "\n$it" }).trim())
+                val heard = if (grouped) GroupTalk.view(shaped, who.id, hostId, { t -> ToolText.clean(t) }) { id -> Groups.nameOf(id, cur) } else shaped
+                val woven = Entries.weave(who, heard, (Lessons.aside(shownLessons, slips) + Recall.note(hits).let { if (it.isEmpty()) "" else "\n$it" } + Fold.note(conv0).let { if (it.isEmpty()) "" else "\n$it" }).trim())
                 val withPresets = ax.presets.map { ChatMsg(it.role, it.text, at = woven.firstOrNull()?.at ?: System.currentTimeMillis()) } + woven
                 val lore = WorldBooks.inject(who, cur, sysBase, withPresets, ax.perConvInject)
                 val sys0 = lore.system
@@ -532,8 +589,11 @@ class ChatState(val history: ConvStore) {
                     // 助理设置 › 记忆：自动整理记忆关着就不回看；整理频率 = 攒够几轮就马上回看（照 Kelivo）
                     val mx = AssistantExt.of(who)
                     // 照 Kelivo 的记忆（MemK.kt）：守门 → 提取 → 去重，外加会话摘要；「使用旧版记忆」开着才走原来的回想
-                    if (!MemK.legacy) MemK.after(who, this@ChatState.history, cid, messages.toList())
-                    else if (mx.autoOrganize) Reflect.later(cid, messages.toList(), mx.organizeEvery) { w -> Reflect.run(who, w, cid, title) }
+                    // 群聊各记各的：每位只回看你的话和她自己的话；客人的整理进度另记（MemK.after 的 guest），旧版回想只跟这段对话自己的那位
+                    val guest = grouped && who.id != hostId
+                    val hers = if (grouped) messages.filter { it.role == "user" || GroupTalk.speaker(it, hostId) == who.id } else messages.toList()
+                    if (!MemK.legacy) MemK.after(who, this@ChatState.history, cid, hers, guest)
+                    else if (mx.autoOrganize && !guest) Reflect.later(cid, hers, mx.organizeEvery) { w -> Reflect.run(who, w, cid, title) }
                     // 前情：这轮发出去的快到窗口的 75% 了，后台整理（供应商回了用量就按它，顺手校准估算）
                     val real = ChatApi.firstInput
                     if (real > 0) CtxWin.calibrate(p.id, model0, real, sentEst)
@@ -545,7 +605,10 @@ class ChatState(val history: ConvStore) {
                         val win = messages.toList(); val at = win.last().at; val s = slips.toSet()
                         scope.launch { Lessons.learn(who, store, win, s, pv, cid, title)?.let { m -> attachLesson(cid, at, m.id) } }
                     }
-                } else error = "没有收到回复，换个模型再试"
+                } else {
+                    error = "没有收到回复，换个模型再试"
+                    if (grouped) turnDiag = groupDiag(who, c.name, model0, "回答是空的", "供应商回了，但一个字也没有")
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 if (partial.isNotBlank() || thinkText.isNotBlank() || liveSteps.isNotEmpty() || pendingWorks.isNotEmpty() || pendingClips.isNotEmpty())
                     messages.add(replyMsg(partial.trim()).copy(interrupted = !userStopped))
@@ -559,6 +622,7 @@ class ChatState(val history: ConvStore) {
                 if (partial.isNotBlank() || thinkText.isNotBlank() || liveSteps.isNotEmpty() || pendingWorks.isNotEmpty() || pendingClips.isNotEmpty())
                     messages.add(replyMsg(partial.trim()).copy(interrupted = true))
                 error = ReplyRuntime.failureHint().ifBlank { e.message ?: "出错了" }
+                if (grouped) turnDiag = groupDiag(who, c.name, model0, if (partial.isNotBlank()) "回答写到一半断了" else "请求发出去了，没收到回答", e.javaClass.simpleName + "：" + e.message.orEmpty())
                 ReplyRuntime.note("turn_failed ${e.javaClass.simpleName}")
             } finally {
                 checkpoints.cancel()
@@ -581,7 +645,13 @@ class ChatState(val history: ConvStore) {
                     if (id != null && Memory.active.foldOn && overflowAt != messages.size) {
                         overflowAt = messages.size
                         scope.launch {
-                            if (Fold.run(this@ChatState.history, id, true)) { if (convId == id && !busy && messages.lastOrNull()?.role == "user") ask(store) }
+                            if (Fold.run(this@ChatState.history, id, true)) {
+                                // 群聊：是谁这一轮太长就还是她重发（后面排着的照旧接着轮）；她已经写了一截的不重发
+                                val last = messages.lastOrNull()
+                                val again = if (Groups.multi(id)) member(turnWho) else null
+                                val waiting = last?.role == "user" || (again != null && last != null && last.role == "assistant" && GroupTalk.speaker(last, convHost()) != again.id)
+                                if (convId == id && !busy && waiting) { if (again != null) ask(store, again) else begin(store) }
+                            }
                             else if (convId == id) error = "这段聊天太长了，前面没整理成：" + MemModel.lastError.ifBlank { "整理用的模型没回应" }
                         }
                     } else error = if (Memory.active.foldOn) "这段聊天太长了，开个新对话接着聊吧" else "这段聊天太长了。开个新对话，或者在记忆页打开前情"
@@ -592,13 +662,20 @@ class ChatState(val history: ConvStore) {
                 // 这轮结束还有排着的话：接着发（你自己点停止的不发，出错的也不发，留着等你）
                 val go = amendTo == null && !tooLong && (sendNowAfterStop || (!stopped && error == null))
                 sendNowAfterStop = false
-                if (go && queue.isNotEmpty()) scope.launch { flushQueue(scope, store) }
+                // 群聊：这位说完了，轮到下一位（中途被请出去的跳过）。你点了停止就不往下轮；出了错、太长了先留着，等重试
+                if (stopped || amendTo != null) roster.clear()
+                var next: Persona? = null
+                if (!stopped && error == null && !tooLong && amendTo == null) while (next == null && roster.isNotEmpty()) next = member(roster.removeFirst())
+                val turn = next
+                // 直接接上，中间不留「没在回答」的一拍：留了，这一拍里切走对话，后面几位就不说了
+                if (turn != null) ask(store, turn)
+                else if (go && queue.isNotEmpty()) scope.launch { flushQueue(scope, store) }
                 else if (!onScreen) Chats.finished(this@ChatState)
             }
         }
     }
 
-    fun stop() { userStopped = true; job?.cancel() }
+    fun stop() { userStopped = true; roster.clear(); job?.cancel() }
 
     /** 语音续句：等这轮停完再拼（null = 没有） */
     private var amendAfterStop: String? = null
@@ -631,7 +708,7 @@ class ChatState(val history: ConvStore) {
             (busy || error != null) && System.currentTimeMillis() - u.at < 60_000
         if (waiting && u != null) {
             fun core(t: String) = t.filter { it.isLetterOrDigit() }
-            if (core(u.text).contains(core(text))) { if (!busy) { error = null; ask(store) }; return "和上一句重复，接着等她" }
+            if (core(u.text).contains(core(text))) { if (!busy) { error = null; begin(store) }; return "和上一句重复，接着等她" }
             val merged = Talk.join(u.text, text)
             if (busy) { amendAfterStop = merged; stop() } else applyAmend(merged, store)
             return "她还没回：拼到上一句，重问"
@@ -648,7 +725,7 @@ class ChatState(val history: ConvStore) {
         messages[i] = messages[i].copy(text = merged)
         error = null
         persist()
-        ask(store)
+        begin(store)
     }
 
     /** Immutable snapshot, independent of animation position; saving must not reset think timing. */
@@ -662,7 +739,7 @@ class ChatState(val history: ConvStore) {
         val pending = ChatMsg("assistant", text, thinkText, pendingImgs.toList(), at = replyAt,
             works = pendingWorks.toList(), steps = liveSteps.toList(), clips = pendingClips.toList(),
             workAt = pendingWorkAt.map { (it - lead).coerceIn(0, text.length) }, pid = turnPid,
-            thinkMs = if (thinkAt > 0) (thinkEnd - thinkAt).coerceAtLeast(0) else 0, interrupted = true)
+            thinkMs = if (thinkAt > 0) (thinkEnd - thinkAt).coerceAtLeast(0) else 0, interrupted = true, by = if (Groups.multi(convId)) turnWho else "")
         history.save(convId, messages.toList() + pending)
     }
 
@@ -678,7 +755,7 @@ class ChatState(val history: ConvStore) {
         error = null; needsSetup = false
         messages.add(ChatMsg("user", text))
         persist(); sent++
-        ask(store)
+        begin(store)
     }
 
     /** 做完一步工具时收排着的话：这一段先收成一条回复，你的话进对话，她接着做。 */
@@ -716,12 +793,16 @@ class ChatState(val history: ConvStore) {
 
     /** 收成一条她的回复：卡的位置换算到去掉开头空白后的正文里。 */
     private fun replyMsg(text: String): ChatMsg {
-        val lead = partial.length - partial.trimStart().length
         landed = messages.size
+        // 群聊：记上是谁说的；她学着对话里的样子在开头写了「自己的名字：」就去掉
+        val multi = Groups.multi(convId)
+        val her = Memory.get(turnWho) ?: Memory.active
+        val body = if (multi) GroupTalk.unname(text, her.name) else text
+        val lead = partial.length - partial.trimStart().length + (text.length - body.length)
         // 正则替换里「改存下来的」那种（不勾仅视觉、仅替换）：存之前先换掉（Kelivo persist）
-        return ChatMsg("assistant", AssistantExt.applyRegex(AssistantExt.of(Memory.active), text, true, AssistantExt.Target.PERSIST), thinkText, pendingImgs.filter { SentPics.fail(it) == null }, works = pendingWorks.toList(), steps = doneSteps(), clips = pendingClips.toList(),
-            workAt = pendingWorkAt.map { (it - lead).coerceIn(0, text.length) }, pid = turnPid,
-            thinkMs = if (thinkAt > 0L) (thinkEnd - thinkAt).coerceAtLeast(0L) else 0L).also { thinkAt = 0L; thinkEnd = 0L }
+        return ChatMsg("assistant", AssistantExt.applyRegex(AssistantExt.of(her), body, true, AssistantExt.Target.PERSIST), thinkText, pendingImgs.filter { SentPics.fail(it) == null }, works = pendingWorks.toList(), steps = doneSteps(), clips = pendingClips.toList(),
+            workAt = pendingWorkAt.map { (it - lead).coerceIn(0, body.length) }, pid = turnPid,
+            thinkMs = if (thinkAt > 0L) (thinkEnd - thinkAt).coerceAtLeast(0L) else 0L, by = if (multi) her.id else "").also { thinkAt = 0L; thinkEnd = 0L }
     }
 
     private fun doneSteps() = liveSteps.map { if (it.done) it else it.copy(title = it.title.removePrefix("正在"), done = true) }
@@ -759,6 +840,9 @@ fun ChatPage(
     val title = Memory.active.name
     LaunchedEffect(Memory.activeId) { chat.followPersona() }
     NotifyHooks(chat, store, scope)
+    // 群聊（Groups.kt）：输入框里写着这句话会发给哪几位；「拉进助理」的勾选单收起时把进出定下来
+    val toTitle = Groups.members(chat.convId?.let { chat.history.get(it) }).takeIf { it.size > 1 }?.joinToString("、") { it.name.trim() } ?: title
+    GroupSheetHook()
     val subtitle = "${Memory.active.name} · ${store.config(store.activeProvider).name} · ${store.activeModel}"
 
     // 书写节奏：有积压时每帧推进
@@ -872,7 +956,7 @@ fun ChatPage(
             }
             Box(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - dressA; translationY = dressA * 24.dp.toPx() }, contentAlignment = Alignment.Center) {
                 ChatInput(
-                    compact, blur, title, store.activeModel, store.activeProvider, store.effort(), chat, attach, flight,
+                    compact, blur, toTitle, store.activeModel, store.activeProvider, store.effort(), chat, attach, flight,
                     pickerOpen = picker,
                     onPick = { picker = true },
                     onSend = {
@@ -1091,6 +1175,10 @@ private fun Conversation(
     val convNow = chat.convId?.let { chat.history.get(it) }
     val foldBusy = chat.convId?.let { Fold.busy[it] }
     val foldAt = foldBusy ?: Fold.of(convNow)?.upto ?: -1
+    // 群聊（Groups.kt）：这段对话有过别人，每条回复上面就标是谁说的；谁进来、谁离开按时间插在对话里
+    val multi = Groups.multi(chat.convId)
+    val notes = chat.convId?.let { Groups.events[it] }.orEmpty()
+    val hostId = convNow?.who.orEmpty()
     // 前情卡里点「看原话」：滚到那几条，亮一下再褪掉
     val jump = FoldUi.jump
     val glowA = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -1111,6 +1199,13 @@ private fun Conversation(
     }
     // 打开时停在最新处
     LaunchedEffect(Unit) { withFrameNanos { }; withFrameNanos { }; scroll.scrollTo((lastUserTop - gapPx).toInt().coerceAtLeast(0)) }
+    // 刚有人进来或离开：那一行要是落在屏幕下面，滑下去露出来
+    LaunchedEffect(notes.size) {
+        if (notes.isEmpty() || System.currentTimeMillis() - notes.last().at > 1200) return@LaunchedEffect
+        repeat(3) { withFrameNanos { } }
+        val to = (endY - viewport + with(density) { 40.dp.toPx() }).toInt()
+        if (to > scroll.value) scroll.animateScrollTo(to)
+    }
 
     // 最后一条你的消息下面留足空白，让它能滑到屏幕上方；回答越长空白越少，屏幕位置不变
     val spacerPx = if (lastUser < 0) 0f else max(0f, viewport - (endY - lastUserTop) - with(density) { 22.dp.toPx() })
@@ -1138,6 +1233,8 @@ private fun Conversation(
                     // 位置要按这一层（列表的直接子项）来量：包了一层之后，里面量到的只是相对这一层的位置
                     val topPad = if (i == 0) 0.dp else 26.dp
                     if (i == foldAt && chat.convId != null) FoldDivider(chat.convId.orEmpty(), convNow?.fold, foldBusy)
+                    val prevAt = if (i == 0) 0L else chat.messages[i - 1].at
+                    if (multi) GroupNotes(notes, prevAt, m.at)
                     Column(
                         Modifier.graphicsLayer { alpha = dim }
                             .then(if (i == lastUser && m.role == "user") Modifier.onGloballyPositioned { lastUserTop = it.positionInParent().y + with(density) { topPad.toPx() } } else Modifier)
@@ -1166,6 +1263,8 @@ private fun Conversation(
                             Box(Modifier.fillMaxWidth(.86f), contentAlignment = Alignment.CenterEnd) { ClipCards(m.clips) }
                         }
                     } else {
+                        // 连着两条回复之间空 20dp；上面刚有一行「进来了」就只空 10dp
+                        SpeakerTag(multi, GroupTalk.speaker(m, hostId), chat.convId, if (notes.any { it.at > prevAt && it.at <= m.at }) 10.dp else if (i > 0 && chat.messages[i - 1].role != "user") 20.dp else 0.dp)
                         if (m.pact.isNotEmpty()) PactTag(m.pact) else ThinkRow(m.think, m.steps, live = false, summary = ThinkTidy.summaryStyle(m.pid.ifEmpty { store.activeProvider }), thinkMs = m.thinkMs, fetch = i == chat.landed) { onThink(i) }
                         Box(Modifier.fillMaxWidth().longPressMsg(i, pressed == i, onLong)) {
                             ReplyFlow(remember(m.text) { ToolText.clean(m.text) }, m.works, m.workAt, null, false, onWork, chat, store) { t, f -> Reply(t, compact, f) }
@@ -1178,8 +1277,13 @@ private fun Conversation(
                     }
                     }
                 }
+                val lastAt = chat.messages.lastOrNull()?.at ?: 0L
+                if (multi) GroupNotes(notes, lastAt, Long.MAX_VALUE)
                 // 正在写的这一轮单独成一块：每帧推进的字、思考原文只让这一块重组，前面的对话不跟着动
-                if (chat.busy) LiveTurn(chat, store, compact, onThink, onImage, onWork)
+                if (chat.busy) {
+                    if (multi) LiveSpeakerTag(chat.turnWho, chat.convId, if (notes.any { it.at > lastAt }) 10.dp else if (chat.messages.lastOrNull()?.role == "assistant") 20.dp else 0.dp)
+                    LiveTurn(chat, store, compact, onThink, onImage, onWork)
+                }
                 if (chat.queue.isNotEmpty()) QueuedBubbles(chat, compact) { chat.sendNow(scope, store) }
                 chat.error?.let { err ->
                     Column(Modifier.padding(top = 6.dp, start = 2.dp)) {
@@ -1197,6 +1301,8 @@ private fun Conversation(
                                 })
                             }
                         }
+                        // 群聊里出的错：下面带诊断框（轮到谁、她用的哪个模型、卡在哪一步）
+                        if (multi && chat.turnDiag.isNotEmpty()) { Spacer(Modifier.height(12.dp)); GroupDiag(chat.turnDiag) }
                     }
                 }
                 Box(Modifier.fillMaxWidth().onGloballyPositioned { endY = it.positionInParent().y }.height(with(density) { spacerPx.toDp() }))
@@ -1471,7 +1577,7 @@ private fun ChatInput(
                 decorationBox = { inner ->
                     Box(Modifier.fillMaxWidth()) {
                         Box(Modifier.padding(end = if (chat.editing >= 0) 30.dp else 0.dp)) {
-                            if (chat.draft.isEmpty()) Txt("回信给 $title…", Page.muted, if (compact) 15.sp else 16.sp)
+                            if (chat.draft.isEmpty()) ReplyTo(title, if (compact) 15.sp else 16.sp)
                             inner()
                         }
                         if (chat.editing >= 0) Pressable({ chat.editing = -1; chat.draft = "" }, Modifier.align(Alignment.TopEnd), label = "放弃编辑") { pr ->

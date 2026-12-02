@@ -17,8 +17,9 @@ object Chats {
 
     fun init(history: ConvStore): ChatState = current ?: ChatState(history).also {
         current = it
-        // 删掉的聊天不再留「手上的事」清单
+        // 删掉的聊天不再留「手上的事」清单、群聊名单
         Steps.prune(history.all.map { c -> c.id }.toSet())
+        Groups.prune(history.all.map { c -> c.id }.toSet())
     }
 
     /** 这段对话她是不是正在回答（手上这段或后台的）。 */

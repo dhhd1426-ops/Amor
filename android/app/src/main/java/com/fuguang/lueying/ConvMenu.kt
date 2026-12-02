@@ -70,7 +70,7 @@ import kotlin.math.roundToInt
 
 /**
  * 对话的菜单（第 327 版，原型 StUfZknX1Xjdadg3p6ykyX）：
- * - 聊天页右上角 ⋮：顶上一行灰字是对话标题，下面分享 / 重命名 / 收藏 / 删除，从 ⋮ 下面长出来，底下压一层淡暗。
+ * - 聊天页右上角 ⋮：顶上一行灰字是对话标题，下面分享 / 重命名 / 对话大纲 / 拉进助理 / 收藏 / 删除，从 ⋮ 下面长出来，底下压一层淡暗。
  * - 侧栏长按一条对话：那一行变灰色块，菜单贴在它下面（下面放不下翻到上面），重命名 / 置顶 / 删除，不压暗。
  * 收藏和置顶是同一个标记（Conv.pinned），收藏的对话在侧栏「已置顶」里。
  * 点菜单外面、按返回都关；进 180ms 减速，出 140ms 加速。选一项先暗一下（90ms）再收起去做。
@@ -138,7 +138,9 @@ internal fun ConvMenuLayer(history: ConvStore) {
     fun share(c: Conv) {
         val who = Memory.all.firstOrNull { it.id == c.who }?.name ?: "她"
         val me = Memory.userName.trim().ifEmpty { "我" }
-        val text = c.title + "\n\n" + c.msgs.filter { it.text.isNotBlank() }.joinToString("\n\n") { (if (it.role == "user") me else who) + "：" + it.text.trim() }
+        // 群聊（Groups.kt）：每条回复写上是谁说的
+        val multi = Groups.multi(c.id)
+        val text = c.title + "\n\n" + c.msgs.filter { it.text.isNotBlank() }.joinToString("\n\n") { (if (it.role == "user") me else if (multi) Groups.nameOf(GroupTalk.speaker(it, c.who), c.id).ifEmpty { who } else who) + "：" + it.text.trim() }
         runCatching {
             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, c.title).putExtra(Intent.EXTRA_TEXT, text), "分享这段对话").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure { note = "这台手机没有能分享文字的应用" }
@@ -169,7 +171,7 @@ internal fun ConvMenuLayer(history: ConvStore) {
                     .background(if (sideNow) Color.Transparent else Skin.scrim(.28f * t.value))
                     .pointerInput(Unit) { detectTapGestures { ConvMenu.close() } },
             )
-            val items = if (sideNow) listOf("rename", "pin", "del") else listOf("share", "rename", "outline", "pin", "del")
+            val items = if (sideNow) listOf("rename", "pin", "del") else listOf("share", "rename", "outline", "invite", "pin", "del")
             val menuH = with(density) { (items.size * 44 + 12 + (if (sideNow) 0 else 29)).dp.toPx() }
             val gap = with(density) { 6.dp.toPx() }
             var top = if (sideNow) at.bottom + gap else at.bottom + with(density) { 2.dp.toPx() }
@@ -199,6 +201,7 @@ internal fun ConvMenuLayer(history: ConvStore) {
                         "share" -> shareIc to "分享"
                         "rename" -> renameIc to "重命名"
                         "outline" -> outlineIc to "对话大纲"
+                        "invite" -> GroupIcons.invite to "拉进助理"
                         "pin" -> if (sideNow) pinIc to (if (live.pinned) "取消置顶" else "置顶") else starIc to (if (live.pinned) "取消收藏" else "收藏")
                         else -> trashIc to "删除"
                     }
@@ -209,6 +212,8 @@ internal fun ConvMenuLayer(history: ConvStore) {
                                 "share" -> { ConvMenu.held = null; ConvMenu.close(); share(live) }
                                 "rename" -> { ConvMenu.renaming = live; ConvMenu.close() }
                                 "outline" -> { ConvMenu.held = null; ConvMenu.close(); OutlineCard.show(live.id, ConvMenu.moreAt.center) }
+                                // 拉进助理（GroupUi.kt）：菜单先收（140ms），勾选单再从底下升起来
+                                "invite" -> { ConvMenu.held = null; ConvMenu.close(); delay(140); GroupSheet.open(live) }
                                 "pin" -> {
                                     history.togglePin(live.id)
                                     if (!sideNow) delay(200) // 收藏在菜单里翻过去，看到变了再收起

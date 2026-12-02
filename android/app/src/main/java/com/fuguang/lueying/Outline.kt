@@ -83,7 +83,9 @@ fun OutlineCardLayer() {
             Spacer(Modifier.height(6.dp))
             if (rows.isEmpty()) Txt(if (q.isBlank()) "这段对话还没有消息" else "没有找到", Page.muted, 14.sp, Modifier.fillMaxWidth().padding(top = 36.dp).mineRise(2, rise))
             else LazyColumn(Modifier.weight(1f).fillMaxWidth().mineRise(2, rise), contentPadding = PaddingValues(bottom = 18.dp)) {
-                items(rows, key = { it.index }) { (i, m) -> Line(i, m, her, q.trim()) }
+                // 群聊（Groups.kt）：每条是谁说的就画谁
+                val multi = Groups.multi(c?.id)
+                items(rows, key = { it.index }) { (i, m) -> Line(i, m, if (multi && m.role != "user") Memory.get(GroupTalk.speaker(m, c?.who.orEmpty())) else her, q.trim()) }
             }
         }
     }

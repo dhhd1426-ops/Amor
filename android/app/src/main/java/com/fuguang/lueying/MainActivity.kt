@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
         Avatars.init(this)
         Attach.init(this)
         Projects.init(this)
+        Groups.init(this)
         ThinkTidy.dir = java.io.File(filesDir, "tidy")
         Memory.init(prefs)
         // 助理设置里照 Kelivo 多出来的那些、世界书（世界书第一次启动时把原来的条目搬过去，要在助理设置之后）
