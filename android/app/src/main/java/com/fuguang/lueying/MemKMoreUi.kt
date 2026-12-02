@@ -1,6 +1,12 @@
 package com.fuguang.lueying
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -59,6 +65,8 @@ import kotlinx.coroutines.delay
 private object MKX {
     val search = Ic("m21 21-4.3-4.3", listOf(floatArrayOf(11f, 11f, 8f)))
     val copy = Ic("M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2")
+    val upload = Ic("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12")
+    val download = Ic("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3")
     val imp = Ic("M12 3v12M8 11l4 4 4-4M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4")
 }
 
@@ -210,8 +218,45 @@ private class LegacyRow(val id: String, val title: String, val body: String)
 /** 每位助理记忆本里能迁的那些（周、月、年的小结不在里面），按助理分组；右上角开迁移。 */
 @Composable
 internal fun ColumnScope.MemLegacyScreen(compact: Boolean, nav: MineNav) {
+    val ctx = LocalContext.current
+    var note by remember { mutableStateOf("") }
+    LaunchedEffect(note) { if (note.isNotEmpty()) { delay(2600); note = "" } }
+    // 导出：存成一份文字（格式照 Kelivo 的旧版记忆导出）；导入：读回这样一份，按助理的名字放回她的记忆本，已经有的不重复放
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u: Uri? ->
+        if (u == null) return@rememberLauncherForActivityResult
+        val all = Memory.all.map { p -> p.name to KMigrate.inputs(listOf(p)).map { it.content } }
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+        note = runCatching {
+            (ctx.contentResolver.openOutputStream(u) ?: error("这个位置写不进去")).use { it.write(KMigrate.exportText(all, stamp).toByteArray()) }
+            "已导出 ${all.sumOf { it.second.size }} 条"
+        }.getOrElse { "导出失败：" + (it.message ?: it.javaClass.simpleName).take(40) }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+        if (u == null) return@rememberLauncherForActivityResult
+        val raw = runCatching { ctx.contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (raw.isNullOrBlank()) { note = "文件是空的"; return@rememberLauncherForActivityResult }
+        val r = legacyImport(raw)
+        if (r.added.isNotEmpty()) {
+            val skipped = r.same + r.strangers
+            MkUndo.show("导入了 ${r.added.size} 条" + (if (skipped > 0) "，跳过 $skipped 条" else "")) {
+                r.added.forEach { (p, m) -> p.items.remove(m) }
+                Memory.save()
+            }
+        } else note = when {
+            r.total == 0 -> "这份文件里没有认出旧版记忆"
+            r.strangers == r.total -> "这些记忆的助理不在这台手机上"
+            else -> "没有新的：${r.same} 条已经有了" + (if (r.strangers > 0) "，${r.strangers} 条的助理不在" else "")
+        }
+    }
     Title("旧版记忆", compact, onBack = { nav.back() }) {
-        MkIconBtn(MKX.imp, K.acc, "迁移到现在的记忆", 40) { migrateSheet() }
+        Row {
+            MkIconBtn(MKX.upload, MK.on(.8f), "导出", 40) {
+                if (KMigrate.inputs(Memory.all).isEmpty()) note = "没有旧版记忆"
+                else exporter.launch("Amor-旧版记忆-" + java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date()) + ".txt")
+            }
+            MkIconBtn(MKX.download, MK.on(.8f), "导入", 40) { importer.launch(arrayOf("text/plain", "text/*", "*/*")) }
+            MkIconBtn(MKX.imp, K.acc, "迁移到现在的记忆", 40) { migrateSheet() }
+        }
     }
     var q by remember { mutableStateOf(TextFieldValue("")) }
     val find = q.text.trim()
@@ -221,7 +266,8 @@ internal fun ColumnScope.MemLegacyScreen(compact: Boolean, nav: MineNav) {
             LegacyRow(m.id, m.text.trim(), if (body == m.text.trim()) "" else body)
         }.filter { (it.title.isNotEmpty() || it.body.isNotEmpty()) && (find.isEmpty() || it.title.contains(find, true) || it.body.contains(find, true)) }
     }.filter { it.second.isNotEmpty() }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
         item(key = "top") {
             Column {
                 Row(
@@ -258,6 +304,38 @@ internal fun ColumnScope.MemLegacyScreen(compact: Boolean, nav: MineNav) {
             rows.forEach { r -> item(key = p.id + ":" + r.id) { LegacyCard(r) } }
         }
     }
+    // 导出好了、没有可导入的：底下浮一句话，2.6 秒自己收；导入成功走撤销条
+    AnimatedVisibility(note.isNotEmpty(), Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp), enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+        var last by remember { mutableStateOf(note) }
+        if (note.isNotEmpty()) last = note
+        Txt(last, K.ink, 14.sp, Modifier.clip(RoundedCornerShape(50)).background(K.pill).padding(horizontal = 18.dp, vertical = 11.dp), maxLines = 2)
+    }
+    MkUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+    }
+}
+
+private class LegacyImported(val added: List<Pair<Persona, Mem>>, val same: Int, val strangers: Int, val total: Int)
+
+/** 导入：按名字找到那位助理，把她还没有的放回记忆本最前面。名字对不上的助理、已经有的内容都跳过。 */
+private fun legacyImport(raw: String): LegacyImported {
+    val groups = KMigrate.parseExport(raw)
+    val added = ArrayList<Pair<Persona, Mem>>()
+    var same = 0; var strangers = 0; var seq = 0
+    val now = System.currentTimeMillis()
+    for ((name, items) in groups) {
+        val p = Memory.all.firstOrNull { it.name.trim() == name }
+        if (p == null) { strangers += items.size; continue }
+        val have = KMigrate.inputs(listOf(p)).map { it.content }.toHashSet()
+        for (c in items) {
+            val (title, body) = KMigrate.splitContent(c)
+            val content = KMigrate.contentOf(title, body)
+            if (content.isBlank() || !have.add(content)) { same++; continue }
+            added += p to Mem("$now-${seq++}-i", title, "", now, "", "", "know", "you", diary = body)
+        }
+    }
+    added.groupBy({ it.first }, { it.second }).forEach { (p, ms) -> p.items.addAll(0, ms) }
+    if (added.isNotEmpty()) Memory.save()
+    return LegacyImported(added, same, strangers, groups.sumOf { it.second.size })
 }
 
 @Composable

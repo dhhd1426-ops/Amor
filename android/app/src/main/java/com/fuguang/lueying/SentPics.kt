@@ -163,6 +163,8 @@ object SentPics {
                 photos.getOrNull(n - 1)?.takeIf { it.exists() }?.readBytes() ?: error("对方没发过第 $n 张照片")
             }
             isRef(u) -> file(u)?.takeIf { it.exists() }?.readBytes() ?: error("这张图不在了")
+            // 沙箱里的图（/workspace、/chat、/tmp 开头）：她在沙箱里画的、处理的
+            u.startsWith("/") -> SbxTools.hostFile(u)?.takeIf { it.isFile }?.readBytes() ?: error("沙箱里没有这个文件")
             u.startsWith("http://", true) || u.startsWith("https://", true) -> http(u)
             else -> error("不是图片地址")
         }

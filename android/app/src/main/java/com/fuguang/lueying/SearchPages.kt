@@ -49,7 +49,7 @@ private val play = Ic("M8 5.5v13l10.5-6.5Z")
 
 /** 「我的 → 功能」：她会的本事。现在只有联网搜索，以后新加的也放这一页。 */
 @Composable
-internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: () -> Unit, onSkills: () -> Unit, onGpt: () -> Unit) {
+internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: () -> Unit, onSkills: () -> Unit, onGpt: () -> Unit, onSandbox: () -> Unit) {
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
         CardPageHead("功能", onBack = onBack)
         val src = WebSearch.source(WebSearch.use)
@@ -76,6 +76,16 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
         MineRow(2, 1f, "GPT 控制台", gptSub(store), onGpt, glyph = { SvgIcon(gptGlyph, warm, 19.dp) }) {
             if (Gpt.on) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
             Txt(if (Gpt.on) "开着" else "关着", Page.muted, 13.sp)
+            Spacer(Modifier.width(4.dp))
+            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+        }
+        }
+        Spacer(Modifier.height(6.dp))
+        // 沙箱（Sbx.kt）：手机里的 Ubuntu，她在里面跑命令、读写文件
+        Column(Modifier.spot("sandbox")) {
+        MineRow(3, 1f, "沙箱", if (Sbx.ready) "Ubuntu " + Sbx.version.ifEmpty { "24.04" } else if (Sbx.busy) "正在安装" else "还没装", onSandbox, glyph = { SvgIcon(SbxI.container, warm, 19.dp, stroke = 1.6f) }) {
+            if (Sbx.ready) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
+            Txt(if (Sbx.ready) "已安装" else "未安装", Page.muted, 13.sp)
             Spacer(Modifier.width(4.dp))
             SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
         }

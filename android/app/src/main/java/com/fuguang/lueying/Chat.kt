@@ -387,6 +387,7 @@ class ChatState(val history: ConvStore) {
                 // ＋ › 上下文管理 › 清空上下文：清空点以前的不发（CtxCut.view 里再走前情）
                 val sent0 = CtxCut.view(conv0, history)
                 ConvSkills.turn = cur
+                SbxTools.startTurn(cur)
                 val question = history.lastOrNull { it.role == "user" }?.text.orEmpty()
                 // 本地工具页关掉的那几组不带（照 Kelivo：助理勾了哪些才带哪些）
                 fun on(k: String) = LocalTools.on(ax, k)
@@ -406,7 +407,7 @@ class ChatState(val history: ConvStore) {
                     (if (on("pan")) PanTools.specs else emptyList()) + (if (on("clock")) ClockTools.specs else emptyList()) + (if (Whale.active) listOf(WhaleTools.spec) else emptyList()) +
                     WebHand.specs.filter { if (it.name == WebHand.ASK) on("ask") else on("web") } + skills + (if (web) listOf(WebSearch.spec) else emptyList()) +
                     (if (novels.isNotEmpty()) listOf(Novel.spec) else emptyList()) + (if (recall) listOf(Recall.spec, Recall.openSpec) else emptyList()) + (if (folded != null) listOf(Fold.spec) else emptyList()) + mcp +
-                    LocalTools.specs(ax)
+                    LocalTools.specs(ax) + (if (on(SbxTools.GROUP)) SbxTools.specs else emptyList())
                 val convTitle0 = store0.get(cur)?.title ?: firstSentence(question, 18)
                 // 对方发来的照片，最近的在前：send_image / send_file 里 photo:1 就是最近那张
                 fun photos(): List<java.io.File> = history.filter { it.role == "user" }.flatMap { it.files }.filter { Attach.isImage(it) }.reversed().map { Attach.file(it) }
@@ -418,6 +419,7 @@ class ChatState(val history: ConvStore) {
                     if (on("works")) append(WorkJobs.brief(cur, history.flatMap { it.works }))
                     if (on("file")) append("\n").append(SentFiles.system(Memory.userCall))
                     if (on("pic")) append("\n").append(SentPics.system(Memory.userCall))
+                    if (on(SbxTools.GROUP)) append("\n").append(SbxTools.system(on("pic"), on("file")))
                     if (on("pact")) append("\n").append(Pacts.system(who, Memory.userCall))
                     if (on("material")) append("\n").append(Materials.system())
                     if (on("video")) append("\n").append(VideoParse.system(Memory.userCall))
@@ -526,6 +528,9 @@ class ChatState(val history: ConvStore) {
                             else if (n == Works.MAKE || n == Works.READ || n == Works.EDIT) Works.run(n, a, who.id) { id -> made = true; if (id !in pendingWorks) { pendingWorks.add(id); pendingWorkAt.add(workDraft?.at ?: partial.length) } }
                             else if (n in WebHand.names) WebHand.run(n, a)
                             else if (n in LocalTools.names) LocalTools.run(n, a)
+                            else if (n in SbxTools.names) SbxTools.run(n, a, cur, history.filter { it.role == "user" }.flatMap { it.files }, Attach.vision(p.id, model0)) { d ->
+                                if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d)
+                            }
                             else if (Mcp.owns(n)) Mcp.run(n, a)
                             else if (n in Novel.names) Novel.run(a, novels)
                             else ToolOut("没有这个工具：$n", failed = true)
@@ -1135,6 +1140,7 @@ private fun LiveTurn(chat: ChatState, store: AssistantStore, compact: Boolean, o
     } else ThinkRow(chat.thinkText, steps, trailLive, summary = ThinkTidy.summaryStyle(chat.turnPid.ifEmpty { store.activeProvider }), fetch = true) { onThink(-1) }
     SkillAskHost(compact)
     WbAskHost(compact)
+    SbxAskHost(compact)
     ReplyFlow(chat.partial.take(ceil(chat.shown).toInt()), works, workAt, chat.workDraft, chat.shown < chat.partial.length + 1, onWork, chat, store) { t, f -> Reply(t, compact, f) }
     NoteImageRow(imgs, onImage)
     ClipCards(clips)

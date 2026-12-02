@@ -1,0 +1,28 @@
+沙箱（Sbx*.kt）用到的第三方原生文件
+====================================
+
+arm64-v8a/ 下这四个文件取自 Kelivo 仓库（Chevey339/kelivo，提交 d96bd65）里钉住的
+dependencies/termux/proot-5.1.107.92.tar.xz，逐字节没动。它们来自 Termux 的软件包。
+Amor 把 proot 当作单独的进程来启动，没有把它链接进 App。
+
+PRoot（libproot_exec.so、libproot_loader.so）
+  https://proot-me.github.io  ·  https://github.com/termux/proot
+  许可：GNU GPL-2.0-or-later
+  Termux 软件包：proot 5.1.107.92（aarch64）
+  ea47e17da8e6ff4882c169c6508861e5b4be9227e477c6020f4f14facc85c10d  libproot_exec.so
+  44ef39c1e1a18c09f6e4c4b5d6f8bba82d30596598bd155ec162d05c5122ff04  libproot_loader.so
+
+libtalloc（libtalloc.so）
+  https://talloc.samba.org
+  许可：LGPL-3.0-or-later
+  Termux 软件包：libtalloc 2.4.3
+  proot 要的名字是 libtalloc.so.2；安卓只打包 lib*.so，所以包里叫 libtalloc.so，运行前复制成它要的名字。
+  3c9b207c0a6ea2896b7523e03f55d9ab0d9e88baa115d4c32b84058ff4246fbb  libtalloc.so
+
+libandroid-shmem（libandroid-shmem.so）
+  https://github.com/termux/libandroid-shmem
+  许可：BSD-3-Clause
+  Termux 软件包：libandroid-shmem 0.7
+  84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731  libandroid-shmem.so
+
+Sbx*.kt 里的 PRoot 命令行、解压、收拾 rootfs、停进程、工具定义这些写法移植自 Kelivo（AGPL-3.0）。

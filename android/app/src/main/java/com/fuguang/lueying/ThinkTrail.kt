@@ -94,6 +94,7 @@ object Trail {
         PanTools.OPEN -> "正在打开网盘分享"; PanTools.GET -> "正在下网盘里的文件"
         in ClockTools.names -> ClockTools.liveTitle(n)
         in WebHand.names -> WebHand.liveTitle(n)
+        in SbxTools.names -> SbxTools.title(n)
         SentFiles.TOOL -> "正在打包文件"; SentPics.TOOL -> "正在拿图"; Pacts.SET -> "正在记约定"; Pacts.DROP -> "正在取消约定"; Works.MAKE -> "正在动手做"; WorkJobs.START -> "正在交代"; WorkJobs.STOP -> "正在停下"; WhaleTools.ACT -> "正在动一下"; WorkJobs.RESUME -> "正在接着做"; "get_work_status" -> "正在查做到哪"; Works.EDIT -> "正在改作品"; Works.READ -> "正在看原稿"; Steps.TOOL -> "正在理要做的事"
         Novel.FIND -> "正在查原文"; WbTools.WRITE -> "正在写世界书"
         else -> if (Mcp.owns(n)) Mcp.note(n).trimEnd('…') else "正在处理"
@@ -123,6 +124,7 @@ object Trail {
         PanTools.OPEN, PanTools.GET -> PanTools.doneTitle(n, a)
         in ClockTools.names -> ClockTools.doneTitle(n, a)
         in WebHand.names -> WebHand.doneTitle(n, a)
+        in SbxTools.names -> SbxTools.title(n)
         Materials.LOOK -> "看了 ${a.optJSONArray("urls")?.length() ?: 0} 件素材"
         Works.READ -> "看了原稿"; Steps.TOOL -> Steps.doneTitle(a)
         Novel.FIND -> "查了原文"
@@ -130,7 +132,7 @@ object Trail {
     }
 
     fun failTitle(n: String, a: JSONObject): String =
-        if (n in MotionTools.names) "画面检查未完成" else if (n == WbTools.WRITE) "世界书没写成" else if (n == Steps.TOOL) "要做的事没记上" else if (n == Works.EDIT) "「${workTitle(a)}」没改成" else "作品「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」没做成"
+        if (n in SbxTools.names) SbxTools.title(n) else if (n in MotionTools.names) "画面检查未完成" else if (n == WbTools.WRITE) "世界书没写成" else if (n == Steps.TOOL) "要做的事没记上" else if (n == Works.EDIT) "「${workTitle(a)}」没改成" else "作品「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」没做成"
 
     private fun workTitle(a: JSONObject) = a.optString("title").trim().ifEmpty { Works.get(a.optString("id").trim())?.title ?: "作品" }.take(20)
 
@@ -166,6 +168,7 @@ object Trail {
         ClockTools.ALARM, ClockTools.NEXT, ClockTools.OFF -> alarmIcon
         in ClockTools.names -> calIcon
         in WebHand.names -> globe
+        in SbxTools.names -> SbxI.tool(n)
         else -> if (Mcp.owns(n)) plug else feather
     }
 
@@ -634,7 +637,7 @@ private fun mergeRepeats(items: List<TrailItem>): List<TrailItem> {
     for (it in items) {
         val prev = out.lastOrNull()
         val same = prev != null && n >= 1 && it.tool != null && prev.tool != null && !it.live && !prev.live &&
-            it.tool.name == prev.tool.name && it.tool.name != Steps.TOOL && it.tool.done && prev.tool.done && it.title == prev.title.substringBefore(" · ")
+            it.tool.name == prev.tool.name && it.tool.name != Steps.TOOL && it.tool.name !in SbxTools.names && it.tool.done && prev.tool.done && it.title == prev.title.substringBefore(" · ")
         if (same && prev != null) {
             n++
             if (it.detail.isNotBlank() && it.detail !in prev.detail) out[out.lastIndex] = TrailItem(prev.key, prev.tool, prev.title, (prev.detail + "\n" + it.detail).trim(), false)
@@ -660,7 +663,10 @@ private fun TrailNode(it: TrailItem, last: Boolean, open: Boolean, delay: Int = 
     // 「要做的事」：最新那张一直摊开，之前的只留小点，点一下才摊开
     val steps = if (stepsAt >= 0) remember(it.detail) { Steps.decode(it.detail) } else null
     val newest = steps != null && stepsAt == stepNodes.lastIndex
-    val has = !it.placeholder && (expandable || it.detail.isNotEmpty()) && !newest
+    // 沙箱的那几步：detail 里是结构化的内容（SbxStep），右边的小字和点开后的卡片都从它来
+    val sbx = remember(it.detail) { sbxStep(it.tool?.name, it.detail) }
+    val body = if (sbx != null) sbxHasBody(sbx) else it.detail.isNotEmpty()
+    val has = !it.placeholder && (expandable || body) && !newest
     Pressable({ if (has) onToggle() }, Modifier.fillMaxWidth().graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 6.dp.toPx() }, label = it.title) { pressed ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).background(if (pressed && has) veil(.04f) else Color.Transparent, RoundedCornerShape(12.dp))) {
             Box(Modifier.width(26.dp).fillMaxHeight()) {
@@ -681,16 +687,18 @@ private fun TrailNode(it: TrailItem, last: Boolean, open: Boolean, delay: Int = 
                         else -> Txt(it.title, Page.ink.copy(alpha = .94f), 15.sp, Modifier.weight(1f), maxLines = 1)
                     }
                     if (steps != null && !it.live) StepPips(steps)
-                    if (!meta.isNullOrBlank()) { Spacer(Modifier.width(8.dp)); Txt(meta, if (it.live) trailActive else trailSecondary, 12.sp, maxLines = 1) }
+                    val note = meta ?: sbx?.meta
+                    if (!note.isNullOrBlank()) { Spacer(Modifier.width(8.dp)); Txt(note, if (it.live) trailActive else if (sbx?.bad == true) Skin.danger else trailSecondary, 12.sp, maxLines = 1) }
                     if (has) { Spacer(Modifier.width(8.dp)); TrailChevron(open) }
                 }
                 if (steps != null) AnimatedVisibility(newest || open, enter = trailEnter(), exit = trailExit()) {
                     val before = remember(stepsAt, stepNodes) { stepNodes.getOrNull(stepsAt - 1)?.let { b -> Steps.decode(b.detail) } }
                     StepsList(steps, before, move = newest && stepsLive)
-                } else AnimatedVisibility(open && it.detail.isNotEmpty(), enter = trailEnter(),
+                } else AnimatedVisibility(open && body, enter = trailEnter(),
                     exit = trailExit()) {
                     Column {
-                        if (it.tool == null) Txt(it.detail, trailSecondary, 14.sp, Modifier.padding(top = 4.dp), lineHeight = 24.sp)
+                        if (sbx != null) SbxStepBody(sbx)
+                        else if (it.tool == null) Txt(it.detail, trailSecondary, 14.sp, Modifier.padding(top = 4.dp), lineHeight = 24.sp)
                         else StepBox(Modifier.padding(top = 8.dp)) {
                             Txt(it.detail, Page.ink.copy(alpha = .86f), 13.5.sp, Modifier.padding(12.dp), lineHeight = 21.sp)
                         }

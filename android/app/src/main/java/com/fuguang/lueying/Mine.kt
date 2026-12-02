@@ -124,7 +124,7 @@ class MineNav {
             screen.startsWith("provider/") -> "providers"
             screen.startsWith("search/") -> "search"
             screen.startsWith("gallery/") -> "gallery"
-            screen == "search" || screen == "skills" || screen == "gallery" || screen == "gpt" -> "features"
+            screen == "search" || screen == "skills" || screen == "gallery" || screen == "gpt" || screen == "sandbox" -> "features"
             screen.startsWith("skills/") -> "skills"
             screen.startsWith("letter/") -> letterFrom.ifEmpty { "memories" }.also { letterFrom = "" }
             screen == "memories" || screen == "memset" -> "persona"
@@ -170,6 +170,7 @@ internal fun ColumnScope.MineSub(store: AssistantStore, screen: String, compact:
         screen == "memset" -> MemSetScreen(store, compact, nav)
         screen == "memprofile" -> MemProfileScreen(compact, nav)
         screen == "memlegacy" -> MemLegacyScreen(compact, nav)
+        screen == "sandbox" -> SandboxScreen(compact, nav)
         screen == "memprompt" -> MemPromptScreen(compact, blur, nav)
         else -> AssistantScreen(compact, blur, nav)
     }

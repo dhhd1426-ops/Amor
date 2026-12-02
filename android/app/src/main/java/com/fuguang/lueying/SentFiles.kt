@@ -38,6 +38,8 @@ import java.io.File
 object SentFiles {
     const val TOOL = "send_file"
     const val PREFIX = "file:"
+    /** run 里的记号：这一份是从沙箱原样拿的，后面跟着手机上的路径。 */
+    private const val FROM = "path:"
 
     private var root: File? = null
     private var loaded = false
@@ -66,17 +68,19 @@ object SentFiles {
     fun isRef(id: String) = id.startsWith(PREFIX)
     fun file(ref: String): File? = root?.let { File(it, ref.removePrefix(PREFIX)) }
     fun name(ref: String) = ref.substringAfterLast('/')
-    fun fmt(ref: String) = when (name(ref).substringAfterLast('.', "").lowercase()) { "docx" -> "docx"; "pdf" -> "pdf"; "md" -> "md"; else -> "txt" }
+    /** 文件是哪一种：Word、PDF、Markdown、文本；从沙箱原样发出来的别的类型（csv、zip、png…）就是它自己的扩展名。 */
+    fun fmt(ref: String) = name(ref).substringAfterLast('.', "").lowercase().let { e -> if (e.isEmpty() || !e.all { it.isLetterOrDigit() } || e.length > 8) "txt" else e }
     fun ok(ref: String): Boolean = state[ref].let { s -> if (state.containsKey(ref)) s == "" else file(ref)?.exists() == true }
     fun fail(ref: String): String? = if (state.containsKey(ref)) state[ref]?.takeIf { it.isNotEmpty() } else if (file(ref)?.exists() == true) null else "文件不在这台手机上了"
 
     /** 格式的说法、角标字、颜色（固定，不跟主题）。 */
-    fun label(f: String) = when (f) { "docx" -> "Word"; "pdf" -> "PDF"; "md" -> "Markdown"; else -> "文本" }
-    fun tag(f: String) = when (f) { "docx" -> "DOC"; "pdf" -> "PDF"; "md" -> "MD"; else -> "TXT" }
+    fun label(f: String) = when (f) { "docx" -> "Word"; "pdf" -> "PDF"; "md" -> "Markdown"; "txt" -> "文本"; else -> f.uppercase() }
+    fun tag(f: String) = when (f) { "docx" -> "DOC"; "pdf" -> "PDF"; "md" -> "MD"; "txt" -> "TXT"; else -> f.uppercase().take(4) }
     fun color(f: String) = when (f) { "docx" -> Color(0xFF3C6FD1); "pdf" -> Color(0xFFD2554A); "md" -> Color(0xFF4A4F57); else -> Color(0xFF7C8B86) }
     private fun mime(f: String) = when (f) {
         "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        "pdf" -> "application/pdf"; "md" -> "text/markdown"; else -> "text/plain"
+        "pdf" -> "application/pdf"; "md" -> "text/markdown"; "txt" -> "text/plain"
+        else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(f) ?: "application/octet-stream"
     }
 
     /** 面板里预览的几行：发的时候的原文。 */
@@ -100,7 +104,8 @@ object SentFiles {
                         JSONObject()
                             .put("name", JSONObject().put("type", "string").put("description", "文件名，不带扩展名，几个字"))
                             .put("format", JSONObject().put("type", "string").put("enum", JSONArray(listOf("docx", "pdf", "txt", "md"))))
-                            .put("content", JSONObject().put("type", "string").put("description", "文件正文")),
+                            .put("content", JSONObject().put("type", "string").put("description", "文件正文"))
+                            .put("path", JSONObject().put("type", "string").put("description", "只在发沙箱里现成的文件时写：它的路径（/workspace、/chat、/tmp 开头）。写了就原样发这一份，什么类型都行；这时 format 填 txt、content 留空。")),
                     ).put("required", JSONArray(listOf("name", "format", "content"))),
                 ),
             ),
@@ -124,18 +129,23 @@ object SentFiles {
         val again = ArrayList<String>()
         val now = System.currentTimeMillis()
         recent.entries.removeAll { now - it.value.second > 120_000 }
+        val missing = ArrayList<String>()
         val jobs = items.take(6).mapNotNull { o ->
-            val f = o.optString("format").lowercase().let { if (it in setOf("docx", "pdf", "txt", "md")) it else "txt" }
-            var base = o.optString("name").trim().replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").ifEmpty { "文件" }.take(40)
+            // 沙箱里现成的文件：原样发，扩展名跟着它自己
+            val from = o.optString("path").trim()
+            val src = if (from.isEmpty()) null else SbxTools.hostFile(from)?.takeIf { it.isFile }
+            if (from.isNotEmpty() && src == null) { missing += from; return@mapNotNull null }
+            val f = if (src != null) src.extension.lowercase().ifEmpty { "txt" } else o.optString("format").lowercase().let { if (it in setOf("docx", "pdf", "txt", "md")) it else "txt" }
+            var base = o.optString("name").trim().replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").ifEmpty { src?.nameWithoutExtension ?: "文件" }.take(40)
             if (base.endsWith(".$f", true)) base = base.dropLast(f.length + 1)
             var nm = "$base.$f"; var k = 2
             while (!taken.add(nm)) nm = "$base（${k++}）.$f"
-            val sig = f + "|" + base + "|" + o.optString("content").trim().hashCode()
+            val sig = f + "|" + base + "|" + (if (src != null) src.path + src.length() + src.lastModified() else o.optString("content").trim()).hashCode()
             recent[sig]?.let { (old, _) -> if (file(old)?.exists() == true || state.containsKey(old)) { again += name(old); return@mapNotNull null } }
             val ref = "$PREFIX$batch/$nm"
             recent[sig] = ref to now
             withContext(Dispatchers.Main) { state[ref] = null; fresh.add(ref); born[ref] = System.nanoTime(); onCard(ref) }
-            Triple(ref, f, o.optString("content"))
+            Triple(ref, if (src != null) FROM + src.absolutePath else f, o.optString("content"))
         }
         val done = ArrayList<String>(); val bad = ArrayList<String>(); val noPic = ArrayList<String>()
         // Word / PDF 里的 ![说明](地址)：先把图都拿下来（每个地址拿一次，最多 20 张），拿不到的那张在文件里写「（图：说明，没拿到）」
@@ -150,6 +160,12 @@ object SentFiles {
             val nm = name(ref)
             val err = withContext(Dispatchers.IO) {
                 runCatching {
+                    if (f.startsWith(FROM)) {
+                        val file = File(f.removePrefix(FROM))
+                        if (file.length() > 200L * 1024 * 1024) error("超过 200 MB")
+                        file.copyTo(File(dir, nm), overwrite = true)
+                        return@runCatching null
+                    }
                     if (body.isBlank()) error("内容是空的")
                     val bytes = when (f) {
                         "docx" -> Docx.build("", body, pics)
@@ -168,6 +184,7 @@ object SentFiles {
         return ToolOut(
             (if (done.isEmpty()) "" else "发好了：" + done.joinToString("、") + "。文件卡在你这条回复里，不用把内容再贴一遍，说一两句就好。") +
                 (if (bad.isEmpty()) "" else "没打包成：" + bad.joinToString("、") + "。可以改一改再发，或如实告诉对方。") +
+                (if (missing.isEmpty()) "" else "沙箱里没有这些文件：" + missing.joinToString("、") + "。先用 list_dir 看看路径对不对。") +
                 (if (noPic.isEmpty()) "" else "有 ${noPic.size} 张图没拿到（" + noPic.joinToString("、") + "），文件里那个位置写着「没拿到」，如实告诉对方。") +
                 (if (again.isEmpty()) "" else again.joinToString("、") + " 刚才已经发过了，卡片就在你这条回复里，不用再发。") +
                 (if (items.size > 6) "一次最多 6 份，后面的没发。" else ""),

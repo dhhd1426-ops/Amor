@@ -55,6 +55,7 @@ object LocalTools {
         Group("video", "film", "视频解析", "看懂你发来的视频链接。"),
         Group("motion", "film", "动效检查", "做动画作品时逐帧检查。"),
         Group("pan", "cloud", "网盘", "读写网盘里的文件。"),
+        Group(SbxTools.GROUP, "terminal", "沙箱", "在手机里的 Ubuntu 系统跑命令、读写文件。"),
         Group("web", "hand", "浏览器控制", "在 App 里打开网站替你点、填，登录和付款由你来。"),
         Group("ask", "ask", "询问用户", "允许助手提出简短问题，并在你回答后继续生成。"),
         Group(TIME, "clock", "时间信息", "读取设备日期、星期、时间、时区、UTC 偏移和时间戳。", true),

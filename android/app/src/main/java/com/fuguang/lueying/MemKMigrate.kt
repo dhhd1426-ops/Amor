@@ -40,6 +40,62 @@ object KMigrate {
         p.items.filter { !it.span }.map { Input(it.id, p.id, contentOf(it.text, it.diary.ifBlank { it.detail })) }.filter { it.content.isNotBlank() }
     }
 
+    /* ---------- 导出、导入（旧版记忆页右上角） ---------- */
+
+    const val EXPORT_TITLE = "Amor 旧版记忆导出"
+
+    /**
+     * 导出成一份文字，格式照 Kelivo legacy_memory_page.dart 的 buildExportText：两行抬头，每位助理一段「## 助手：名字」，每条一行「- 内容」。
+     * Kelivo 的内容都是一行；Amor 的旧记忆有标题有正文，正文接在下面、每行缩进两格，导入时才分得回来。
+     */
+    fun exportText(groups: List<Pair<String, List<String>>>, stamp: String): String = buildString {
+        append("# ").append(EXPORT_TITLE).append('\n').append("# ").append(stamp).append("\n\n")
+        for ((name, items) in groups) {
+            if (items.isEmpty()) continue
+            append("## 助手：").append(name.replace('\n', ' ')).append('\n')
+            for (c in items) {
+                val lines = c.trim().split('\n')
+                append("- ").append(lines.first().trimEnd()).append('\n')
+                lines.drop(1).forEach { append("  ").append(it.trimEnd()).append('\n') }
+            }
+            append('\n')
+        }
+    }.trimEnd()
+
+    /** 读回导出的那份文字（Kelivo 导出的也认）：每位助理的名字和她名下的一条条内容。认不出一条就返回空表。 */
+    fun parseExport(text: String): List<Pair<String, List<String>>> {
+        val out = ArrayList<Pair<String, MutableList<String>>>()
+        var cur: StringBuilder? = null
+        fun flush() {
+            val c = cur?.toString()?.trim('\n')?.trimEnd().orEmpty()
+            if (c.isNotBlank()) out.lastOrNull()?.second?.add(c)
+            cur = null
+        }
+        for (raw in text.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+            val line = raw.trimEnd()
+            when {
+                line.startsWith("## ") -> {
+                    flush()
+                    val name = line.removePrefix("## ").trim().let { n -> listOf("助手：", "助手:", "Assistant: ", "Assistant:").firstOrNull { n.startsWith(it) }?.let { n.removePrefix(it) } ?: n }.trim()
+                    out += name to ArrayList()
+                }
+                line.startsWith("- ") && out.isNotEmpty() -> { flush(); cur = StringBuilder(line.removePrefix("- ")) }
+                line.startsWith("#") && cur == null -> {}
+                cur != null && (line.isEmpty() || raw.startsWith("  ")) -> cur!!.append('\n').append(if (line.isEmpty()) "" else raw.substring(2).trimEnd())
+                else -> {}
+            }
+        }
+        flush()
+        return out.filter { it.second.isNotEmpty() }
+    }
+
+    /** 导入时一条内容拆回「标题、正文」：第一行是标题，其余是正文。 */
+    fun splitContent(content: String): Pair<String, String> {
+        val c = content.trim()
+        val i = c.indexOf('\n')
+        return if (i < 0) c to "" else c.substring(0, i).trim() to c.substring(i + 1).trim()
+    }
+
     private fun sha(s: String) = java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
     /** 同一位助理的同一段内容，迁到同一个去处，标记就一样。 */

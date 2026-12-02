@@ -112,6 +112,7 @@ object KI {
     val chat = Ic("M7.9 20A9 9 0 1 0 4 16.1L2 22Z")
     val image = Ic("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM21 15l-3.09-3.09a2 2 0 0 0-2.82 0L6 21", listOf(floatArrayOf(9f, 9f, 2f)))
     val chev = Ic("M9 18l6-6-6-6")
+    val terminal = Ic("M4 17L10 11 4 5M12 19L20 19")
     val info = Ic("M12 16v-4M12 8h.01", listOf(floatArrayOf(12f, 12f, 10f)))
     val doc = Ic("M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4")
     val book = Ic("M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h5")
@@ -139,7 +140,7 @@ object KI {
     val quote = Ic("M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z")
     fun group(key: String) = when (key) {
         "globe" -> globe; "sparkle" -> sparkle; "doc" -> doc; "pic" -> pic; "clock" -> clock; "pact" -> pact; "book" -> book; "film" -> film
-        "cloud" -> cloud; "hand" -> hand; "ask" -> ask; "clip" -> clip; "speak" -> speak; "calc" -> calc; "pin" -> pin; "sun" -> sun; else -> sparkle
+        "cloud" -> cloud; "hand" -> hand; "ask" -> ask; "clip" -> clip; "speak" -> speak; "calc" -> calc; "pin" -> pin; "sun" -> sun; "terminal" -> terminal; else -> sparkle
     }
 }
 
