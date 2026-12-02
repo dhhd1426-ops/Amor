@@ -1,0 +1,30 @@
+name: Publish check APK 578
+
+on:
+  push:
+    branches: [release/check-apk-578]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15575357861/zip" > artifact.zip
+          echo "d9fd4db4968eb6d87fb31be5fcad8553692fa3998e1769e01be2f48ad69fb8f8  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-578.apk > fuguang-lueying-578.apk
+          test -s fuguang-lueying-578.apk
+          unzip -tq fuguang-lueying-578.apk
+          gh release create app-build-578 fuguang-lueying-578.apk \
+            --target efe9d5608d043523edfe6764a39077ce8508b1cf --prerelease \
+            --title "浮光掠影 App 第 578 版" \
+            --notes "明说「记」就真记；删跨聊天回忆的自动比对；记忆四类默认全带、指令类照着做、纠正记成指令、迁移不重复带标题。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46819144925"
