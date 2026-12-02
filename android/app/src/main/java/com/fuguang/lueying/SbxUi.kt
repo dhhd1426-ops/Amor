@@ -308,6 +308,20 @@ private fun SbxAskCard(ask: SbxAsk, compact: Boolean) {
                 CardButton(0, BtnTone.Primary, "去装", { Sbx.show() }, Modifier.widthIn(min = 92.dp)) { _, ink -> Txt("去装", ink, 13.5.sp, Modifier.padding(horizontal = 14.dp)) }
                 CardButton(0, BtnTone.Quiet, "先不用", { ask.answer.complete("no") }, Modifier.widthIn(min = 92.dp)) { _, ink -> Txt("先不用", ink, 13.5.sp, Modifier.padding(horizontal = 14.dp)) }
             }
+        } else if (ask.kind == "peer") {
+            // 动别的助理的记忆之前问你（PeerMem，原型 3cDu77pbDsHpHSB648z2fN）：要动的是谁的记忆，同意 / 先不要
+            Row(
+                Modifier.padding(top = 10.dp).fillMaxWidth().background(veil(.06f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(32.dp).background(veil(.08f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { SvgIcon(PeerMem.book, Page.ink, 18.dp, stroke = 1.8f) }
+                Spacer(Modifier.width(10.dp))
+                Txt(ask.command, Page.ink, 13.5.sp, Modifier.weight(1f), maxLines = 1)
+            }
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CardButton(0, BtnTone.Primary, "同意", { ask.answer.complete("ok") }, Modifier.widthIn(min = 92.dp)) { _, ink -> Txt("同意", ink, 13.5.sp, Modifier.padding(horizontal = 14.dp)) }
+                CardButton(0, BtnTone.Quiet, "先不要", { ask.answer.complete("no") }, Modifier.widthIn(min = 92.dp)) { _, ink -> Txt("先不要", ink, 13.5.sp, Modifier.padding(horizontal = 14.dp)) }
+            }
         } else {
             Row(
                 Modifier.padding(top = 10.dp).fillMaxWidth().background(veil(.06f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -331,7 +345,7 @@ private fun SbxAskCard(ask: SbxAsk, compact: Boolean) {
 private val SbxStep.hasBody: Boolean get() = cmd.isNotEmpty() || out.isNotEmpty() || files.isNotEmpty() || code.isNotEmpty() || diff.isNotEmpty() || img.isNotEmpty()
 
 /** ThinkTrail 问：这一步是不是沙箱的、点开有没有内容。 */
-internal fun sbxStep(tool: String?, detail: String): SbxStep? = if (tool != null && tool in SbxTools.names) SbxStep.decode(detail) else null
+internal fun sbxStep(tool: String?, detail: String): SbxStep? = if (tool != null && (tool in SbxTools.names || tool in PeerMem.names)) SbxStep.decode(detail) else null
 internal fun sbxHasBody(s: SbxStep): Boolean = s.hasBody
 
 private val sbxGreen: Color get() = if (Skin.light) Color(0xFF1F7A45) else Color(0xFF8FD6A8)

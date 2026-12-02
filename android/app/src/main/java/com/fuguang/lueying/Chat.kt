@@ -397,7 +397,7 @@ class ChatState(val history: ConvStore) {
                 val videoRefs = MotionTools.references(history)
                 val motionReviewer = AttachLook.helper(store)?.let { (id, name) -> ArtworkJob.Model(provider(id), store.config(id), name, store.effort(id, name)) }
                 val motion = MotionTools.Session(videoRefs, Attach.vision(p.id, model0), motionReviewer)
-                val specs = listOf(Steps.spec) + (if (!who.noteOn) emptyList() else if (MemK.legacy) Memory.toolSpecs else MemK.specs(AssistantExt.of(who)) + Memory.ownSpecs(who)) +
+                val specs = listOf(Steps.spec) + (if (!who.noteOn) emptyList() else if (MemK.legacy) Memory.toolSpecs else MemK.specs(AssistantExt.of(who)).filter { it.name != MemK.PROFILE || !MemSets.on(who.id) } + Memory.ownSpecs(who)) + PeerMem.specs(who) +
                     (if (on("works")) Works.specs.filter { it.name != Works.MAKE } + WorkJobs.spec + WorkJobs.statusSpec + WorkJobs.stopSpec + WorkJobs.resumeSpec else emptyList()) +
                     (if (on("file")) listOf(SentFiles.spec) else emptyList()) + (if (on("pic")) listOf(SentPics.spec) else emptyList()) +
                     (if (on("pact")) Pacts.specs else emptyList()) + (if (on("worldbook")) listOf(WbTools.spec) else emptyList()) + (if (on("material")) Materials.specs else emptyList()) + (if (on("video")) VideoParse.specs else emptyList()) +
@@ -480,6 +480,8 @@ class ChatState(val history: ConvStore) {
                         { n, a ->
                             val idx = liveSteps.size
                             liveSteps.add(ToolStep(thinkText.length, n, Trail.liveTitle(n), Trail.detail(n, a), done = false))
+                            // 这次调用最后落在思考过程的哪一行：一般就是 idx；PeerMem 会先把「申请」「写新的一套」定成单独一行，再接一行新的（-1 = 那一行已经定好，收尾时不再改）
+                            var row = idx
                             var made = n != Works.MAKE && n != Works.EDIT
                             if (!made && workDraft == null) workDraft = WorkDraft(partial.length, n, 0, WorkDraft.title(n, a.toString()))
                             when (n) { Works.MAKE, Works.EDIT, WorkJobs.START, SentFiles.TOOL -> happened += "work"; SentPics.TOOL -> happened += "photo"; Materials.LOOK -> happened += "photo"; WebSearch.TOOL -> happened += "web" }
@@ -528,6 +530,13 @@ class ChatState(val history: ConvStore) {
                             else if (n in SbxTools.names) SbxTools.run(n, a, cur, history.filter { it.role == "user" }.flatMap { it.files }, Attach.vision(p.id, model0)) { d ->
                                 if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d)
                             }
+                            else if (n in PeerMem.tools) PeerMem.run(who, n, a, cur, PeerMem.Rows(
+                                { t, d -> if (row in liveSteps.indices) liveSteps[row] = liveSteps[row].copy(title = t ?: liveSteps[row].title, detail = d) },
+                                { name, title, d, more ->
+                                    if (row in liveSteps.indices) liveSteps[row] = liveSteps[row].copy(name = name, title = title, detail = d, done = true)
+                                    if (more) { row = liveSteps.size; liveSteps.add(ToolStep(thinkText.length, n, Trail.liveTitle(n), "", done = false)) } else row = -1
+                                },
+                            ))
                             else if (Mcp.owns(n)) Mcp.run(n, a)
                             else if (n in Novel.names) Novel.run(a, novels)
                             else ToolOut("没有这个工具：$n", failed = true)
@@ -549,7 +558,7 @@ class ChatState(val history: ConvStore) {
                                 // 没做成的作品如实标出来，不显示「做好了」
                                 val t = if (made) Trail.doneTitle(n, a) else Trail.failTitle(n, a)
                                 if (!made && n !in MotionTools.names && n != Steps.TOOL) slips += Lessons.WORK
-                                if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(title = t, done = true, detail = if (n == Recall.OPEN) Recall.lastOpen.ifEmpty { liveSteps[idx].detail } else liveSteps[idx].detail)
+                                if (row in liveSteps.indices) liveSteps[row] = liveSteps[row].copy(title = t, done = true, detail = if (n == Recall.OPEN) Recall.lastOpen.ifEmpty { liveSteps[row].detail } else liveSteps[row].detail)
                                 if (n == Works.MAKE || n == Works.EDIT) workDraft = null
                                 checkpoint()
                             }
@@ -948,7 +957,7 @@ fun ChatPage(
             }
             Box(
                 Modifier.weight(1f).fillMaxWidth()
-                    .onGloballyPositioned { val r = it.boundsInWindow(); Whale.room(r.top, r.bottom) }
+                    .onGloballyPositioned { val r = it.boundsInWindow(); Whale.room(r.top, r.bottom - if (hello) 0f else with(density) { InputUnder.toPx() }) }
                     .graphicsLayer { alpha = 1f - dressA * (if (hello) 1f else .75f) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -970,6 +979,7 @@ fun ChatPage(
                     },
                     onStop = { chat.stop() },
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                    under = if (hello) 0.dp else InputUnder,
                 )
             }
         }
@@ -1175,6 +1185,9 @@ private fun Conversation(
     var lastUserTop by remember { mutableFloatStateOf(0f) }
     var endY by remember { mutableFloatStateOf(0f) }
     val gapPx = with(density) { 14.dp.toPx() }
+    // 这一块的下沿垫在输入胶囊身后（InputUnder）：量「看得见的高度」时要减掉
+    val underPx = with(density) { InputUnder.toPx() }
+    val tailPx = with(density) { (InputUnder + 40.dp).toPx() }
     val lastUser = chat.messages.indexOfLast { it.role == "user" }
     // 前情（Fold.kt）：分隔线插在整理过的和原样留着的中间；整理时先画在要整理到的那一条
     val convNow = chat.convId?.let { chat.history.get(it) }
@@ -1208,27 +1221,40 @@ private fun Conversation(
     LaunchedEffect(notes.size) {
         if (notes.isEmpty() || System.currentTimeMillis() - notes.last().at > 1200) return@LaunchedEffect
         repeat(3) { withFrameNanos { } }
-        val to = (endY - viewport + with(density) { 40.dp.toPx() }).toInt()
+        val to = (endY - viewport + underPx + with(density) { 40.dp.toPx() }).toInt()
         if (to > scroll.value) scroll.animateScrollTo(to)
     }
 
     // 最后一条你的消息下面留足空白，让它能滑到屏幕上方；回答越长空白越少，屏幕位置不变
-    val spacerPx = if (lastUser < 0) 0f else max(0f, viewport - (endY - lastUserTop) - with(density) { 22.dp.toPx() })
+    // 滑到最末，最后一行停在胶囊上方 50dp（tailPx），不落进底下的渐隐里
+    val spacerPx = if (lastUser < 0) tailPx else max(tailPx, viewport - (endY - lastUserTop) - with(density) { 22.dp.toPx() })
 
-    // 顶栏下面渐隐：字滑上去慢慢淡掉，不被一刀切开；淡的高度跟着滑动距离长到 40dp，还在最顶上时第一行不淡（原型 XYDpQVepjD8DweQeihE8EX）
-    Box(
-        Modifier.fillMaxSize().onSizeChanged { viewport = it.height }
-            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val f = min(scroll.value.toFloat(), 40.dp.toPx())
-                if (f > .5f) drawRect(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = f),
-                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                )
-            },
-    ) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 6.dp)) {
+    // 两头渐隐，不被一刀切开（docs/界面.md）。顶上：字滑上去慢慢淡掉，淡的高度跟着滑动距离长到 40dp，还在最顶上时第一行不淡（原型 XYDpQVepjD8DweQeihE8EX）。
+    // 底下：对话垫到输入胶囊身后，从胶囊上沿往上 40dp 起淡，到这一块的下沿（胶囊中线）淡完；只淡字和卡片，壁纸不压暗（原型 HvP3Z9jwvvRDhj6xciZhyR）。
+    // 画在滚动那一列上：「回到最新」不在这一层里，不跟着淡。
+    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it.height }) {
+        Column(
+            Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val f = min(scroll.value.toFloat(), 40.dp.toPx())
+                    if (f > .5f) drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = f),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                    val band = (InputUnder + 30.dp).toPx()
+                    if (size.height > band) drawRect(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Color.Black, .15f to Color.Black.copy(alpha = .92f), .35f to Color.Black.copy(alpha = .7f),
+                            .6f to Color.Black.copy(alpha = .32f), .8f to Color.Black.copy(alpha = .1f), 1f to Color.Transparent,
+                            startY = size.height - band, endY = size.height,
+                        ),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                    )
+                }
+                .verticalScroll(scroll).padding(top = 6.dp),
+        ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
                 chat.messages.forEachIndexed { i, m ->
                     // 编辑重发时：那条自己变淡，后面的回复也变淡（发送后会被替换）
@@ -1315,11 +1341,11 @@ private fun Conversation(
         }
         // 内容（不算末尾空白）还在屏幕下面时，显示「↓ 回到最新」
         // 以前直接读 scroll.value：滚一个像素整段对话重组一次。现在只在跨过门槛那一下变
-        val below by remember(density) { derivedStateOf { endY - (scroll.value + viewport) > with(density) { 60.dp.toPx() } } }
+        val below by remember(density) { derivedStateOf { endY - (scroll.value + viewport - underPx) > with(density) { 60.dp.toPx() } } }
         if (below) {
             Pressable(
-                { scope.launch { scroll.animateScrollTo((endY - viewport + with(density) { 40.dp.toPx() }).toInt().coerceAtLeast(0)) } },
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                { scope.launch { scroll.animateScrollTo((endY - viewport + underPx + with(density) { 40.dp.toPx() }).toInt().coerceAtLeast(0)) } },
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + InputUnder),
                 label = "回到最新",
             ) { _ ->
                 Box(
@@ -1341,6 +1367,9 @@ fun UserBubble(raw: String, compact: Boolean, modifier: Modifier = Modifier) {
             .padding(horizontal = 16.dp, vertical = 11.dp),
     ) { BasicText(userLinks(text), style = TextStyle(fontFamily = Sans, color = Page.ink, fontSize = 15.sp, lineHeight = 24.sp)) }
 }
+
+/** 对话垫到输入胶囊身后的那一截：胶囊上方 10dp 空隙 + 一行胶囊的上半截（27dp）。字从这一截往上 30dp（胶囊上沿往上 40dp）起淡，到胶囊中线淡完。 */
+private val InputUnder = 37.dp
 
 private val urlRe = Regex("https?://[A-Za-z0-9._~:/?#\\[\\]@!$&'*+,;=%-]+")
 
@@ -1470,6 +1499,7 @@ private fun ChatInput(
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier,
+    under: Dp = 0.dp,
 ) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -1514,7 +1544,9 @@ private fun ChatInput(
             val pl = m.measure(c)
             // 展开时是一整块（照 Claude App）：不贴死键盘，离键盘留 10dp，四角都圆
             val sink = ((bottomGap - 10.dp).toPx() * fold.dock.coerceIn(0f, 1f)).toInt().coerceIn(0, pl.height)
-            layout(pl.width, pl.height - sink) { pl.place(0, 0) }
+            // 再少报 under 这一截、自己往上画回原位：胶囊位置不变，上面的对话垫到胶囊身后（底下那段渐隐在 Conversation 里）
+            val u = under.roundToPx().coerceIn(0, pl.height - sink)
+            layout(pl.width, pl.height - sink - u) { pl.place(0, -u) }
         }
         .graphicsLayer {
             // 收回一行弹过头时往下沉一下，展开弹过头时往上撑一点（只是一瞬间的弹性，不占位置）

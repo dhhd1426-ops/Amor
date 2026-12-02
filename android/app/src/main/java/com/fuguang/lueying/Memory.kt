@@ -156,6 +156,12 @@ object Memory {
         save()
     }
 
+    /** 一条记忆怎么读回来、存成什么样：[save]、[read] 和 MemSets 收着的那一套用同一份。 */
+    internal fun memOf(it: JSONObject) = mem(it)
+    internal fun memJson(it: Mem): JSONObject = JSONObject().put("id", it.id).put("t", it.text).put("d", it.detail).put("at", it.at).put("c", it.conv).put("ct", it.convTitle).put("k", it.kind).put("b", it.by)
+        .apply { if (it.diary.isNotBlank()) put("w", it.diary); if (it.moment) put("mo", true); if (it.pin) put("pin", true); if (it.done) put("ok", true); if (it.under.isNotEmpty()) put("up", it.under); if (it.till > 0) put("till", it.till) }
+        .apply { if (it.kind == Lessons.KIND) put("pv", it.pv).put("sc", it.scene).put("u", it.used).put("f", it.failed).put("ua", it.usedAt) }
+
     private fun mem(it: JSONObject) = Mem(it.optString("id"), it.optString("t"), it.optString("d"), it.optLong("at"), it.optString("c"), it.optString("ct"), it.optString("k", "know").ifBlank { "know" }, it.optString("b").ifBlank { if (it.optString("c").isEmpty()) "you" else "her" },
         it.optString("pv"), it.optString("sc"), it.optInt("u"), it.optInt("f"), it.optLong("ua"), it.optString("w"), it.optBoolean("mo"),
         it.optBoolean("pin"), it.optBoolean("ok"), it.optString("up"), it.optLong("till"))
@@ -173,9 +179,7 @@ object Memory {
         val a = JSONArray()
         all.forEach { p ->
             val m = JSONArray()
-            p.items.forEach { m.put(JSONObject().put("id", it.id).put("t", it.text).put("d", it.detail).put("at", it.at).put("c", it.conv).put("ct", it.convTitle).put("k", it.kind).put("b", it.by)
-                .apply { if (it.diary.isNotBlank()) put("w", it.diary); if (it.moment) put("mo", true); if (it.pin) put("pin", true); if (it.done) put("ok", true); if (it.under.isNotEmpty()) put("up", it.under); if (it.till > 0) put("till", it.till) }
-                .apply { if (it.kind == Lessons.KIND) put("pv", it.pv).put("sc", it.scene).put("u", it.used).put("f", it.failed).put("ua", it.usedAt) }) }
+            p.items.forEach { m.put(memJson(it)) }
             a.put(JSONObject().put("id", p.id).put("name", p.name).put("sys", p.sys).put("on", p.memOn).put("lesson", p.lessonsOn).put("note", p.noteOn).put("fold", p.foldOn)
                 .put("first", p.firstAt).put("last", p.lastAt).put("chats", p.chats)
                 .put("tempOn", p.tempOn).put("temp", p.temp.toDouble()).put("topOn", p.topOn).put("top", p.top.toDouble()).put("limit", p.limit).put("m", m).put("e", Entries.write(p.entries)).put("tidyAt", p.tidyAt).put("tidyChats", p.tidyChats).put("tidyDay", p.tidyDay))

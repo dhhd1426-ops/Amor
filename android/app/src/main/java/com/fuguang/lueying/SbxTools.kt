@@ -27,7 +27,7 @@ import java.io.File
  * · 沙箱还没装时，shell 会先长出一张「现在装吗」的小卡片。
  */
 class SbxAsk(val kind: String, val text: String, val command: String = "") {
-    /** install：ok 装好了 / no 先不用。command：ok 可以 / all 这段对话都不用问 / no 先不要。 */
+    /** install：ok 装好了 / no 先不用。command：ok 可以 / all 这段对话都不用问 / no 先不要。peer（PeerMem）：ok 同意 / no 先不要。 */
     val answer = CompletableDeferred<String>()
 }
 
@@ -180,6 +180,9 @@ object SbxTools {
 
     /** Chat.kt 每轮开始时叫一次。 */
     fun startTurn(conv: String?) { Sbx.turn = conv; declined = null }
+
+    /** 别处也要「先问你一声」时借这张小卡（PeerMem：动别的助理的记忆）。kind = "peer"：text 是她说的话，command 是要动的东西；回 ok / no。 */
+    internal suspend fun askUser(a: SbxAsk): String = ask(a)
 
     private suspend fun ask(a: SbxAsk): String = askLock.withLock {
         withContext(Dispatchers.Main) { asking = a }

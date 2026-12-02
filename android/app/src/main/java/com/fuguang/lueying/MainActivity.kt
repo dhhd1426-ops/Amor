@@ -59,6 +59,8 @@ class MainActivity : ComponentActivity() {
         MemModel.init(prefs)
         MemK.init(prefs)
         MemK.repair()
+        // 别的助理给她换上的一整套记忆、同意过谁动谁的记忆（MemSets.kt、PeerMem.kt）
+        MemSets.init(prefs); PeerMem.init(prefs)
         FoldModel.init(prefs); CtxWin.init(prefs)
         ArchivedTeamWorks.load(prefs)
         Mcp.init(this, prefs)

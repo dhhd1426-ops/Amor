@@ -95,6 +95,7 @@ object Trail {
         in ClockTools.names -> ClockTools.liveTitle(n)
         in WebHand.names -> WebHand.liveTitle(n)
         in SbxTools.names -> SbxTools.title(n)
+        in PeerMem.names -> PeerMem.liveTitle(n)
         SentFiles.TOOL -> "正在打包文件"; SentPics.TOOL -> "正在拿图"; Pacts.SET -> "正在记约定"; Pacts.DROP -> "正在取消约定"; Works.MAKE -> "正在动手做"; WorkJobs.START -> "正在交代"; WorkJobs.STOP -> "正在停下"; WhaleTools.ACT -> "正在动一下"; WorkJobs.RESUME -> "正在接着做"; "get_work_status" -> "正在查做到哪"; Works.EDIT -> "正在改作品"; Works.READ -> "正在看原稿"; Steps.TOOL -> "正在理要做的事"
         Novel.FIND -> "正在查原文"; WbTools.WRITE -> "正在写世界书"
         else -> if (Mcp.owns(n)) Mcp.note(n).trimEnd('…') else "正在处理"
@@ -125,6 +126,7 @@ object Trail {
         in ClockTools.names -> ClockTools.doneTitle(n, a)
         in WebHand.names -> WebHand.doneTitle(n, a)
         in SbxTools.names -> SbxTools.title(n)
+        in PeerMem.names -> PeerMem.title(n, a)
         Materials.LOOK -> "看了 ${a.optJSONArray("urls")?.length() ?: 0} 件素材"
         Works.READ -> "看了原稿"; Steps.TOOL -> Steps.doneTitle(a)
         Novel.FIND -> "查了原文"
@@ -132,7 +134,7 @@ object Trail {
     }
 
     fun failTitle(n: String, a: JSONObject): String =
-        if (n in SbxTools.names) SbxTools.title(n) else if (n in MotionTools.names) "画面检查未完成" else if (n == WbTools.WRITE) "世界书没写成" else if (n == Steps.TOOL) "要做的事没记上" else if (n == Works.EDIT) "「${workTitle(a)}」没改成" else "作品「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」没做成"
+        if (n in SbxTools.names) SbxTools.title(n) else if (n in PeerMem.names) PeerMem.title(n, a) else if (n in MotionTools.names) "画面检查未完成" else if (n == WbTools.WRITE) "世界书没写成" else if (n == Steps.TOOL) "要做的事没记上" else if (n == Works.EDIT) "「${workTitle(a)}」没改成" else "作品「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」没做成"
 
     private fun workTitle(a: JSONObject) = a.optString("title").trim().ifEmpty { Works.get(a.optString("id").trim())?.title ?: "作品" }.take(20)
 
@@ -169,6 +171,7 @@ object Trail {
         in ClockTools.names -> calIcon
         in WebHand.names -> globe
         in SbxTools.names -> SbxI.tool(n)
+        in PeerMem.names -> PeerMem.icon(n)
         else -> if (Mcp.owns(n)) plug else feather
     }
 
@@ -637,7 +640,7 @@ private fun mergeRepeats(items: List<TrailItem>): List<TrailItem> {
     for (it in items) {
         val prev = out.lastOrNull()
         val same = prev != null && n >= 1 && it.tool != null && prev.tool != null && !it.live && !prev.live &&
-            it.tool.name == prev.tool.name && it.tool.name != Steps.TOOL && it.tool.name !in SbxTools.names && it.tool.done && prev.tool.done && it.title == prev.title.substringBefore(" · ")
+            it.tool.name == prev.tool.name && it.tool.name != Steps.TOOL && it.tool.name !in SbxTools.names && it.tool.name !in PeerMem.names && it.tool.done && prev.tool.done && it.title == prev.title.substringBefore(" · ")
         if (same && prev != null) {
             n++
             if (it.detail.isNotBlank() && it.detail !in prev.detail) out[out.lastIndex] = TrailItem(prev.key, prev.tool, prev.title, (prev.detail + "\n" + it.detail).trim(), false)

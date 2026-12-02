@@ -124,8 +124,11 @@ internal fun Mem3Layers(p: Persona) {
     val mine = MemK.visible(p.id)
     val pref = mine.filter { Mem3.layer(it.type) == Mem3.PREF }.sortedByDescending { it.updated }
     val about = mine.filter { Mem3.layer(it.type) == Mem3.ABOUT }.sortedByDescending { it.updated }
-    val fields = MemK.profileFields()
+    // 她正用着别的助理写的一整套（MemSets）：名片和画像是大家共用的，不在那一套里，这一页也不列
+    val fields = if (MemSets.on(p.id)) emptyList() else MemK.profileFields()
 
+    if (MemSets.diag.isNotEmpty()) DiagBox(MemSets.diag)
+    M3SwapRow(p, st)
     M3Layer(p.name.ifBlank { "她" } + " 的记忆", M3.HER_SAY, her.size, st.open == Mem3.HER, { st.toggle(Mem3.HER) }, { m3HerEdit(p, st, null) }) {
         if (Reflect.diag.isNotEmpty()) DiagBox(Reflect.diag)
         Row(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -141,6 +144,41 @@ internal fun Mem3Layers(p: Persona) {
         M3List(fields.isEmpty() && about.isEmpty()) {
             fields.forEachIndexed { i, f -> key("f:" + f.key) { M3FieldRow(f, i > 0) } }
             about.forEachIndexed { i, m -> key(m.id) { M3KRow(p, st, Mem3.ABOUT, m, i > 0 || fields.isNotEmpty()) } }
+        }
+    }
+}
+
+/**
+ * 她正用着别的助理写的一整套记忆（MemSets，原型 3cDu77pbDsHpHSB648z2fN）：三层上面多这一行。
+ * 「换回原来的」把现用的和收着的对调，底下那条撤销再调回去；原来那套一直原样收着。
+ */
+@Composable
+private fun M3SwapRow(p: Persona, st: M3State) {
+    val on = MemSets.on(p.id)
+    // 收起的那 340ms 里名字还得在：记着最后一次是谁写的
+    var author by remember(p.id) { mutableStateOf(MemSets.by(p.id)) }
+    if (on) author = MemSets.by(p.id)
+    M3Fold(on, 340) {
+        val who = Memory.get(author)
+        Row(
+            Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(K.card).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (who != null) { PersonaDot(who, 22.dp); Spacer(Modifier.width(10.dp)) }
+            Txt(who?.name?.trim().orEmpty().ifEmpty { "别人" } + "写的一套", K.ink, 15.5.sp, Modifier.weight(1f), maxLines = 1)
+            Pressable({
+                if (MemSets.exchange(p)) {
+                    st.expanded = ""
+                    MkUndo.show("换回了原来那套") { MemSets.exchange(p) }
+                }
+            }, label = "换回原来的") { pr ->
+                val s by animateFloatAsState(if (pr) 1.06f else 1f, tween(if (pr) 90 else 250, easing = K.decel), label = "m3swap")
+                Txt(
+                    "换回原来的", K.onAcc, 14.5.sp,
+                    Modifier.graphicsLayer { scaleX = s; scaleY = s }.clip(RoundedCornerShape(50)).background(K.acc).padding(horizontal = 18.dp, vertical = 10.dp),
+                    weight = FontWeight.Medium, maxLines = 1,
+                )
+            }
         }
     }
 }
