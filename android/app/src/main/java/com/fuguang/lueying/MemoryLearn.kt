@@ -2,6 +2,7 @@ package com.fuguang.lueying
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,15 +91,34 @@ object Reflect {
 
     /** 给记忆模型看的目录：编号、日期、类别、标题，不是周月年那份的带正文（截一截）；mark 里的标 *。 */
     private fun listing(p: Persona, mark: Set<String> = emptySet()): String {
-        val secs = MemTree.sections(p)
+        // 三层记忆：记忆模型只看得见她这一层（Mem3.sections），人和规矩那几类不归它管
+        val secs = if (MemK.legacy) MemTree.sections(p).map { it.name to it.items } else Mem3.sections(p.items, Memory.userCall).map { it.name to it.items }
         if (secs.isEmpty()) return "（还没有）"
-        return secs.joinToString("\n\n") { s ->
-            "【${s.name}】\n" + s.items.joinToString("\n") { m ->
-                (if (m.id in mark) "* " else "- ") + "[${m.code}] ${MemTree.date(m)} · ${MemTree.kindZh(m.kind)}" +
+        return secs.joinToString("\n\n") { (name, items) ->
+            "【$name】\n" + items.joinToString("\n") { m ->
+                (if (m.id in mark) "* " else "- ") + "[${m.code}] ${MemTree.date(m)} · ${kindZh(m)}" +
                     (if (m.pin) " · 常驻" else "") + (if (m.by == "you") " · 他亲手写的" else "") + " · 标题：" + m.text +
                     (if (!m.span) "\n  正文：" + MemTree.body(m).replace("\n", " / ").take(if (m.id in mark) 1500 else 240) else "")
             }
         }
+    }
+
+    /** 给记忆模型看的类别名。旧版里 know 和 talk 都叫「聊过的」；三层记忆里 know 是「了解的」，单独一类。 */
+    private fun kindZh(m: Mem): String = if (MemK.legacy || m.span) MemTree.kindZh(m.kind) else when (Mem3.sub(m)) { Mem3.PROMISE -> "答应的"; Mem3.KNOW -> "了解的"; else -> "聊过的" }
+
+    /** 记忆模型读的写法、回的格式、看的最上层：三层记忆时写法后面接一句「这一本只记三小类」，格式和最上层都只算她这一层。 */
+    private fun style(): String = if (MemK.legacy) MemModel.text else MemModel.text + "\n\n" + Mem3.scope(Memory.userCall)
+    private fun ops(): String = if (MemK.legacy) OPS else Mem3.OPS
+    private fun top(p: Persona): List<Mem> = if (MemK.legacy) MemTree.top(p) else Mem3.top(p.items)
+
+    /**
+     * 三层记忆里她这一本没记上时的诊断（记忆页「她的记忆」里出诊断框）；记上了就清空。旧版记忆照旧不打扰。
+     */
+    var diag by mutableStateOf("")
+        private set
+
+    private fun failed(her: Persona, step: String, why: String) {
+        diag = "她的记忆 · 没记上\n哪一步：$step\n完整报错：$why\n助理：${her.name}\n" + MemK.env()
     }
 
     private const val OPS = """输出：{"ops":[{"op":"add","kind":"pref","title":"…","body":"…","pin":false},{"op":"update","id":"编号","title":"…","body":"…","kind":"…","pin":false},{"op":"delete","id":"编号"}]}
@@ -112,7 +132,7 @@ update 只写要改的字段；正文分段用换行。没什么要变就返回 
             val who = Memory.userCall
             val talk = window.joinToString("\n") { (if (it.role == "user") "$who：" else "${her.name}：") + it.text.take(800) }.take(8000)
             val ask = """
-${MemModel.text}
+${style()}
 
 今天是 ${today()}。
 
@@ -122,9 +142,15 @@ ${listing(her)}
 刚聊完的这一段：
 $talk
 
-$OPS
+${ops()}
 """.trim()
-            MemModel.ask(sys(her), ask, 3000)?.let { raw -> apply(her, raw, conv, convTitle, emptySet()) }
+            if (MemK.legacy) MemModel.ask(sys(her), ask, 3000)?.let { raw -> apply(her, raw, conv, convTitle, emptySet()) }
+            else {
+                val raw = MemModel.ask(sys(her), ask, 3000)
+                if (raw == null) { failed(her, "聊完回看", MemModel.lastError.ifBlank { "记忆模型没有回应" }) }
+                else if (!apply(her, raw, conv, convTitle, emptySet())) { failed(her, "读记忆模型的回答", "回的不是能读的 JSON：" + raw.take(400)) }
+                else { diag = "" }
+            }
         }
     }
 
@@ -136,7 +162,7 @@ $OPS
         lock.withLock {
             if (p.items.none { it.id == m.id }) return
             val ask = """
-${MemModel.text}
+${style()}
 
 今天是 ${today()}。
 
@@ -147,7 +173,7 @@ ${listing(p, setOf(m.id))}
 
 把标 * 的这条写好：是新的事，就 update 它，给标题、正文、类别、要不要常驻；和目录里另一条说的是同一件事，就把内容并进那条（update 那条），再 delete 标 * 的这条。
 
-$OPS
+${ops()}
 """.trim()
             val raw = MemModel.ask(sys(p), ask, 2000) ?: return
             apply(p, raw, m.conv, m.convTitle, setOf(m.id))
@@ -160,8 +186,8 @@ $OPS
      */
     fun daily(p: Persona) {
         val today = MemTree.dayKey(System.currentTimeMillis())
-        // 旧版记忆才有每天整理；照 Kelivo 的那套（MemK.kt）不按天收拢
-        if (!MemK.legacy || !p.noteOn || p.tidyDay == today || p.id in tidying) return
+        // 两种记忆都按天整理她的记忆本：旧版是整本，三层记忆是她自己的那一层（MemK 那几类不按天收拢）
+        if (!p.noteOn || p.tidyDay == today || p.id in tidying) return
         // 理完才标「今天理过」；中途失败的，今天之后发消息再试，一天最多 3 次（第 357 版）
         val key = p.id + today
         val n = tries[key] ?: 0
@@ -184,11 +210,11 @@ $OPS
         val start = MemTree.dayStart(System.currentTimeMillis())
         repeat(20) {
             val ok = lock.withLock {
-                val batch = MemTree.top(her).filter { !it.done && !it.span && it.at < start }.sortedBy { it.at }.take(10)
+                val batch = top(her).filter { !it.done && !it.span && it.at < start }.sortedBy { it.at }.take(10)
                 if (batch.isEmpty()) return true
                 val ids = batch.map { it.id }.toSet()
                 val ask = """
-${MemModel.text}
+${style()}
 
 今天是 ${today()}。现在是每天的整理：目录里标 * 的那几条还没整理过。
 
@@ -201,7 +227,7 @@ ${listing(her, ids)}
 - 他亲手写的，原话不改。
 - 大多数条目不用动。
 
-$OPS
+${ops()}
 """.trim()
                 val raw = MemModel.ask(sys(her), ask, 4000) ?: return@withLock false
                 if (!apply(her, raw, "", "", emptySet())) return@withLock false
@@ -217,19 +243,19 @@ $OPS
     /** 收拢：过完的周归成「这一周」，过完的月把几周归成「这个月」，过完的年把几个月归成「这一年」。 */
     private suspend fun roll(her: Persona) {
         val now = System.currentTimeMillis()
-        up(her, "week", "周", MemTree.weekStart(now), { MemTree.weekStart(it) }, { s -> s + 7 * MemTree.DAY - 1 }) { !it.rule && !it.span && it.done }
+        up(her, "week", "周", MemTree.weekStart(now), { MemTree.weekStart(it) }, { s -> s + 7 * MemTree.DAY - 1 }) { if (MemK.legacy) !it.rule && !it.span && it.done else Mem3.rolls(it) && it.done }
         up(her, "month", "个月", MemTree.monthStart(now), { MemTree.monthStart(it) }, { s -> Calendar.getInstance().apply { timeInMillis = s; add(Calendar.MONTH, 1) }.timeInMillis - 1 }) { it.kind == "week" }
         up(her, "year", "年", MemTree.yearStart(now), { MemTree.yearStart(it) }, { s -> Calendar.getInstance().apply { timeInMillis = s; add(Calendar.YEAR, 1) }.timeInMillis - 1 }) { it.kind == "month" }
     }
 
     private suspend fun up(her: Persona, kind: String, unit: String, current: Long, startOf: (Long) -> Long, endOf: (Long) -> Long, pick: (Mem) -> Boolean) {
-        val groups = lock.withLock { MemTree.top(her).filter(pick).groupBy { startOf(it.at) }.filterKeys { it < current }.toSortedMap() }
+        val groups = lock.withLock { top(her).filter(pick).groupBy { startOf(it.at) }.filterKeys { it < current }.toSortedMap() }
         for ((start, ms) in groups) {
             lock.withLock {
                 val live = ms.mapNotNull { m -> her.items.firstOrNull { it.id == m.id } }
                 if (live.isEmpty()) return@withLock
                 // 这一段已经归过一份（后来又理出几天）：并进那份，重写
-                val old = MemTree.top(her).firstOrNull { it.kind == kind && it.at == start }
+                val old = top(her).firstOrNull { it.kind == kind && it.at == start }
                 val all = (old?.let { MemTree.kids(her, it) }.orEmpty() + live).distinctBy { it.id }.sortedBy { it.at }
                 val ask = """
 今天是 ${today()}。把下面这一${unit}里的记忆归成一份「这一$unit」，以后她先看这一份，需要细节再往下翻。
@@ -287,18 +313,22 @@ ${all.joinToString("\n\n") { "[${it.code}] ${MemTree.date(it)} · ${MemTree.kind
             val o = ops.optJSONObject(i) ?: continue
             val title = o.optString("title").trim().trimEnd('。').take(60)
             val body = o.optString("body").trim().take(3000)
-            val old = o.optString("id").trim().trim('[', ']', '#', '*', ' ').takeIf { it.isNotEmpty() }?.let { c -> her.items.firstOrNull { it.code == c } }
+            // 三层记忆：只动得了她这一层的条目，人和规矩那几类就算编号对上了也不碰
+            val pool = if (MemK.legacy) her.items.toList() else Mem3.own(her.items)
+            val old = o.optString("id").trim().trim('[', ']', '#', '*', ' ').takeIf { it.isNotEmpty() }?.let { c -> pool.firstOrNull { it.code == c } }
             when (o.optString("op")) {
                 "add" -> {
                     if (title.isEmpty() || sensitive(title) || sensitive(body) || her.items.any { it.text == title }) continue
-                    val k = kindOf(o.optString("kind"), "talk")
-                    her.items.add(0, Mem("$now-$i", title, "", now, conv, convTitle, k, "her", diary = body, pin = o.optBoolean("pin"), scene = if (k == Lessons.KIND) Lessons.guessScene(title + body) else ""))
+                    // 三层记忆：记成人和规矩那几类的不收（Mem3.kind 返回 null），那些 MemK 在记
+                    val k = if (MemK.legacy) kindOf(o.optString("kind"), "talk") else Mem3.kind(o.optString("kind"), Mem3.TALK) ?: continue
+                    her.items.add(0, Mem("$now-$i", title, "", now, conv, convTitle, k, "her", diary = body, pin = MemK.legacy && o.optBoolean("pin"), scene = if (k == Lessons.KIND) Lessons.guessScene(title + body) else ""))
                     changed = true
                 }
                 "update" -> {
                     if (old == null || old.span || sensitive(title) || sensitive(body)) continue
                     val at = her.items.indexOf(old).takeIf { it >= 0 } ?: continue
-                    val k = if (o.has("kind") && !old.kind.startsWith(Mem.TAG)) kindOf(o.optString("kind"), old.kind) else old.kind
+                    val k = if (!o.has("kind") || old.kind.startsWith(Mem.TAG)) old.kind
+                    else if (MemK.legacy) kindOf(o.optString("kind"), old.kind) else Mem3.kind(o.optString("kind"), old.kind) ?: old.kind
                     // 他亲手写的：原话不改（第一次写正文时照原话加时间，由模型照提示词做）
                     val keep = old.by == "you" && old.diary.isNotBlank()
                     her.items[at] = old.copy(

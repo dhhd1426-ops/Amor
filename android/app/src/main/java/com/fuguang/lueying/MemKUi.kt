@@ -740,8 +740,9 @@ internal fun MemKPage(p: Persona, x: AsstExt, nav: MineNav, sheet: KSheetState) 
     val chat = Chats.current
     val conv = chat?.let { c -> c.history.get(c.convId) }?.takeIf { it.who == p.id }
     var orgAt by remember { mutableStateOf(Offset.Zero) }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Txt("本助手可见的记忆", MK.on, 15.sp, Modifier.weight(1f), weight = FontWeight.Medium, maxLines = 1)
+    // 三层记忆（Mem3Ui.kt）：这一行左边是上次整理的结果，右边「整理记忆」；添加在每一层自己的「＋」上
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Txt(if (MemK.lastAt == 0L) "尚未整理" else "上次整理：${mkAgo(MemK.lastAt)} · ${MemK.lastNote}", MK.on(.55f), 13.sp, Modifier.weight(1f).padding(end = 10.dp), maxLines = 1)
         if (conv != null && !MemK.busy) MkAction(MKI.sparkles, "整理记忆") { MemK.organizeNow(p, conv.id, conv.msgs) }
         else Pressable({ if (!MemK.busy) MkTips.show("需要在与该助手的对话中使用", orgAt) }, Modifier.onGloballyPositioned { orgAt = it.boundsInRoot().center }, label = "整理记忆") { _ ->
             Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -750,18 +751,14 @@ internal fun MemKPage(p: Persona, x: AsstExt, nav: MineNav, sheet: KSheetState) 
                 Txt("整理记忆", MK.on(.35f), 14.sp, weight = FontWeight.Medium, maxLines = 1)
             }
         }
-        Spacer(Modifier.width(10.dp))
-        MkAction(KI.plus, "添加记忆") { mkEditor(p, null) }
     }
-    Txt(if (MemK.lastAt == 0L) "尚未整理" else "上次整理：${mkAgo(MemK.lastAt)} · ${MemK.lastNote}", MK.on(.55f), 12.sp, Modifier.padding(bottom = 8.dp))
     if (MemK.diag.isNotEmpty()) DiagBox(MemK.diag)
+    if (!p.noteOn) Txt("该助手未启用长期记忆", MK.on(.6f), 12.sp, Modifier.padding(start = 8.dp, bottom = 8.dp))
 
-    val vis = MemK.visible(p.id)
+    Mem3Layers(p)
+
     val arc = MemK.archivedFor(p.id)
-    if (!p.noteOn) Txt("该助手未启用长期记忆", MK.on(.6f), 12.sp, Modifier.padding(vertical = 8.dp))
-    else if (vis.isEmpty() && arc.isEmpty()) Txt("还没有记忆", MK.on(.6f), 12.sp, Modifier.padding(vertical = 8.dp))
     Column(Modifier.fillMaxWidth().animateContentSize(tween(180, easing = MK.eoc))) {
-        vis.forEach { m -> key(m.id) { MkEntry(p, m, sheet) } }
         if (arc.isNotEmpty()) {
             Txt("已归档", MK.on, 15.sp, Modifier.padding(top = 16.dp, bottom = 4.dp), weight = FontWeight.Medium, maxLines = 1)
             arc.forEach { m -> key(m.id) { MkEntry(p, m, sheet) } }

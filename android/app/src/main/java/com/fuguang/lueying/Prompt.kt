@@ -12,7 +12,9 @@ import java.util.Locale
  * 不出现扮演、角色、设定、提示词、系统、AI、助手、模型、用户、根据记忆这类戏外的词。
  *
  * 上半段（system）每一轮都一样，供应商能缓存：
- *   名字 → [条目：她是谁之前] → 你写的她 → [条目：她是谁之后] → 记忆目录（第 345 版，只有标题，常驻带正文）
+ *   名字 → [条目：她是谁之前] → 你写的她 → [条目：她是谁之后] → 记忆
+ * 记忆是三层（Mem3.kt）：你的偏好、关于你的基本情况整句带着（MemK.system），她自己的记忆只带目录（标题，答应过的带正文）。
+ * 「使用旧版记忆」开着时还是第 345 版那份目录（只有标题，常驻带正文）。
  * 照 Kelivo：App 不再自己加深度思考指南、句群层次；聊天里不加时间旁白（[aside] 只给问候用）。
  * 现在几点：每条用户消息末尾固定带 <current_time>（AssistantExt.timeTag，Chat.kt 发送时加），这里只用一句话告诉她那是什么。
  * 会变的放在对话里（Entries.weave）：按关键词出现的条目、做事经验、跨聊天回忆、前情。
@@ -28,7 +30,14 @@ object Prompt {
         sb.append("\n\n").append(who).append("每句话末尾的 <current_time> 是手机自动带上的发送时刻，").append(who).append("看不到这一行。最后一句上的时刻就是现在；离上一句隔了多久，也照它算。")
         // 第 345 版：只带目录（每条一个标题），常驻的带正文；要细节她自己翻（Memory.READ），只在相关时翻
         // 记忆照 Kelivo（MemK.kt）：记忆规则 + 四类快照；「使用旧版记忆」开着才走下面原来的目录
-        if (p.noteOn && !MemK.legacy) sb.append("\n\n").append(MemK.system(p))
+        if (p.noteOn && !MemK.legacy) {
+            sb.append("\n\n").append(MemK.system(p))
+            // 三层记忆里她自己的那一层（Mem3.kt）：记忆本的目录接在后面，只有标题，答应过的带正文；要细节她自己翻
+            Mem3.catalog(p.items, who, { MemTree.date(it) }, { MemTree.body(it) }, { Memory.ownWords(it) }).takeIf { it.isNotBlank() }?.let { cat ->
+                sb.append("\n你自己记下的事，这里是目录（方括号里是编号）：\n").append(cat)
+                sb.append("\n\n").append(Mem3.rule(who, Memory.READ))
+            }
+        }
         if (p.noteOn && MemK.legacy) MemTree.catalog(p).takeIf { it.isNotBlank() }?.let { cat ->
             sb.append("\n\n你记得的事，这里是目录（方括号里是编号）：\n").append(cat)
             sb.append("\n\n「一直记着」那组的正文都在上面，做相关的事时照着做，不用翻。聊过的事只有标题：${who}说的话和某件直接有关时，才用 ${Memory.READ} 翻那条的正文；翻到了，只用和他这句话有关的内容，不要顺带讲别的记忆，也不要主动提起以前的事。常驻的那几句每句话都照着做。")

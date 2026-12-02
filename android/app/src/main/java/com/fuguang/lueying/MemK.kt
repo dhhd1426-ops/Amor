@@ -51,7 +51,8 @@ data class KField(val key: String, val value: String, val source: String = "manu
  * 提示词和工具说明的原文在 [MemKText]。
  *
  * Amor 原来那套（Memory.kt 的目录和记忆本、MemoryLearn.kt 的回想）算「旧版记忆」：[legacy] 开着时原样接着用，这里的不参与；
- * 关着（默认）时聊天只带这里的记忆，旧的一条不动，随时能切回去。
+ * 关着（默认）时是三层记忆（Mem3.kt）：这里的四类是「你的偏好」「关于你的基本情况」，整句带着；
+ * 旧记忆本里她自己的那几类（聊过的、答应的、了解的）是「她的记忆」，只带目录，Prompt 接在这一段后面。人和规矩那几类旧记忆不带，一条不动，随时能切回去。
  * 用户画像（[KField]、update_user_profile、蒸馏）也在这里；旧版记忆迁过来的那段在 MemKMigrate.kt。
  * 还没搬的：流程追踪、提示词模板编辑。
  */
@@ -69,6 +70,8 @@ object MemK {
     private var prefs: Prefs? = null
     private var loaded = false
     private var ver = "?"
+    /** 诊断框最后两行：App 版本和手机（Reflect 的诊断也用）。 */
+    internal fun env(): String = "App：第 ${ver.substringAfterLast('.')} 版\n手机：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · 安卓 ${android.os.Build.VERSION.RELEASE}"
 
     val items = mutableStateListOf<KMem>()
     /** 画像里除称呼以外的字段；称呼就是名片上你的名字（Memory.userName），不另存一份。 */

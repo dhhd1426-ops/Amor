@@ -397,7 +397,7 @@ class ChatState(val history: ConvStore) {
                 val videoRefs = MotionTools.references(history)
                 val motionReviewer = AttachLook.helper(store)?.let { (id, name) -> ArtworkJob.Model(provider(id), store.config(id), name, store.effort(id, name)) }
                 val motion = MotionTools.Session(videoRefs, Attach.vision(p.id, model0), motionReviewer)
-                val specs = listOf(Steps.spec) + (if (!who.noteOn) emptyList() else if (MemK.legacy) Memory.toolSpecs else MemK.specs(AssistantExt.of(who))) +
+                val specs = listOf(Steps.spec) + (if (!who.noteOn) emptyList() else if (MemK.legacy) Memory.toolSpecs else MemK.specs(AssistantExt.of(who)) + Memory.ownSpecs(who)) +
                     (if (on("works")) Works.specs.filter { it.name != Works.MAKE } + WorkJobs.spec + WorkJobs.statusSpec + WorkJobs.stopSpec + WorkJobs.resumeSpec else emptyList()) +
                     (if (on("file")) listOf(SentFiles.spec) else emptyList()) + (if (on("pic")) listOf(SentPics.spec) else emptyList()) +
                     (if (on("pact")) Pacts.specs else emptyList()) + (if (on("worldbook")) listOf(WbTools.spec) else emptyList()) + (if (on("material")) Materials.specs else emptyList()) + (if (on("video")) VideoParse.specs else emptyList()) +
@@ -591,12 +591,13 @@ class ChatState(val history: ConvStore) {
                     val title = this@ChatState.history.get(convId)?.title ?: firstSentence(question, 18)
                     // 助理设置 › 记忆：自动整理记忆关着就不回看；整理频率 = 攒够几轮就马上回看（照 Kelivo）
                     val mx = AssistantExt.of(who)
-                    // 照 Kelivo 的记忆（MemK.kt）：守门 → 提取 → 去重，外加会话摘要；「使用旧版记忆」开着才走原来的回想
+                    // 照 Kelivo 的记忆（MemK.kt）：守门 → 提取 → 去重，外加会话摘要，记的是你的偏好和基本情况；「使用旧版记忆」开着时不跑
                     // 群聊各记各的：每位只回看你的话和她自己的话；客人的整理进度另记（MemK.after 的 guest），旧版回想只跟这段对话自己的那位
                     val guest = grouped && who.id != hostId
                     val hers = if (grouped) messages.filter { it.role == "user" || GroupTalk.speaker(it, hostId) == who.id } else messages.toList()
                     if (!MemK.legacy) MemK.after(who, this@ChatState.history, cid, hers, guest)
-                    else if (mx.autoOrganize && !guest) Reflect.later(cid, hers, mx.organizeEvery) { w -> Reflect.run(who, w, cid, title) }
+                    // 她自己的那一本（三层记忆里聊过的、答应的、了解的；旧版记忆里是整本）：两边都等这段聊停了再回看
+                    if (mx.autoOrganize && !guest) Reflect.later(cid, hers, mx.organizeEvery) { w -> Reflect.run(who, w, cid, title) }
                     // 前情：这轮发出去的快到窗口的 75% 了，后台整理（供应商回了用量就按它，顺手校准估算）
                     val real = ChatApi.firstInput
                     if (real > 0) CtxWin.calibrate(p.id, model0, real, sentEst)

@@ -135,8 +135,8 @@ private fun ProfileRow(title: String, value: String, onClick: () -> Unit) {
     }
 }
 
-/** field 是空的 = 新建自定义字段。 */
-private fun profileEdit(field: String?) {
+/** field 是空的 = 新建自定义字段。三层记忆页「关于你的基本情况」里点画像字段也开这个（Mem3Ui.kt）。 */
+internal fun profileEdit(field: String?) {
     val n = ++mkSeq
     AppSheet.openK { key(n) { ProfileEditBody(field) } }
 }
@@ -276,7 +276,7 @@ internal fun ColumnScope.MemLegacyScreen(compact: Boolean, nav: MineNav) {
                     SvgIcon(MKI.info, MK.sec, 18.dp, stroke = 2f)
                     Spacer(Modifier.width(8.dp))
                     Txt(
-                        "这些记忆来自旧版本" + (if (MemK.legacy) "" else "，不会参与对话") + "；你可以将它们迁移到当前记忆系统。",
+                        "这些记忆来自旧版本" + (if (MemK.legacy) "" else "：聊过的、答应的在「她的记忆」里接着用，其余几类不参与对话") + "；你可以将它们迁移到当前记忆系统。",
                         MK.on(.8f), 12.5.sp, Modifier.weight(1f), lineHeight = 17.sp,
                     )
                 }

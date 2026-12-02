@@ -363,6 +363,47 @@ object Memory {
         ),
     )
 
+    /**
+     * 三层记忆（Mem3.kt）里她只多一个工具：翻自己那本的正文。记下和整理由聊完的回看做（Reflect），你的偏好和基本情况走 MemK 的工具。
+     * 她那本还空着就不给。
+     */
+    fun ownSpecs(p: Persona): List<ToolSpec> = if (Mem3.top(p.items).isEmpty()) emptyList() else listOf(
+        ToolSpec(
+            READ,
+            "翻你自己记下的事：按目录里方括号中的编号拿到那几条的正文。「答应过${who}的」正文已经在你身上，不用翻；其余只有标题，$who 这句话和某件事直接有关时才翻。周、月、年那几份翻开后还能看到下面挂着的编号，不够细再往下翻。",
+            JSONObject().put("type", "object").put("properties", JSONObject()
+                .put("ids", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "目录里方括号中的编号，一次最多 6 个"))
+            ).put("required", JSONArray(listOf("ids"))),
+        ),
+    )
+
+    /* ---------- 三层记忆页（Mem3Ui.kt）改她的那一本 ---------- */
+
+    /** 你在三层记忆页给她添一条：标题和正文都是你写的，原样放进去，不交给记忆模型改写。 */
+    fun write(p: Persona, kind: String, title: String, body: String): Mem? {
+        val t = title.trim()
+        if (t.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        val m = Mem("$now-m", t, "", now, "", "", if (kind in Mem3.SUBS) kind else Mem3.TALK, "you", diary = body.trim())
+        p.items.add(0, m)
+        save()
+        return m
+    }
+
+    /**
+     * 你在三层记忆页改一条：标题、正文、小类都照你写的来（周月年那几份不换类）。
+     * 改过就算你写的，记忆模型以后不再改它的正文。原话那一栏清掉：正文框里显示的就是它，改完以正文为准。
+     */
+    fun rewrite(p: Persona, id: String, title: String, body: String, kind: String): Boolean {
+        val i = p.items.indexOfFirst { it.id == id }
+        val t = title.trim()
+        if (i < 0 || t.isEmpty()) return false
+        val o = p.items[i]
+        p.items[i] = o.copy(text = t, detail = "", diary = body.trim(), kind = if (o.span || kind !in Mem3.SUBS) o.kind else kind, by = "you")
+        save()
+        return true
+    }
+
     fun toolRule(): String =
         "「一直记着」那组（关于$who、$who 喜欢的、你学会的、关于你自己）正文都在你身上，做相关的事时照着做，不用翻。聊过的事只有标题：$who 这句话和哪件直接有关，就用 $READ 翻那几条再答；不相关就不翻，翻到了也只用和这句话有关的部分，不顺带讲别的，也不主动提起以前的事。" +
             "$who 明确让你记住什么、或者纠正你的时候，用 $REMEMBER 交给记忆；$who 让你忘掉什么，用 $FORGET 删掉，做完说一声就好（比如“记住了”）。你们闹着玩、一起编故事时说的话不用记；密码、验证码、证件号这类绝不记。"
