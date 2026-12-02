@@ -420,6 +420,40 @@ object Claims {
     fun saysDone(text: String) = DONE.containsMatchIn(text)
     const val NUDGE = "（这是 App 的提醒，不是对方说的话：你刚才说作品做好了 / 改好了，可这一轮你没有调用 make_work 或 edit_work，作品卡并没有出现。" +
         "要做就现在真的调用工具去做，等它回来再说；如果你其实没打算做作品，就自然地接着聊。不要提这条提醒，也不用道歉。）"
+
+    /** 他明说让她记：单一个「记」字，或「记住 / 记一下 / 别忘了 / 写进记忆」这类话。 */
+    private val ASK = Regex("^\\s*记[。.!！~～]*\\s*\$|记(住|下|着|好|牢|一下|到|进)|(别|不要|不许|不准)忘|(写|存|加|放)(进|到|入)记忆|remember", RegexOption.IGNORE_CASE)
+    /** 是在问她记了没有、或在说没记，不是让她记。 */
+    private val ASK_NOT = Regex("记(住|下|好|牢|着)(来)?了?(吗|没|嘛|么)|记(不|没)(住|下|得)|没有?记")
+    /** 长长一段（贴进来的小说、资料）里碰巧有「记住」不算，只认短话。 */
+    fun asksNote(said: String) = said.length <= 200 && ASK.containsMatchIn(said) && !ASK_NOT.containsMatchIn(said)
+
+    private val NOTED = Regex("(?<!没有)(?<![没未不别])(记|存)(下|住|好|牢|上)(来)?了|(?<![没未不])已经?(记|存)(下|住|好|牢|上)|(?<!不)会(一直|好好)?记(住|着|下|好)|记在心(里|上)|记着(呢|了)")
+    fun saysNoted(text: String) = NOTED.containsMatchIn(text)
+    fun noteNudge(tool: String) = "（这是 App 的提醒，不是对方说的话：他刚才让你记住一件事，你也答应了，可这一轮你没有调用 $tool，这件事并没有记上。" +
+        "要记就现在调用 $tool 把它写下来，写完不用把答应的话再说一遍；这件事不该记、或者你不打算记，就照实告诉他没记上和原因。不要提这条提醒，也不用道歉。）"
+}
+
+/**
+ * 他明说让她记，她嘴上答应了，这一轮却什么都没记（2026-12 真机：他说「记」，她答「记下了」，没调用工具，记忆页没多东西）。
+ * 每轮一个：她要收尾时核对一次，提醒她真去写，或者改口照实说没记上。和上面作品那条是同一类事。
+ */
+class NoteNudge(private val asked: Boolean, private val tool: String) {
+    private var kept = false
+    private var sent = false
+
+    /** 这一轮做成的工具：写记忆、改记忆、改画像、记约定、写世界书、定闹钟、记日历，都算真记了。 */
+    fun did(name: String) { if (name in KEEPS) kept = true }
+
+    fun beforeFinish(said: String): String? {
+        if (sent || !asked || kept || !Claims.saysNoted(said)) return null
+        sent = true
+        return Claims.noteNudge(tool)
+    }
+
+    private companion object {
+        val KEEPS = setOf(MemK.UPDATE, MemK.EDIT, MemK.PROFILE, Memory.REMEMBER, Pacts.SET, WbTools.WRITE, ClockTools.ALARM, ClockTools.ADD, ClockTools.EDIT)
+    }
 }
 
 /** 做事中途收到的话，放进工具结果后面给她看。 */
@@ -513,7 +547,7 @@ object ChatApi {
                 val sys = when {
                     tools == null -> system
                     useTools -> system + toolNote
-                    else -> system + "\n\n这一会儿你手边那些本事用不上：记不了事，也做不了作品。没真做出来的东西，别说已经做好了。" +
+                    else -> system + "\n\n这一会儿你手边那些本事用不上：记不了事，也做不了作品。没真做出来的东西，别说已经做好了；他让你记什么，照实说这会儿记不了，别说记下了。" +
                         (fallback?.let { "\n\n" + runCatching { it() }.getOrDefault("") } ?: "")
                 }
                 conversation(p, c, model, sys, history, lv, if (useTools) tools else null, show, search, onRoundEnd, onText)

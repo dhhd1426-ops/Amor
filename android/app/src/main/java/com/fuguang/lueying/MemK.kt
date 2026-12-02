@@ -129,7 +129,35 @@ object MemK {
             }
             o.optJSONObject("marks")?.let { m -> m.keys().forEach { k -> marks[k] = m.optInt(k, -1) } }
             o.optJSONObject("sums")?.let { m -> m.keys().forEach { k -> sums[k] = m.optInt(k) } }
+            fixed = o.optInt("fix") >= 1
         }
+    }
+
+    /** [repair] 跑过没有。 */
+    private var fixed = false
+
+    /**
+     * 第 578 版补一次，只跑一遍（要等旧记忆本 Memory 也读好了再叫）。迁移过来的那些记忆里：
+     * · 第一行是正文开头截下来的标题（旧记忆的标题常是这样来的），去掉这一行，只留正文；
+     * · 在旧记忆本里是「常驻」或「纠正」的，类型改成指令：这两样以前是每句话都照着做的。
+     */
+    fun repair() {
+        if (fixed || !loaded) return
+        fixed = true
+        val rules = HashSet<String>()
+        runCatching {
+            Memory.all.forEach { p ->
+                KMigrate.inputs(listOf(p)).filter { it.rule }.forEach { rules += KMigrate.migrationId(p.id, it.content, true); rules += KMigrate.migrationId(p.id, it.content, false) }
+            }
+        }
+        for (i in items.indices) {
+            val e = items[i]
+            if (e.mig.isEmpty()) continue
+            val c = KMigrate.dropEcho(e.content)
+            val t = if (e.mig.any { it in rules }) "instruction" else e.type
+            if (c != e.content || t != e.type) items[i] = e.copy(content = c, type = t)
+        }
+        save()
     }
 
     fun save() {
@@ -141,7 +169,7 @@ object MemK {
                     .apply { if (e.mig.isNotEmpty()) put("m", JSONArray(e.mig)) },
             )
         }
-        val o = JSONObject().put("legacy", legacy).put("max", maxItems).put("lang", lang).put("lastAt", lastAt).put("lastNote", lastNote)
+        val o = JSONObject().put("legacy", legacy).put("max", maxItems).put("lang", lang).put("lastAt", lastAt).put("lastNote", lastNote).put("fix", if (fixed) 1 else 0)
             .put("items", a).put("marks", JSONObject(marks as Map<*, *>)).put("sums", JSONObject(sums as Map<*, *>))
             .put("profile", JSONArray().apply { fields.forEach { put(JSONObject().put("k", it.key).put("v", it.value).put("src", it.source).put("at", it.updated)) } })
         prefs?.putString(KEY, o.toString())
@@ -286,10 +314,32 @@ object MemK {
         return sb.append("</user_profile>\n").toString()
     }
 
+    /**
+     * Amor 自己补在原版规则后面的一段（[MemKText] 逐字照搬、不手改，所以写在这里）。
+     * 原版只有「稳定信息才写、随口提到的不写」：他明说「记」，她拿这条一筛判成不存，嘴上却答「记下了」（2026-12 真机）。
+     * 旧版的规则里本来有「明确让你记住什么就交给记忆」，搬的时候没带过来。
+     */
+    private const val ASK_ZH = "用户明确让你记住某件事时（「记」「记住」「记一下」「别忘了」这类话），这句话本身就是写入的理由：把他要你记的那件事用 memory_update 写下来，不再用上面的标准筛；" +
+        "类型选最贴近的一类，拿不准就用 instruction。分不清他指的是哪件事，先问一句再写。\n\n" +
+        "只有 memory_update 返回了结果，才能说记下了；这一轮没有调用、或者调用报错，就照实说没记上和原因，不要嘴上答应。密码、验证码、证件号不记，并且明说不记。"
+    private const val ASK_EN = "When the user explicitly asks you to remember something (\"remember this\", \"note that\", \"don't forget\"), the request itself is the reason to write: store what they asked you to remember with memory_update and do not filter it through the test above. " +
+        "Pick the closest type, and use instruction when unsure. If it is unclear what they are referring to, ask before writing.\n\n" +
+        "Only say it has been saved after memory_update has returned a result. If you did not call it this turn, or the call returned an error, say plainly that it was not saved and why; never just agree. Do not store passwords, verification codes or ID numbers, and say so when you decline."
+
     /** 放进 system 的那一段：记忆规则 + 整份快照（照 buildFullSnapshotPrefix）。每轮重拼，所以总是最新的。 */
     fun system(p: Persona): String =
-        (if (zh) MemKText.RULES_ZH else MemKText.RULES_EN) + "\n\n" + (if (zh) MemKText.INTRO_ZH else MemKText.INTRO_EN) + "\n" +
+        (if (zh) MemKText.RULES_ZH else MemKText.RULES_EN) + "\n\n" + (if (zh) ASK_ZH else ASK_EN) + "\n\n" + obey() + "\n\n" + (if (zh) MemKText.INTRO_ZH else MemKText.INTRO_EN) + "\n" +
             profileBlock() + block(p.id, AssistantExt.of(p).fullTypes.toList()) + "\n"
+
+    /**
+     * Amor 接在 Kelivo 那段规则后面的一句。Kelivo 的原文只交代「这是系统给的记忆」，没有一个字说要照做；
+     * 旧版记忆（MemTree.catalog）一直写着「做相关的事时照着做」「每句话都照着做」，换成这套以后她就不听了。
+     */
+    private fun obey(): String {
+        val who = Memory.userCall
+        return if (zh) "<user_memory type=\"instruction\"> 里的每一条，都是${who}对你提过的要求、纠正过你的事：每句话都照着做，不用${who}再说第二遍；和你的习惯冲突时，听这里的。其余三类是你对${who}的了解，说话做事时自然用上，不用念给${who}听。"
+        else "Every entry under <user_memory type=\"instruction\"> is something $who asked of you or corrected you on: follow all of them in every reply without being told again; when one conflicts with your habits, the entry wins. The other three categories are what you know about $who: use them naturally and do not recite them."
+    }
 
     /* ---------- 记忆工具（照 memory_tools.dart） ---------- */
 
@@ -861,6 +911,17 @@ object MemK {
             if (p.noteOn && x.autoOrganize) runCatching { organize(p, if (guest) "$conv#${p.id}" else conv, msgs, false) }
             if (!guest && p.memOn && x.genSummary) runCatching { summarize(p, store, conv, msgs) }
         }
+    }
+
+    /**
+     * 她出了岔子、被纠正以后给自己记的那一句（Lessons.learn）。不用旧版记忆时写成一条「指令」记在她自己名下，
+     * 和已有的去重合并，聊天里一直带着。返回落在哪条记忆上（新写的、并进去的、或者本来就有的那条）。
+     */
+    suspend fun addLesson(p: Persona, content: String): String? {
+        val c = content.trim()
+        if (c.isEmpty()) return null
+        val x = AssistantExt.of(p)
+        return lock.withLock { addMany(listOf(Item("instruction", c, "assistant", p.id)), p.id, "extracted", x.smartMode, ::ask) }.firstOrNull()?.id
     }
 
     /* ---------- 旧版记忆迁过来（服务在 MemKMigrate.kt；这里管起跑、写入和进度） ---------- */

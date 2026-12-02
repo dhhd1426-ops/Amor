@@ -130,4 +130,33 @@ class KMigrateTest {
         val (t, b) = KMigrate.splitContent("标题\n正文")
         assertEquals("标题\n正文", KMigrate.contentOf(t, b))
     }
+
+    /** 旧记忆的标题常是正文开头截下来的：交给模型的那份只留正文；标题和正文不一样的两行都留。 */
+    @Test fun echoedTitleIsDropped() {
+        val full = "小宇纠正：这次问“昨天睡眠怎么样”时，昨天是11月30日；以后按他说明的日期查询。"
+        assertEquals(full, KMigrate.dropEcho("小宇纠正：这次问“昨天睡眠怎么样”时，昨天是11…\n$full"))
+        assertEquals("她怕打雷\n夏天夜里打雷会醒。", KMigrate.dropEcho("她怕打雷\n夏天夜里打雷会醒。"))
+        assertEquals("短…\n短的开头不算", KMigrate.dropEcho("短…\n短的开头不算"))
+        assertEquals("一行", KMigrate.dropEcho(" 一行 "))
+        // 迁移标记认的是原样拼的那份：改了它，迁过的会被当成没迁
+        val input = KMigrate.Input("l1", "pa", "回答先给结论再展开…\n回答先给结论再展开，不要铺垫。")
+        assertEquals("回答先给结论再展开，不要铺垫。", input.text)
+        assertTrue(input.content.startsWith("回答先给结论再展开…\n"))
+        assertTrue(!KMigrate.prompt(listOf(input), listOf(1), "{{items}}").contains("…"))
+    }
+
+    /** 旧记忆本里的常驻和纠正，以前每句话都照着做：模型分到哪一类都进指令；「保留原文」存下的也不重复带标题。 */
+    @Test fun rulesAlwaysBecomeInstructions() = runBlocking<Unit> {
+        val ins = listOf(
+            KMigrate.Input("r1", "pa", "回答先给结论再展开…\n回答先给结论再展开，不要铺垫。", rule = true),
+            KMigrate.Input("r2", "pa", "他养了一只猫\n叫年糕"),
+        )
+        val rows = ArrayList<Row>()
+        KMigrate.migrate(ins, false, false, 12, "{{items}}", emptySet(), { reply(it, "") }, store(rows), { _, _ -> }, { })
+        assertEquals(listOf("instruction", "identity"), rows.map { it.type })
+        val kept = ArrayList<Row>()
+        KMigrate.migrate(ins, false, true, 12, "{{items}}", emptySet(), { reply(it, "") }, store(kept), { _, _ -> }, { })
+        assertEquals(listOf("回答先给结论再展开，不要铺垫。", "他养了一只猫\n叫年糕"), kept.map { it.content })
+        assertEquals("instruction", kept[0].type)
+    }
 }

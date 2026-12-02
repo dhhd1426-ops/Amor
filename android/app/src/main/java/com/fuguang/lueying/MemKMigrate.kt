@@ -18,7 +18,13 @@ import org.json.JSONObject
  * 这个文件不碰 MemK 和安卓：要读的、要写的都从外面递进来，单元测试（KMigrateTest）直接跑。
  */
 object KMigrate {
-    class Input(val legacyId: String, val aid: String, val content: String)
+    /**
+     * [content] 是「标题 + 正文」原样拼的，迁移标记和导出都认它，不能改。[text] 是交给模型、也是「保留原文」时存下的那份：
+     * 标题只是正文开头截下来的就不重复带。[rule]：旧记忆本里的「常驻」和「纠正」，以前每句话都照着做，迁过来固定进指令。
+     */
+    class Input(val legacyId: String, val aid: String, val content: String, val rule: Boolean = false) {
+        val text: String get() = dropEcho(content)
+    }
     class Outcome(val created: Int, val skipped: Int, val failed: Int = 0, val error: String? = null)
 
     /** 界面看的进度：running 时 processed / total 在走；跑完 outcome 有值。 */
@@ -37,7 +43,17 @@ object KMigrate {
 
     /** 要迁的旧记忆：每位助理记忆本里的每一件。按周、月、年收拢的那几份是别的条目的缩写，不迁。 */
     fun inputs(personas: List<Persona>): List<Input> = personas.flatMap { p ->
-        p.items.filter { !it.span }.map { Input(it.id, p.id, contentOf(it.text, it.diary.ifBlank { it.detail })) }.filter { it.content.isNotBlank() }
+        p.items.filter { !it.span }.map { Input(it.id, p.id, contentOf(it.text, it.diary.ifBlank { it.detail }), it.pin || it.kind == "lesson") }.filter { it.content.isNotBlank() }
+    }
+
+    /** 第一行只是后面正文的开头（旧记忆的标题常是正文截出来的，末尾带「…」）：这一行不算内容，只留正文。 */
+    fun dropEcho(content: String): String {
+        val c = content.trim()
+        val i = c.indexOf('\n')
+        if (i < 0) return c
+        val rest = c.substring(i + 1).trim()
+        val stem = c.substring(0, i).trim().trimEnd('…', '.', '。', ' ')
+        return if (stem.length >= 4 && rest.startsWith(stem)) rest else c
     }
 
     /* ---------- 导出、导入（旧版记忆页右上角） ---------- */
@@ -108,7 +124,7 @@ object KMigrate {
     fun prompt(batch: List<Input>, ids: List<Int>, template: String): String {
         require(batch.size == ids.size) { "batch and ids must have the same length" }
         val items = JSONArray()
-        batch.forEachIndexed { i, b -> items.put(JSONObject().put("id", ids[i]).put("content", b.content)) }
+        batch.forEachIndexed { i, b -> items.put(JSONObject().put("id", ids[i]).put("content", b.text)) }
         return template.replaceFirst("{{items}}", items.toString())
     }
 
@@ -258,7 +274,7 @@ object KMigrate {
         var created = 0
         var skipped = 0
         batch.forEachIndexed { i, b ->
-            if (write(b.scope, b.aid, got[i].first, if (preserve) b.input.content else got[i].second, b.mig)) created++ else skipped++
+            if (write(b.scope, b.aid, if (b.input.rule) "instruction" else got[i].first, if (preserve) b.input.text else got[i].second, b.mig)) created++ else skipped++
         }
         return Out(created, skipped, 0)
     }

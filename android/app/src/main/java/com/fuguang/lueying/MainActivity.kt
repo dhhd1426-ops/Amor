@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
         Sbx.init(this, prefs)
         MemModel.init(prefs)
         MemK.init(prefs)
+        MemK.repair()
         FoldModel.init(prefs); CtxWin.init(prefs)
         ArchivedTeamWorks.load(prefs)
         Mcp.init(this, prefs)

@@ -93,12 +93,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -437,10 +435,9 @@ class ChatState(val history: ConvStore) {
                     if (novels.isNotEmpty()) append("\n").append(Novel.system(novels))
                     if (mcp.isNotEmpty()) append("\n").append(Mcp.system())
                 }
-                // 跨聊天回忆：拿他这句话对一下以前的聊天，对上的把小结放到她眼前，时间线上记一步「想起之前聊过的」（第 363 版）
-                val hits = if (recall) runCatching { withContext(Dispatchers.Default) { Recall.match(store0, cur, question) } }.getOrDefault(emptyList()) else emptyList() // 翻所有旧聊天：放后台算
-                if (hits.isNotEmpty()) liveSteps.add(0, Recall.step(hits))
                 val stepNudge = Steps.Nudge()
+                // 他明说让她记、她答应了却没写：收尾前核对一次（NoteNudge）。群里被拉进来的那位也一样
+                val noteNudge = NoteNudge(who.noteOn && Claims.asksNote(question), if (MemK.legacy) Memory.REMEMBER else MemK.UPDATE)
                 var searchedOnce = false
                 // 项目里的对话：自定义指令和文字资料接在最后（每轮一样，能缓存）
                 // 群聊：告诉她还有谁在、别人的话在对话里长什么样（每轮一样，能缓存）
@@ -464,7 +461,7 @@ class ChatState(val history: ConvStore) {
                     } else if (m.role == "assistant") m.copy(text = AssistantExt.applyRegex(ax, m.text, true, AssistantExt.Target.SEND)) else m
                 }
                 val heard = if (grouped) GroupTalk.view(shaped, who.id, hostId, { t -> ToolText.clean(t) }) { id -> Groups.nameOf(id, cur) } else shaped
-                val woven = Entries.weave(who, heard, (Lessons.aside(shownLessons, slips) + Recall.note(hits).let { if (it.isEmpty()) "" else "\n$it" } + Fold.note(conv0).let { if (it.isEmpty()) "" else "\n$it" }).trim())
+                val woven = Entries.weave(who, heard, (Lessons.aside(shownLessons, slips) + Fold.note(conv0).let { if (it.isEmpty()) "" else "\n$it" }).trim())
                 val withPresets = ax.presets.map { ChatMsg(it.role, it.text, at = woven.firstOrNull()?.at ?: System.currentTimeMillis()) } + woven
                 val lore = WorldBooks.inject(who, cur, sysBase, withPresets, ax.perConvInject)
                 val sys0 = lore.system
@@ -535,6 +532,7 @@ class ChatState(val history: ConvStore) {
                             else if (n in Novel.names) Novel.run(a, novels)
                             else ToolOut("没有这个工具：$n", failed = true)
                             made = !out.failed && made
+                            if (!out.failed) noteNudge.did(n)
                             // 有了结果（成没成都知道了）：划掉「做到一半」那笔
                             Steps.end(cur, halfKey)
                             out
@@ -559,7 +557,7 @@ class ChatState(val history: ConvStore) {
                         { },
                         inbox = { takeQueue() },
                         beforeFinish = {
-                            stepNudge.beforeFinish(cur, queue.isNotEmpty())
+                            stepNudge.beforeFinish(cur, queue.isNotEmpty()) ?: noteNudge.beforeFinish(partial + held)
                         },
                         imageHistoryBatches = if (videoRefs.isEmpty()) 0 else 3,
                         onDraft = { n, len, head -> val d = workDraft; workDraft = WorkDraft(d?.at ?: partial.length, n, len, WorkDraft.title(n, head) ?: d?.title) },

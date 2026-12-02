@@ -38,7 +38,16 @@ object LessonCard : FloatCard() {
     fun show(memId: String, at: Offset) { id = memId; from = at; open = true }
 
     /** 这条还在不在（删了的那一行就不显示了）。 */
-    fun find(memId: String): Mem? = if (memId.isEmpty()) null else Memory.active.items.firstOrNull { it.id == memId && it.kind == Lessons.KIND }
+    fun find(memId: String): Mem? = if (memId.isEmpty()) null else Memory.active.items.firstOrNull { it.id == memId && it.kind == Lessons.KIND } ?: fromK(memId)
+
+    /** 不用旧版记忆时这一句记在 MemK 里（Lessons.learn → MemK.addLesson）：拿它拼一条只给这张卡看的。归档了就算不在了。 */
+    private fun fromK(memId: String): Mem? {
+        val k = MemK.byId(memId)?.takeIf { it.active } ?: return null
+        val c = k.content
+        val i = c.lastIndexOf('（')
+        return if (i > 0 && c.endsWith('）')) Mem(k.id, c.substring(0, i).trimEnd('。'), c.substring(i + 1, c.length - 1), k.updated, "", "", Lessons.KIND, "her")
+        else Mem(k.id, c, "", k.updated, "", "", Lessons.KIND, "her")
+    }
 }
 
 private val warm: Color get() = Skin.accent
@@ -92,7 +101,7 @@ fun LessonCardLayer() {
                     Page.muted.copy(alpha = .8f), 12.sp, Modifier.mineRise(2, rise).padding(horizontal = 2.dp), lineHeight = 19.sp,
                 )
                 Row(Modifier.fillMaxWidth().mineRise(3, rise), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PressSurface({ Memory.remove(p, m); LessonCard.open = false }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(14.dp), fill = veil(.07f), pressedFill = veil(.13f), pressScale = .96f, label = "不用记这个") {
+                    PressSurface({ if (MemK.byId(m.id) != null) MemK.archive(m.id) else Memory.remove(p, m); LessonCard.open = false }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(14.dp), fill = veil(.07f), pressedFill = veil(.13f), pressScale = .96f, label = "不用记这个") {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Txt("不用记这个", Page.ink.copy(alpha = .85f), 14.sp) }
                     }
                     PressSurface({ LessonCard.open = false }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(14.dp), fill = warm.copy(alpha = .92f), pressedFill = warm.copy(alpha = .75f), pressScale = .96f, label = "好") {

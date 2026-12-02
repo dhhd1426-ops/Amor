@@ -151,7 +151,8 @@ object Lessons {
         val (hid, hmodel) = MemModel.pick(store)
         val hc = store.config(hid); if (!hc.configured) return null
         val who = Memory.userCall
-        val known = p.items.filter { it.kind == KIND && it.by != "you" }.take(40)
+        // 不用旧版记忆时，已有的那些在 MemK 里，去重交给它（MemK.addLesson）
+        val known = if (MemK.legacy) p.items.filter { it.kind == KIND && it.by != "you" }.take(40) else emptyList()
         val talk = window.takeLast(8).joinToString("\n") { m ->
             (if (m.role == "user") "$who：" else "你：") + m.text.take(500) +
                 m.steps.filter { it.name != STEP }.takeIf { it.isNotEmpty() }?.let { "\n（这一轮你：" + it.joinToString("、") { s -> s.title } + "）" }.orEmpty()
@@ -183,6 +184,11 @@ ${listing(known)}
         val sc = o.optString("scene").trim().let { if (it in setOf("work", "photo", "web", "talk")) it else scene(slips.first()) }
         if (t.isEmpty() || Reflect.sensitive(t) || Reflect.sensitive(why)) return null
         val now = System.currentTimeMillis()
+        if (!MemK.legacy) {
+            // 旧记忆本这时不参与对话，写进去等于没记：这一句写成她名下的一条「指令」记忆，聊天里一直带着
+            val id = MemK.addLesson(p, t + "。" + (if (why.isEmpty()) "" else "（$why）")) ?: return null
+            return Mem(id, t, why, now, conv, convTitle, KIND, "her", scene = sc, usedAt = now)
+        }
         val old = o.optString("id").removePrefix("l").toIntOrNull()?.let { known.getOrNull(it) }
         val mine = if (CORRECT in slips || REDO in slips) "" else pv
         val m = if (old != null && o.optString("op") == "update") {
