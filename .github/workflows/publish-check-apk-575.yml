@@ -1,0 +1,30 @@
+name: Publish check APK 575
+
+on:
+  push:
+    branches: [release/check-apk-575]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15555987581/zip" > artifact.zip
+          echo "e9f91ce5b3bb8e5edceee7f57d1b12a0836050314a2fae32373d78ca817bc810  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-575.apk > fuguang-lueying-575.apk
+          test -s fuguang-lueying-575.apk
+          unzip -tq fuguang-lueying-575.apk
+          gh release create app-build-575 fuguang-lueying-575.apk \
+            --target 13b369e044535c0cb60f500ac1f9c22421d3ee37 --prerelease \
+            --title "浮光掠影 App 第 575 版" \
+            --notes "群聊：聊天页右上 ⋮ 多一项「拉进助理」，勾上的助理进到这段对话里一起聊。话里叫到谁的名字只有她回，没叫名字每位按进群先后各回一句；每条回复上面标着是谁说的，谁进来、谁离开在对话里留一行；侧栏里群聊是两个人的图标。各用各的人设、记忆和默认模型。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46779688825"
