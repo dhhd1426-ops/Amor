@@ -1,0 +1,30 @@
+name: Publish check APK 579
+
+on:
+  push:
+    branches: [release/check-apk-579]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15576593710/zip" > artifact.zip
+          echo "10fd9a35498dcc3eecfa92a8d679f52cdf81258956e6f80ee42dc3c944d93eba  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-579.apk > fuguang-lueying-579.apk
+          test -s fuguang-lueying-579.apk
+          unzip -tq fuguang-lueying-579.apk
+          gh release create app-build-579 fuguang-lueying-579.apk \
+            --target 3f5aaff0037aeb30f7cf3918c6884c2a0aae07b8 --prerelease \
+            --title "浮光掠影 App 第 579 版" \
+            --notes "记忆分成三层：她的记忆（聊过的事、答应过你的、对你的了解）、你的偏好、关于你的基本情况；记忆页换成三张大卡。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46824417438"
