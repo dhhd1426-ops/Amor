@@ -1,5 +1,6 @@
 package com.fuguang.lueying
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
@@ -37,7 +38,7 @@ internal object WeOfficial {
 
     /** 目录：每张正在官方引擎里画的壁纸一个文件，名字是壁纸 id，内容是走到哪一步 */
     private const val RUN = "we-official-run"
-    private const val OFF = "we-official-off-554" // 换版本换文件名：旧版崩过的记录不算数
+    private const val OFF = "we-official-off-574" // 换版本换文件名：旧版崩过的记录不算数（573 以前装新版也会被记成崩）
     private const val SCENELIB = "io.wallpaperengine.wrapper.SceneLib"
 
     /** 进程里只加载一次官方引擎；拿到的是官方 App 自己的 SceneLib 实例和它的方法 */
@@ -49,7 +50,9 @@ internal object WeOfficial {
 
     /**
      * 原生代码崩溃抓不住，靠记号：官方引擎在画的时候记号一直留着（[mark]），切后台、换壁纸、收尾才擦（[unmark]）。
-     * App 启动后第一次问的时候查一遍：还留着记号的，就是上次画着画着 App 没了，这张以后改用自带渲染器。
+     * App 启动后第一次问的时候查一遍：还留着记号的，就是上次画着画着 App 没了。
+     * App 没了不等于引擎崩了（装新版、被系统收走也是这样没的）：再问系统记的退出原因（[WeExit.blame]），
+     * 记号之后有过原生崩溃，这张以后才改用自带渲染器；别的原因只把记号擦掉。
      * 只查这一次——之后再看到的记号都是本次正在画的，不是崩溃（第 554 版每次都查，换壁纸时会冤枉正在载入的那张）。
      */
     @Synchronized private fun check(ctx: Context) {
@@ -63,8 +66,29 @@ internal object WeOfficial {
             if (t.substringBefore('|').isNotEmpty()) { crashed[t.substringBefore('|')] = t.substringAfter('|', ""); found = true }
             run.delete()
         }
-        run.listFiles()?.forEach { f -> crashed[f.name] = runCatching { f.readText() }.getOrDefault(""); f.delete(); found = true }
+        val exits = exits(ctx)
+        run.listFiles()?.forEach { f ->
+            if (WeExit.blame(android.os.Build.VERSION.SDK_INT, exits, f.lastModified())) { crashed[f.name] = runCatching { f.readText() }.getOrDefault(""); found = true }
+            f.delete()
+        }
         if (found) saveOff(ctx)
+    }
+
+    /** 系统记下的、主进程最近几次是怎么没的（安卓 11 起才有），新的在前 */
+    private fun exits(ctx: Context): List<WeExit.Exit> {
+        if (android.os.Build.VERSION.SDK_INT < 30) return emptyList()
+        return runCatching {
+            ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, 0, 8)
+                .filter { it.processName == ctx.packageName }.map { WeExit.Exit(it.reason, it.timestamp) }
+        }.getOrDefault(emptyList())
+    }
+
+    /** 诊断框里的一段：最近几次退出的时刻和原因；没有记录是空串 */
+    fun exitLog(ctx: Context): String {
+        val l = exits(ctx).take(4)
+        if (l.isEmpty()) return ""
+        val f = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA)
+        return "App 最近几次退出（系统记的）：\n" + l.joinToString("\n") { f.format(java.util.Date(it.at)) + " " + WeExit.name(it.reason) }
     }
     private fun saveOff(ctx: Context) { runCatching { File(ctx.filesDir, OFF).writeText(crashed.entries.joinToString("") { it.key + "|" + it.value.replace('\n', ' ') + "\n" }) } }
 

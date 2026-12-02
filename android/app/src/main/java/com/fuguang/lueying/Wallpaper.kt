@@ -669,7 +669,9 @@ internal fun WallpaperPage(onBack: () -> Unit) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         AppSheet.open {
                             KSheetTitle(w.name)
-                            DiagBox(w.diag.ifEmpty { Walls.diagHead(w) + "\n" + if (w.kind == "scene") "还没画过：先点它换上" else "图片、视频壁纸不用渲染器" })
+                            // 场景壁纸多带一段「App 最近几次是怎么退出的」：壁纸被换成自带渲染器时，能看出上次是不是真崩
+                            val exits = remember(w.id) { if (w.kind == "scene") WeOfficial.exitLog(ctx) else "" }
+                            DiagBox(w.diag.ifEmpty { Walls.diagHead(w) + "\n" + if (w.kind == "scene") "还没画过：先点它换上" else "图片、视频壁纸不用渲染器" } + if (exits.isEmpty()) "" else "\n\n" + exits)
                             if (w.kind == "scene") KOption("官方引擎", false) {
                                 AppSheet.close()
                                 WeOfficial.retry(ctx, w.id)
