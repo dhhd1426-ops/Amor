@@ -1,0 +1,30 @@
+name: Publish check APK 577
+
+on:
+  push:
+    branches: [release/check-apk-577]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15558996873/zip" > artifact.zip
+          echo "e6af5ba68ed06fbdd0ea51b2d9c33bacfb7b9283df8fd865f39efe283c47ab76  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-577.apk > fuguang-lueying-577.apk
+          test -s fuguang-lueying-577.apk
+          unzip -tq fuguang-lueying-577.apk
+          gh release create app-build-577 fuguang-lueying-577.apk \
+            --target 1f21c3dbf97bbaa0c42b429a28934eb4311fd040 --prerelease \
+            --title "浮光掠影 App 第 577 版" \
+            --notes "沙箱第一包：手机里的 Ubuntu（PRoot）、八个工具（shell、read_file、view_image、write_file、edit_file、list_dir、glob、grep）、沙箱页；旧版记忆页加导出和导入。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/46784412674"
