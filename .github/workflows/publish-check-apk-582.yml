@@ -1,0 +1,30 @@
+name: Publish check APK 582
+
+on:
+  push:
+    branches: [release/check-apk-582]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15745800278/zip" > artifact.zip
+          echo "35f3fd0a6a361135b83416202682e20e4f045c7f5d4011c8edaa92f4fa98db05  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-582.apk > fuguang-lueying-582.apk
+          test -s fuguang-lueying-582.apk
+          unzip -tq fuguang-lueying-582.apk
+          gh release create app-build-582 fuguang-lueying-582.apk \
+            --target 9ba1242c9ae2401c5716456935f505f7878d24c5 --prerelease \
+            --title "浮光掠影 App 第 582 版" \
+            --notes "群聊：你每说一句，群里每位都听得到，开口还是不出声由她自己定；说「玲珑先不回答」她就不出声，直到你再叫她。回复末尾不再露出 <current_time> 那一行。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/47141175151"
