@@ -175,17 +175,19 @@ class ChatState(val history: ConvStore) {
     var onScreen = true
     /** 群聊（Groups.kt）：这一轮正在说话的是谁（Persona.id）；单聊时就是这段对话自己的那位。 */
     var turnWho by mutableStateOf("")
-    /** 群聊：这一轮后面还排着谁（按进群先后）。出错时留着，「重试」后接着轮；点停止、开新一轮时清掉。 */
+    /** 群聊：这一轮后面还排着谁（叫到名字的在前，其余按进群先后）。出错时留着，「重试」后接着轮；点停止、开新一轮时清掉。 */
     private val roster = ArrayDeque<String>()
     /** 群聊这一轮出的岔子，给诊断框看（GroupUi.kt 的 GroupDiag）；没出岔子是空的。 */
     var turnDiag by mutableStateOf("")
+    /** 群聊：这一轮的这位决定不出声（GroupTalk.QUIET），名字那一行正在淡掉（ChatScreen 里画，160ms）。 */
+    var hushing by mutableStateOf(false)
 
     fun reset() {
         job?.cancel(); job = null
         messages.clear(); queue.clear(); partial = ""; shown = 0f; busy = false; thinking = false; thinkText = ""; error = null; needsSetup = false
         convId = null
         project = null
-        roster.clear(); turnWho = ""; turnDiag = ""
+        roster.clear(); turnWho = ""; turnDiag = ""; hushing = false
     }
 
     /** 打开记录里的一段对话。 */
@@ -257,13 +259,14 @@ class ChatState(val history: ConvStore) {
     fun regenerate(scope: CoroutineScope, store: AssistantStore) {
         if (busy) return
         // 群聊里只重答最后这一条，还是她来说（她已经不在群里了就照单聊的规矩）
-        val again = messages.lastOrNull()?.takeIf { it.role == "assistant" && Groups.multi(convId) }?.let { member(GroupTalk.speaker(it, convHost())) }
+        val old = messages.lastOrNull()
+        val again = old?.takeIf { it.role == "assistant" && Groups.multi(convId) }?.let { member(GroupTalk.speaker(it, convHost())) }
         if (messages.lastOrNull()?.role == "assistant") messages.removeAt(messages.lastIndex)
         if (again == null && messages.lastOrNull()?.role != "user") return
         error = null; needsSetup = false
         slips += Lessons.REDO
         persist()
-        if (again != null) { roster.clear(); ask(store, again) } else begin(store)
+        if (again != null) { roster.clear(); ask(store, again, old) } else begin(store)
     }
 
     /** 上一次出错时，用同样的对话再问一次。 */
@@ -288,12 +291,12 @@ class ChatState(val history: ConvStore) {
     /** 现在还在这段对话里的这位助理；不在了（被请出去、被删了）是 null。 */
     private fun member(id: String): Persona? = Groups.members(history.get(convId)).firstOrNull { it.id == id }
 
-    /** 开始一轮。单聊：她回。群聊：话里叫到谁谁回，谁也没叫就每位按进群先后各回一句（GroupTalk）。 */
+    /** 开始一轮。单聊：她回。群聊：每位都问到，叫到名字的排前面，其余按进群先后；开口还是不出声她自己定（GroupTalk）。 */
     private fun begin(store: AssistantStore) {
         roster.clear()
         val ms = Groups.members(history.get(convId))
         if (ms.size < 2) { ask(store, Memory.active); return }
-        val ids = GroupTalk.speakers(messages.lastOrNull { it.role == "user" }?.text.orEmpty(), ms.map { it.id to it.name })
+        val ids = GroupTalk.order(messages.lastOrNull { it.role == "user" }?.text.orEmpty(), ms.map { it.id to it.name })
         roster.addAll(ids.drop(1))
         ask(store, ms.firstOrNull { it.id == ids.firstOrNull() } ?: ms.first())
     }
@@ -305,7 +308,8 @@ class ChatState(val history: ConvStore) {
             "\n群里：${ms.joinToString("、") { it.name }}\n后面还排着：${roster.mapNotNull { id -> ms.firstOrNull { it.id == id }?.name }.joinToString("、").ifEmpty { "没有了" }}"
     }
 
-    private fun ask(store: AssistantStore, who: Persona) {
+    /** [kept] 群聊「重新回答」时她原来那句：这回她要是决定不出声，把原话放回去，免得一句话凭空没了。 */
+    private fun ask(store: AssistantStore, who: Persona, kept: ChatMsg? = null) {
         val scope = ReplyRuntime.scope
         // 群里别的助理：她设了自己的默认聊天模型就用她的，没设就跟着现在这个
         val own = if (who.id == Memory.activeId) null else AssistantExt.of(who).chatModel?.split("|", limit = 2)?.takeIf { it.size == 2 && PROVIDERS.any { x -> x.id == it[0] } }
@@ -359,6 +363,8 @@ class ChatState(val history: ConvStore) {
             // 前情（Fold.kt）：这段聊长了整理过，发出去的是前情 + 后面的原话；sentEst 是估的这轮发出去多少
             var sentEst = 0
             var tooLong = false
+            // 群聊：她决定这一句不出声
+            var quiet = false
             try {
                 // 她看不了图：先请能看图的帮她看一眼（AttachLook.kt），时间线上记一步
                 if (!Attach.vision(p.id, model0)) {
@@ -467,6 +473,8 @@ class ChatState(val history: ConvStore) {
                 val sys0 = lore.system
                 sentEst = CtxWin.est(lore.history) + CtxWin.est(sys0) + CtxWin.est(extra)
                 val held = StringBuilder()
+                // 群聊：开头还可能是「（不出声）」时先扣着不显示（GroupTalk.Gate）；只剩她一位时没有不出声这回事
+                val gate = if (grouped && here.size > 1) GroupTalk.Gate() else null
                 ChatApi.stream(
                     p, c, model0, sys0, lore.history, effort,
                     onThink = { thinkText += it; thinking = true; val t = System.currentTimeMillis(); if (thinkAt == 0L) thinkAt = t; thinkEnd = t },
@@ -586,13 +594,25 @@ class ChatState(val history: ConvStore) {
                             }
                         }
                     }) else null,
-                ) { if (ax.stream) partial += it else held.append(it); thinking = false }
+                ) { val s = gate?.feed(it) ?: it; if (ax.stream) partial += s else held.append(s); thinking = false }
+                quiet = gate?.quiet == true && pendingWorks.isEmpty() && pendingClips.isEmpty()
+                // 不是不出声、但还扣着的那一两个字：放出来
+                gate?.rest()?.let { held.append(it) }
                 // 流式输出关着（Kelivo）：回完了一次放出来
                 if (held.isNotEmpty()) partial += held.toString()
                 streamDone = true
                 // 等书写追上再收尾（切到后台没有画面推进书写，直接写完）
                 while (shown < partial.length) { if (!Notify.foreground || !onScreen) shown = partial.length.toFloat(); kotlinx.coroutines.delay(32) }
-                if (partial.isNotBlank() || pendingWorks.isNotEmpty() || pendingClips.isNotEmpty()) {
+                if (quiet) {
+                    // 她决定这一句不出声：不留消息，也不算出错。名字那一行至少露够 640ms，再淡掉 160ms（ChatScreen 里画），然后轮到下一位（照原型）
+                    if (Notify.foreground && onScreen) {
+                        val shownFor = System.currentTimeMillis() - replyAt
+                        if (shownFor < 640) kotlinx.coroutines.delay(640 - shownFor)
+                        hushing = true
+                        kotlinx.coroutines.delay(180)
+                    }
+                    kept?.let { messages.add(it) }
+                } else if (partial.isNotBlank() || pendingWorks.isNotEmpty() || pendingClips.isNotEmpty()) {
                     messages.add(replyMsg(partial.trim()))
                     Pacts.clearMissed(who.id)
                     // 记忆：不是每句都记，等这段聊停了再整段回想（换对话时马上回想上一段）
@@ -623,7 +643,8 @@ class ChatState(val history: ConvStore) {
                     if (grouped) turnDiag = groupDiag(who, c.name, model0, "回答是空的", "供应商回了，但一个字也没有")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                if (partial.isNotBlank() || thinkText.isNotBlank() || liveSteps.isNotEmpty() || pendingWorks.isNotEmpty() || pendingClips.isNotEmpty())
+                // 她已经决定不出声、正在淡掉时被停下：照样不留消息
+                if (!quiet && (partial.isNotBlank() || thinkText.isNotBlank() || liveSteps.isNotEmpty() || pendingWorks.isNotEmpty() || pendingClips.isNotEmpty()))
                     messages.add(replyMsg(partial.trim()).copy(interrupted = !userStopped))
                 throw e
             } catch (e: ContextFull) {
@@ -641,7 +662,7 @@ class ChatState(val history: ConvStore) {
                 checkpoints.cancel()
                 val stopped = job?.isCancelled == true
                 slips.clear(); shownLessons = emptyList()
-                partial = ""; shown = 0f; busy = false; thinking = false; thinkText = ""; pendingImgs.clear(); pendingWorks.clear(); pendingWorkAt.clear(); workDraft = null; pendingClips.clear(); liveSteps.clear()
+                partial = ""; shown = 0f; busy = false; thinking = false; thinkText = ""; pendingImgs.clear(); pendingWorks.clear(); pendingWorkAt.clear(); workDraft = null; pendingClips.clear(); liveSteps.clear(); hushing = false
                 persist()
                 Notify.stopLive(live)
                 ReplyRuntime.note("turn_finished stopped=$stopped failed=${error != null}")
@@ -1312,8 +1333,14 @@ private fun Conversation(
                 if (multi) GroupNotes(notes, lastAt, Long.MAX_VALUE)
                 // 正在写的这一轮单独成一块：每帧推进的字、思考原文只让这一块重组，前面的对话不跟着动
                 if (chat.busy) {
-                    if (multi) LiveSpeakerTag(chat.turnWho, chat.convId, if (notes.any { it.at > lastAt }) 10.dp else if (chat.messages.lastOrNull()?.role == "assistant") 20.dp else 0.dp)
-                    LiveTurn(chat, store, compact, onThink, onImage, onWork)
+                    if (multi) {
+                        // 她决定这一句不出声（ChatState.hushing）：名字那一行和三点淡掉、上移 4dp（160ms 加速，照原型），再轮到下一位；下一位进来时直接回到原样，由 LiveSpeakerTag 自己浮出来
+                        val gone by animateFloatAsState(if (chat.hushing) 1f else 0f, if (chat.hushing) tween<Float>(160, easing = Curves.accel) else snap<Float>(), label = "hush")
+                        Column(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - gone; translationY = -4.dp.toPx() * gone }) {
+                            LiveSpeakerTag(chat.turnWho, chat.convId, if (notes.any { it.at > lastAt }) 10.dp else if (chat.messages.lastOrNull()?.role == "assistant") 20.dp else 0.dp)
+                            LiveTurn(chat, store, compact, onThink, onImage, onWork)
+                        }
+                    } else LiveTurn(chat, store, compact, onThink, onImage, onWork)
                 }
                 if (chat.queue.isNotEmpty()) QueuedBubbles(chat, compact) { chat.sendNow(scope, store) }
                 chat.error?.let { err ->

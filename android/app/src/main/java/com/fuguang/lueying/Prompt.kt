@@ -27,7 +27,7 @@ object Prompt {
         if (Memory.userName.isNotBlank()) sb.append("正在和你说话的是").append(who).append("，").append(who).append("也叫你").append(p.name).append("。")
         sb.append("以前的聊天里，你要是叫过别的名字、或者说过自己还没有名字，那都是过去的事，现在你就叫").append(p.name).append("。")
         sb.append("\n\n").append(Memory.fill(p.sys.trim().ifEmpty { Memory.DEFAULT_SYS }, p, model))
-        sb.append("\n\n").append(who).append("每句话末尾的 <current_time> 是手机自动带上的发送时刻，").append(who).append("看不到这一行。最后一句上的时刻就是现在；离上一句隔了多久，也照它算。")
+        sb.append("\n\n").append(who).append("每句话末尾的 <current_time> 是手机自动带上的发送时刻，").append(who).append("看不到这一行。最后一句上的时刻就是现在；离上一句隔了多久，也照它算。你回话时不写这一行。")
         // 第 345 版：只带目录（每条一个标题），常驻的带正文；要细节她自己翻（Memory.READ），只在相关时翻
         // 记忆照 Kelivo（MemK.kt）：记忆规则 + 四类快照；「使用旧版记忆」开着才走下面原来的目录
         if (p.noteOn && !MemK.legacy) {

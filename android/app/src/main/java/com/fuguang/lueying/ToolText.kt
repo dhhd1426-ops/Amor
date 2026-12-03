@@ -47,8 +47,15 @@ class ToolText {
         private val PARAM = Regex("<\\s*$BAR\\s*DSML\\s*$BAR\\s*parameter\\s+name\\s*=\\s*\"([^\"]+)\"(?:\\s+string\\s*=\\s*\"(true|false)\")?\\s*>(.*?)<\\s*/\\s*$BAR\\s*DSML\\s*$BAR\\s*parameter\\s*>", RegexOption.DOT_MATCHES_ALL)
         private val OLD = Regex("tool▁call▁begin(?:$BAR)?\\s*>?\\s*(?:function)?\\s*<?\\s*(?:$BAR)?\\s*tool▁sep\\s*$BAR\\s*>\\s*([\\w.\\-]+)\\s*(?:```(?:json)?)?\\s*(\\{.*?\\})\\s*(?:```)?\\s*<\\s*$BAR\\s*tool▁call▁end", RegexOption.DOT_MATCHES_ALL)
         private val STRAY = Regex("<\\s*/?\\s*$BAR\\s*DSML\\s*$BAR[^<>]{0,60}>")
+        /**
+         * 她学着你每句话末尾那一行，自己也在回复里写了一行时刻（2026-12 真机：回复最后多出 <current_time>Thu 2026-12-03 18:43:02</current_time>）。
+         * 那一行只该出现在你的话上（AssistantExt.timeTag）：她写的不给人看、不存、也不带回给模型（带回去她下一句还会照着写）。
+         */
+        private val TIME = Regex("<current_time>[^<>\\n]{0,40}</current_time>")
+        /** 上面那一行还没写完：从它的开头起先扣着。能收成 TIME 的都得在这儿扣住，不然先露出半截、收尾时又抽走，后面的字会跟着丢。 */
+        private val TIME_OPEN = Regex("<current_time>[^<>\\n]{0,40}(?:<(?:/[a-z_]{0,12})?)?$")
         /** 标记可能的开头：结尾停在这些前缀上时先扣着。 */
-        private val HOLD = listOf("<｜DSML｜", "<|DSML|", "<｜tool▁calls▁begin｜>", "<｜｜DSML｜｜")
+        private val HOLD = listOf("<｜DSML｜", "<|DSML|", "<｜tool▁calls▁begin｜>", "<｜｜DSML｜｜", "<current_time>")
 
         /** 去掉工具标记后能给人看的文字。final=false 时，结尾可能是标记开头的那一截先不放出来。 */
         fun visible(s: String, final: Boolean): String {
@@ -65,7 +72,9 @@ class ToolText {
             }
             if (i < s.length) out.append(s, i, s.length)
             // 只剩半截的标记（没有配对的开头或结尾）：一律不给人看
-            var v = STRAY.replace(out.toString(), "")
+            var v = TIME.replace(STRAY.replace(out.toString(), ""), "")
+            // 写到一半的那一行时刻：流式中扣着；收尾时还是半截（断在里面）就去掉，只提到这个词、后面没跟时刻的不动
+            TIME_OPEN.find(v)?.takeIf { !final || it.value.any(Char::isDigit) }?.let { v = v.substring(0, it.range.first) }
             if (!final) {
                 // 结尾是「<」「<｜」「<｜DS」这种半截：扣着
                 val cut = v.lastIndexOf('<')
@@ -97,6 +106,6 @@ class ToolText {
         }
 
         /** 存下来、显示出来的旧回复里要是混着标记，去掉。 */
-        fun clean(s: String): String = if (has(s)) visible(s, final = true) else s
+        fun clean(s: String): String = if (has(s) || s.contains("<current_time>")) visible(s, final = true) else s
     }
 }

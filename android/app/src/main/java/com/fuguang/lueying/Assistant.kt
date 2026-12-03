@@ -931,7 +931,7 @@ object ChatApi {
                                 when (d.optString("type")) {
                                     "text_delta" -> d.optString("text").takeIf { it.isNotEmpty() }?.let {
                                         text.append(it); b?.put("text", b.optString("text") + it)
-                                        withContext(Dispatchers.Main) { onText(it) }
+                                        inline.feed(it).takeIf { s -> s.isNotEmpty() }?.let { s -> withContext(Dispatchers.Main) { onText(s) } }
                                     }
                                     "thinking_delta" -> d.optString("thinking").takeIf { it.isNotEmpty() }?.let {
                                         b?.put("thinking", b.optString("thinking") + it)
@@ -984,7 +984,7 @@ object ChatApi {
                 if (tools != null && calls.isEmpty()) found.forEachIndexed { k, f ->
                     calls[k] = Call("inline_$k").also { it.name.append(f.name); it.args.append(f.args.toString()) }
                 }
-            }
+            } else inline.finish().first.takeIf { it.isNotEmpty() }?.let { withContext(Dispatchers.Main) { onText(it) } }
             // 整理成要发回去的内容块
             val out = JSONArray()
             blocks.forEach { (i, b) ->
