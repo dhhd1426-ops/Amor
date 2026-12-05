@@ -1,0 +1,30 @@
+name: Publish check APK 583
+
+on:
+  push:
+    branches: [release/check-apk-583]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15939008897/zip" > artifact.zip
+          echo "9401f70d3b004e5b26af91a2ec77ccfaf6fd256310c761016fb0f5f6bf04a1ba  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-583.apk > fuguang-lueying-583.apk
+          test -s fuguang-lueying-583.apk
+          unzip -tq fuguang-lueying-583.apk
+          gh release create app-build-583 fuguang-lueying-583.apk \
+            --target 3edbffed36d0c0ef939c46063c2efc44882df702 --prerelease \
+            --title "浮光掠影 App 第 583 版" \
+            --notes "沿用 check 分支通过编译的 APK。「思考了 N 秒」那一行去掉磨砂主题下的深色实底，直接浮在背景画面上。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/47536221531"
