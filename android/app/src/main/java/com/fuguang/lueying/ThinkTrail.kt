@@ -326,10 +326,8 @@ fun ThinkRow(raw: String, savedSteps: List<ToolStep>, live: Boolean, summary: Bo
     val busy = live || pending
     // 整理完了却一步都没有（都是闲话）：用原文最后一段的第一句
     val head = if (summary) items.lastOrNull { !it.placeholder }?.title.orEmpty().ifEmpty { if (!busy) thinkSummary(raw).ifEmpty { "思考过程" } else "" } else ""
-    val hitArea = Modifier.padding(bottom = 10.dp).then(
-        if (Skin.frost) Modifier.background(Color(0xE614181F), RoundedCornerShape(9.dp))
-            .padding(horizontal = 7.dp, vertical = 3.dp) else Modifier
-    )
+    // 不垫底：聊天页已压了一层暗，和回复正文一样直接浮在背景画面上（以前磨砂主题垫过一块深色实底，像贴了黑块）
+    val hitArea = Modifier.padding(bottom = 10.dp)
     Pressable(onClick, hitArea, label = "查看思考过程") { pressed ->
         Row(Modifier.padding(start = 2.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             when {
