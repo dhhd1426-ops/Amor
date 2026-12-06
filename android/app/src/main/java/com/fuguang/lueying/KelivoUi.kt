@@ -303,8 +303,10 @@ class KSheetState {
     var kelivo by mutableStateOf(false)
     /** 顶上那根把手画不画（Kelivo 的选项单没有把手）。 */
     var handle by mutableStateOf(true)
-    fun open(c: @Composable ColumnScope.() -> Unit) { content = c; bare = false; kelivo = false; handle = true; shown = true }
-    fun openBare(c: @Composable ColumnScope.() -> Unit) { content = c; bare = true; kelivo = false; handle = true; shown = true }
+    /** 最宽多少（Kelivo 样式固定 640）：对话大纲照 Claude App 用 560，宽屏上居中、长消息不拉满。 */
+    var maxW by mutableStateOf(720.dp)
+    fun open(c: @Composable ColumnScope.() -> Unit) { content = c; bare = false; kelivo = false; handle = true; maxW = 720.dp; shown = true }
+    fun openBare(handle: Boolean = true, maxW: Dp = 720.dp, c: @Composable ColumnScope.() -> Unit) { content = c; bare = true; kelivo = false; this.handle = handle; this.maxW = maxW; shown = true }
     fun openK(handle: Boolean = true, c: @Composable ColumnScope.() -> Unit) { content = c; bare = true; kelivo = true; this.handle = handle; shown = true }
     fun close() { shown = false }
 }
@@ -362,7 +364,7 @@ private fun RootSheet(s: KSheetState) {
         // 可用高度随之缩小，弹层内容滚动，获得焦点的输入框由 Compose 自动滚进可见区域。
         Box(Modifier.matchParentSize().windowInsetsPadding(WindowInsets.statusBars).imePadding()) {
             Column(
-                Modifier.align(Alignment.BottomCenter).widthIn(max = if (s.kelivo) 640.dp else 720.dp).fillMaxWidth().fillMaxHeight(.9f).wrapContentHeight(Alignment.Bottom)
+                Modifier.align(Alignment.BottomCenter).widthIn(max = if (s.kelivo) 640.dp else s.maxW).fillMaxWidth().fillMaxHeight(.9f).wrapContentHeight(Alignment.Bottom)
                     .onSizeChanged { h = it.height.toFloat() }
                     .graphicsLayer { translationY = (1f - t) * (h + 40f) + drag }
                     .clip(shape).background(if (s.kelivo) MK.sheet else K.card)
