@@ -1,0 +1,30 @@
+name: Publish check APK 585
+
+on:
+  push:
+    branches: [release/check-apk-585]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15972294984/zip" > artifact.zip
+          echo "b207abc5ae2f56fcf534d34af2ec651c34b31c795f209f4a2e78c20fdba3cb8d  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-585.apk > fuguang-lueying-585.apk
+          test -s fuguang-lueying-585.apk
+          unzip -tq fuguang-lueying-585.apk
+          gh release create app-build-585 fuguang-lueying-585.apk \
+            --target deafff9dbb6ed69febfb99e0861f7d55d4f84e89 --prerelease \
+            --title "浮光掠影 App 第 585 版" \
+            --notes "沿用 check 分支通过编译的 APK。输入框：＋ 和右边的球对称；贴超过 500 字变「粘贴的内容」卡片，点开看全文、可复制；键盘剪贴板的图片和文字都能贴。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/47614308018"
