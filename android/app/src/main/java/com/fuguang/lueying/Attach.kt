@@ -110,6 +110,20 @@ object Attach {
         "$id/${f.name}"
     }.getOrNull()
 
+    /** 一次贴进来超过这么多字，不进输入框，存成一张「粘贴的内容」卡片（照 Claude App；Kelivo 默认 5000，手机上取 500）。 */
+    const val PASTE_MIN = 500
+    private const val PASTE_NAME = "粘贴的内容.txt"
+    fun isPaste(ref: String): Boolean = name(ref) == PASTE_NAME
+
+    suspend fun savePaste(text: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val id = System.currentTimeMillis().toString(36) + (0..999).random().toString(36)
+            val f = File(File(root, id).apply { mkdirs() }, PASTE_NAME)
+            f.writeText(text)
+            "$id/${f.name}"
+        }.getOrNull()
+    }
+
     /** 不发了：从输入框里去掉时连文件一起删。 */
     fun drop(ref: String) { runCatching { file(ref).parentFile?.deleteRecursively() } }
 
@@ -173,6 +187,7 @@ object Attach {
                 else -> {
                     val t = readCached(f)
                     if (t.isNullOrBlank()) notes.append("（他发来了文件《$n》，${kb(f.length())}，这种文件你打不开。如实告诉他。）\n")
+                    else if (isPaste(r)) notes.append("（他贴来一段文字：）\n").append(t.take(textMax)).append(if (t.length > textMax) "\n（后面还有，没带全。）\n" else "\n").append("（贴的文字到这里。）\n")
                     else notes.append("（他发来了文件《$n》，里面写的是：）\n").append(t.take(textMax)).append(if (t.length > textMax) "\n（后面还有，没带全。）\n" else "\n").append("（文件到这里。）\n")
                 }
             }

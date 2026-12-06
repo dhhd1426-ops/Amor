@@ -37,6 +37,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -1510,6 +1513,7 @@ private fun inline(block: String, fade: Int): AnnotatedString {
 
 /* ---------------- 输入框 ---------------- */
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChatInput(
     compact: Boolean,
@@ -1559,6 +1563,24 @@ private fun ChatInput(
     LaunchedEffect(chat.focusTick) { if (chat.focusTick > 0) runCatching { inputFocus.requestFocus() } }
     val fold = rememberInputFold(chat, pickerOpen, density)
     val shapeNow = fold.shape()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pasteScope = androidx.compose.runtime.rememberCoroutineScope()
+    // 输入框用 TextFieldState（Compose 的 contentReceiver 只认这一种）；chat.draft 仍是别处读写的那份，两边互相跟
+    val field = remember(chat) { androidx.compose.foundation.text.input.TextFieldState(chat.draft) }
+    LaunchedEffect(field) { snapshotFlow { field.text.toString() }.collect { if (it != chat.draft) chat.draft = it } }
+    LaunchedEffect(field) { snapshotFlow { chat.draft }.collect { if (it != field.text.toString()) field.setTextAndPlaceCursorAtEnd(it) } }
+    // 一次贴进来（长按粘贴、键盘剪贴板）超过 Attach.PASTE_MIN 字：退回这次输入，存成「粘贴的内容」卡片（照 Claude App、Kelivo）
+    val longPaste = remember(chat) {
+        androidx.compose.foundation.text.input.InputTransformation {
+            var big: String? = null
+            for (i in 0 until changes.changeCount) {
+                val r = changes.getRange(i)
+                if (r.length > Attach.PASTE_MIN) { big = asCharSequence().substring(r.start, r.end); break }
+            }
+            val t = big
+            if (t != null) { revertAllChanges(); pasteScope.launch { Attach.savePaste(t)?.let { chat.atts.add(it) } } }
+        }
+    }
     // 两行时的整块高度（量出来的）：一行时字从上面那行挪到 ＋ 右边
     val fullH = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val pillH = 54.dp
@@ -1598,7 +1620,8 @@ private fun ChatInput(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = inset, top = 12.dp, bottom = inset),
+                // ＋ 离胶囊左边和右边的球一样远（照 Claude App）；字和提示行各自补回 7dp，位置不变
+                .padding(start = inset, end = inset, top = 12.dp, bottom = inset),
         ) {
             // 上下文消息限制到顶：输入框上方展开一行杏色提示，发送键变灰，提示里直接开新对话
             androidx.compose.animation.AnimatedVisibility(
@@ -1606,7 +1629,7 @@ private fun ChatInput(
                 enter = androidx.compose.animation.expandVertically(tween(280)) + androidx.compose.animation.fadeIn(tween(280)),
                 exit = androidx.compose.animation.shrinkVertically(tween(220)) + androidx.compose.animation.fadeOut(tween(180)),
             ) {
-                Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 11.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(5.dp).background(Skin.accent, CircleShape))
                     Spacer(Modifier.width(8.dp))
                     val lim = Memory.active.limit
@@ -1623,25 +1646,42 @@ private fun ChatInput(
             // 编辑重发：不再写提示句。输入框描一圈杏色边，右上角一个 ×；要重答的那条和后面的回复本来就变淡了
             AttachTray(chat, AttachLook.sees(provider, AttachLook.store, model), model)
             BasicTextField(
-                value = chat.draft,
-                onValueChange = { chat.draft = it },
+                state = field,
+                inputTransformation = longPaste,
                 textStyle = TextStyle(fontFamily = Sans, color = Page.ink, fontSize = if (compact) 15.sp else 16.sp, lineHeight = 24.sp),
                 cursorBrush = SolidColor(Page.accent),
-                maxLines = 6,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).padding(start = 4.dp)
+                lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp).padding(start = 11.dp)
                     // 一行时：字挪到 ＋ 右边、在胶囊里竖着居中；两行时回到上面那行
                     .graphicsLayer {
                         val k = 1f - fold.open.coerceIn(0f, 1f)
-                        translationX = 44.dp.toPx() * k
+                        translationX = 37.dp.toPx() * k
                         translationY = (fullH.intValue - 51.dp.toPx()) * k
                     }
                     .onFocusChanged { fold.focused = it.isFocused }
                     .focusRequester(inputFocus)
-                    .onGloballyPositioned { chat.inputAt = it.boundsInRoot() },
-                decorationBox = { inner ->
+                    .onGloballyPositioned { chat.inputAt = it.boundsInRoot() }
+                    // 键盘剪贴板、长按粘贴、键盘插图进来的图片：排进输入框上方（三星键盘要声明 image/*，contentReceiver 已带上）
+                    .contentReceiver { tc ->
+                        if (!tc.hasMediaType(androidx.compose.foundation.content.MediaType.Image)) return@contentReceiver tc
+                        tc.consume { item ->
+                            val u = item.uri ?: return@consume false
+                            // 键盘给的读取权限只在这一下有效：先原样拷进缓存，再慢慢转正、压缩
+                            val tmp = runCatching {
+                                val dir = java.io.File(ctx.cacheDir, "kb-" + System.nanoTime()).apply { mkdirs() }
+                                java.io.File(dir, "照片").also { f -> ctx.contentResolver.openInputStream(u)!!.use { i -> f.outputStream().use { i.copyTo(it) } } }
+                            }.getOrNull() ?: return@consume false
+                            pasteScope.launch {
+                                Attach.save(ctx, android.net.Uri.fromFile(tmp), asImage = true)?.let { chat.atts.add(it) }
+                                runCatching { tmp.parentFile?.deleteRecursively() }
+                            }
+                            true
+                        }
+                    },
+                decorator = { inner ->
                     Box(Modifier.fillMaxWidth()) {
                         Box(Modifier.padding(end = if (chat.editing >= 0) 30.dp else 0.dp)) {
-                            if (chat.draft.isEmpty()) ReplyTo(title, if (compact) 15.sp else 16.sp)
+                            if (field.text.isEmpty()) ReplyTo(title, if (compact) 15.sp else 16.sp)
                             inner()
                         }
                         if (chat.editing >= 0) Pressable({ chat.editing = -1; chat.draft = "" }, Modifier.align(Alignment.TopEnd), label = "放弃编辑") { pr ->

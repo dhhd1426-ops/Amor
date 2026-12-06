@@ -9,10 +9,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -114,17 +120,19 @@ private fun TrayItem(ref: String, chat: ChatState, onRemove: () -> Unit) {
     Box(Modifier.graphicsLayer { alpha = k.value; val s = .6f + .4f * k.value; scaleX = s; scaleY = s; translationY = (1f - k.value) * 8.dp.toPx() }) {
         if (Attach.isImage(ref)) Pressable({ PhotoView.show(ref, chat, tray = true) }, label = "看照片") { _ ->
             Box {
-                Thumb(ref, Modifier.size(58.dp).clip(RoundedCornerShape(14.dp)), spot = true)
+                Thumb(ref, Modifier.size(84.dp).clip(RoundedCornerShape(14.dp)), spot = true)
                 if (marked) Txt("圈过", Page.INK, 9.5.sp, Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black.copy(alpha = .5f), RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
             }
         }
         else if (Attach.isVideo(ref)) VideoAttachment(ref, Modifier.widthIn(max = 240.dp)) {
             openVideoAttachment(ctx, ref)
         }
-        else FileChip(ref, Modifier.widthIn(max = 180.dp).height(58.dp))
-        Pressable(onRemove, Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(24.dp), label = "去掉") { p ->
-            Box(Modifier.size(22.dp).background(rgba(69, 71, 77, if (p) .75f else 1f), CircleShape), contentAlignment = Alignment.Center) {
-                SvgIcon(Icons.close, Page.ink, 12.dp, stroke = 1.8f)
+        else if (Attach.isPaste(ref)) Pressable({ PasteView.open(ref) }, label = "看粘贴的内容") { _ -> PasteCard(84.dp) }
+        else FileChip(ref, Modifier.widthIn(max = 180.dp).height(84.dp))
+        // × 收在卡片里（照 Claude App）：实心圆、反色叉
+        Pressable(onRemove, Modifier.align(Alignment.TopEnd).padding(5.dp).size(24.dp), label = "去掉") { p ->
+            Box(Modifier.size(22.dp).background(Page.ink.copy(alpha = if (p) .75f else 1f), CircleShape), contentAlignment = Alignment.Center) {
+                SvgIcon(Icons.close, Page.ground, 12.dp, stroke = 2f)
             }
         }
     }
@@ -141,6 +149,53 @@ private fun FileChip(ref: String, modifier: Modifier) {
         }
     }
 }
+
+/** 「粘贴的内容」卡片（照 Claude App）：正方形，比底下暗一档，一圈细边；左上 TXT，左下名字。 */
+@Composable
+internal fun PasteCard(side: Dp) {
+    val shape = RoundedCornerShape(if (side > 90.dp) 16.dp else 14.dp)
+    Column(
+        Modifier.size(side).clip(shape).background(if (Skin.light) veil(.04f) else Color.Black.copy(alpha = .14f))
+            .border(1.dp, veil(.2f), shape).padding(start = 9.dp, end = 9.dp, top = 8.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Txt("TXT", Page.ink.copy(alpha = .75f), 10.sp, Modifier.border(1.dp, veil(.2f), RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 1.dp), weight = FontWeight.SemiBold, maxLines = 1)
+        Txt("粘贴的内容", Page.ink, if (side > 90.dp) 13.sp else 12.5.sp, maxLines = 1)
+    }
+}
+
+/** 点「粘贴的内容」：弹层里看全文，左上关、右上复制，正文可长按选字。 */
+object PasteView {
+    fun open(ref: String) = AppSheet.openBare { PasteSheet(ref) }
+}
+
+@Composable
+private fun ColumnScope.PasteSheet(ref: String) {
+    val ctx = LocalContext.current
+    val text by produceState("", ref) { value = withContext(Dispatchers.IO) { runCatching { Attach.file(ref).readText() }.getOrDefault("") } }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1400); copied = false } }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Pressable({ AppSheet.close() }, label = "关闭") { p ->
+            Box(Modifier.size(44.dp).background(veil(if (p) .08f else 0f), CircleShape), contentAlignment = Alignment.Center) { SvgIcon(Icons.close, Page.ink, 20.dp, stroke = 1.6f) }
+        }
+        Txt("粘贴的内容", Page.ink, 16.sp, Modifier.weight(1f), weight = FontWeight.SemiBold, align = TextAlign.Center, maxLines = 1)
+        Pressable({
+            runCatching { (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("粘贴的内容", text)) }
+            copied = true
+        }, label = "复制") { p ->
+            Box(Modifier.size(44.dp).background(veil(if (p) .08f else 0f), CircleShape), contentAlignment = Alignment.Center) {
+                SvgIcon(if (copied) PasteOk else PasteCopy, Page.ink, 20.dp, stroke = 1.6f)
+            }
+        }
+    }
+    SelectionContainer(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        Txt(text, Page.ink.copy(alpha = .88f), 15.sp, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 30.dp), lineHeight = 28.sp)
+    }
+}
+
+private val PasteCopy = Ic("M10 8h8.5A1.5 1.5 0 0 1 20 9.5V18a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2")
+private val PasteOk = Ic("M5 12.5l4.5 4.5L19 7.5")
 
 /** 小图：按要的大小缩着读，免得大照片撑爆内存。 */
 @Composable
@@ -189,6 +244,7 @@ fun SentFiles(files: List<String>, compact: Boolean, chat: ChatState) {
         }
         docs.forEach { r ->
             if (Attach.isVideo(r)) VideoAttachment(r, Modifier.widthIn(max = w)) { openVideoAttachment(ctx, r) }
+            else if (Attach.isPaste(r)) Pressable({ PasteView.open(r) }, label = "看粘贴的内容") { _ -> PasteCard(104.dp) }
             else Pressable({ open(r) }, label = "打开文件") { _ -> FileChip(r, Modifier.widthIn(max = w).height(54.dp)) }
         }
     }
