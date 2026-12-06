@@ -1,0 +1,30 @@
+name: Publish check APK 586
+
+on:
+  push:
+    branches: [release/check-apk-586]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/15974646156/zip" > artifact.zip
+          echo "06a7159473223d9cf9633033a6b5f5949c06384d577688e28013d303274ac6bf  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-586.apk > fuguang-lueying-586.apk
+          test -s fuguang-lueying-586.apk
+          unzip -tq fuguang-lueying-586.apk
+          gh release create app-build-586 fuguang-lueying-586.apk \
+            --target bd2250268d52b6e9333f28df4eedfce8e468508d --prerelease \
+            --title "浮光掠影 App 第 586 版" \
+            --notes "沿用 check 分支通过编译的 APK。对话大纲改成照 Claude App 的弹层：左上 ×、标题居中、带边搜索框，最宽 560dp 居中，长消息最多两行。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/47617579959"
