@@ -5,7 +5,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.layout.boundsInWindow
 import kotlinx.coroutines.flow.collectLatest
@@ -56,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.only
@@ -923,7 +923,7 @@ fun ChatPage(
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     androidx.activity.compose.BackHandler(enabled = thinkOpen) { thinkOpen = false }
     androidx.activity.compose.BackHandler(enabled = picker) { picker = false }
-    // 左侧菜单：从左边滑出，盖在聊天页上面（聊天页不动，只压暗）；点右边露出的部分收回
+    // 左侧菜单：从左边滑出，盖在聊天页上面（聊天页不动，只压暗）；点右边露出的部分收回，也能横着拖开、拖回
     var menu by remember { mutableStateOf(false) }
     val dressing = Whale.dressing
     var editFly by remember { mutableStateOf<Pair<String, androidx.compose.ui.geometry.Rect>?>(null) }
@@ -931,14 +931,22 @@ fun ChatPage(
     androidx.activity.compose.BackHandler(enabled = menu && !dressing) { menu = false }
     LaunchedEffect(Projects.chatTick) { if (Projects.chatTick > 0) menu = false }
     LaunchedEffect(dressing) { if (dressing) menu = false }
-    // 侧栏滑出 320ms：值只在 graphicsLayer 里读，整页只在「开始露出 / 完全收起」时重组
-    val menuA = androidx.compose.animation.core.animateFloatAsState(
-        if (menu && !dressing) 1f else 0f,
-        if (dressing) snap() else tween(320, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, .8f, .2f, 1f)),
-        label = "menu",
-    )
+    // 侧栏跟手拖（原型 18wFrtuDFDTLLPcaZ6eVHz）：拖动中的位置放 menuDrag，松手交回 menuA，用 soft 弹簧（k180 c24）接着手指的速度走完。
+    // 点按钮、返回、点遮罩也走同一条弹簧。值只在 graphicsLayer 里读，整页只在「开始露出 / 完全收起」时重组
+    val menuA = remember { androidx.compose.animation.core.Animatable(0f) }
+    var menuDrag by remember { mutableStateOf<Float?>(null) }
+    var menuFling by remember { mutableStateOf(0f) }
+    var menuSettle by remember { mutableIntStateOf(0) }
+    fun menuP() = menuDrag ?: menuA.value
+    LaunchedEffect(menu, dressing, menuSettle) {
+        if (dressing) { menuDrag = null; menuA.snapTo(0f); return@LaunchedEffect }
+        menuDrag?.let { menuA.snapTo(it); menuDrag = null }
+        val v = menuFling
+        menuFling = 0f
+        menuA.animateTo(if (menu) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = .894f, stiffness = 180f), v)
+    }
     // 换装面板入场的同一帧移除侧栏及遮罩，不等侧栏动画结束。
-    val menuVisible by remember { derivedStateOf { menuA.value > 0f } }
+    val menuVisible by remember { derivedStateOf { (menuDrag ?: menuA.value) > 0f } }
     val menuOn = !dressing && menuVisible
     val density = LocalDensity.current
     val ime = WindowInsets.ime
@@ -957,7 +965,7 @@ fun ChatPage(
     }
     // 鲸鱼娘让路：助理在回复、键盘开着、输入框里有字时不说自己的话；侧栏完全拉开、整页卡片打开时停帧
     LaunchedEffect(chat) { snapshotFlow { chat.busy || imeOpen || chat.draft.isNotBlank() }.collect { Whale.hold("chat", it) } }
-    LaunchedEffect(Unit) { snapshotFlow { (!Whale.dressing && menuA.value > .98f) || MineCard.open }.collect { Whale.cover(it) } }
+    LaunchedEffect(Unit) { snapshotFlow { (!Whale.dressing && menuP() > .98f) || MineCard.open }.collect { Whale.cover(it) } }
     // 换装时输入框和对话退下去，主页标志收起
     val dressA by animateFloatAsState(if (Whale.dressing && Whale.active) 1f else 0f, tween(if (Whale.dressing) 320 else 200, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "dress")
     val hello = chat.messages.isEmpty() && !chat.busy
@@ -966,7 +974,24 @@ fun ChatPage(
     val bottomGap = if (compact) 22.dp else 30.dp
     val menuW = min(width.value * .86f, 340f).dp
     val menuPx = with(density) { menuW.toPx() }
-    Box(Modifier.fillMaxSize().background(Skin.shade(.38f))) {
+    val flingPx = with(density) { 350.dp.toPx() }
+    // 横着拖整页：关着往右拉开、开着往左收回；竖着划还是滚对话，横向滚动的块（代码等）自己先吃掉手势。别的弹层开着时不接
+    val menuDraggable = !dressing && !picker && !thinkOpen && !shelf && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
+    Box(
+        Modifier.fillMaxSize().background(Skin.shade(.38f))
+            .draggable(
+                androidx.compose.foundation.gestures.rememberDraggableState { d -> menuDrag = ((menuDrag ?: menuA.value) + d / menuPx).coerceIn(0f, 1f) },
+                androidx.compose.foundation.gestures.Orientation.Horizontal,
+                enabled = menuDraggable,
+                onDragStarted = { menuDrag = menuA.value },
+                onDragStopped = { v ->
+                    val at = menuDrag ?: menuA.value
+                    menu = if (kotlin.math.abs(v) > flingPx) v > 0f else at > .5f
+                    menuFling = v / menuPx
+                    menuSettle++
+                },
+            ),
+    ) {
       Box(Modifier.fillMaxSize()) {
         WhaleHooks(chat)
         SpeechHooks(chat)
@@ -1021,7 +1046,7 @@ fun ChatPage(
         WhaleDressSheet()
         if (menuOn) {
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = menuA.value }.background(Skin.scrim(.68f))
+                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() }.background(Skin.scrim(.68f))
                     .pointerInput(Unit) { detectTapGestures { menu = false } },
             )
         }
@@ -1030,7 +1055,7 @@ fun ChatPage(
             // 菜单本体：对话记录
             Box(
                 Modifier.fillMaxHeight().width(menuW)
-                    .graphicsLayer { translationX = (menuA.value - 1f) * menuPx }
+                    .graphicsLayer { translationX = (menuP() - 1f) * menuPx }
                     .then(if (Skin.glass) Modifier.frost(RectangleShape, Skin.panel) else Modifier.background(Skin.panel))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .windowInsetsPadding(WindowInsets.safeDrawing),
