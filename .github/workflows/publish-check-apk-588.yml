@@ -1,0 +1,30 @@
+name: Publish check APK 588
+
+on:
+  push:
+    branches: [release/check-apk-588]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16071772357/zip" > artifact.zip
+          echo "a4e6072de2bf3c147a0c6382cd862730449f92dbf0e1b2a32744ceb97a6a9dbf  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-588.apk > fuguang-lueying-588.apk
+          test -s fuguang-lueying-588.apk
+          unzip -tq fuguang-lueying-588.apk
+          gh release create app-build-588 fuguang-lueying-588.apk \
+            --target 41eb1292b02945f4f7c154fbb4512566f15eeaf1 --prerelease \
+            --title "浮光掠影 App 第 588 版" \
+            --notes "沿用 check 分支通过编译的 APK。侧栏可跟手横拖拉开、收回，松手接着手指速度用弹簧走完。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/47845272379"
