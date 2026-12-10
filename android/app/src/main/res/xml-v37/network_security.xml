@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 17 起多一句：启用 ECH（握手里的网站名加密）。老系统用 res/xml 那份，碰不到这个新标签。两份的明文放行名单要保持一致 -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config>
+        <domainEncryption mode="enabled" tools:ignore="NetworkSecurityConfig" />
+    </base-config>
+    <!-- 磁力边下边看：播放器从本机 127.0.0.1 的小服务读还在下的文件，只对本机放开明文 http -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
