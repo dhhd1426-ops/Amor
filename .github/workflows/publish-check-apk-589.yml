@@ -1,0 +1,30 @@
+name: Publish check APK 589
+
+on:
+  push:
+    branches: [release/check-apk-589]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16423599600/zip" > artifact.zip
+          echo "d67f3140fad7c97191749dc7e12d37728ffedd75ca5dbbc9e7590cc89ca5a51d  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-589.apk > fuguang-lueying-589.apk
+          test -s fuguang-lueying-589.apk
+          unzip -tq fuguang-lueying-589.apk
+          gh release create app-build-589 fuguang-lueying-589.apk \
+            --target 4d8921051f64b7f5e30973abdb8377998b0c4991 --prerelease \
+            --title "浮光掠影 App 第 589 版" \
+            --notes "沿用 check 分支通过编译的 APK。内置浏览器加标签页；盾牌卡片加「运营商看得到吗」和诊断；Android 17 起启用 ECH。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/48584208302"
