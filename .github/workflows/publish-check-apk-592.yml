@@ -1,0 +1,30 @@
+name: Publish check APK 592
+
+on:
+  push:
+    branches: [release/check-apk-592]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16526546721/zip" > artifact.zip
+          echo "ba1697cb8c912ed8191cdabacd53f8e643d195f902ffd2dc681ecb2b1a270cb7  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-592.apk > fuguang-lueying-592.apk
+          test -s fuguang-lueying-592.apk
+          unzip -tq fuguang-lueying-592.apk
+          gh release create app-build-592 fuguang-lueying-592.apk \
+            --target 7b7a5e157a9442296c7027eb47f3a1e53381df1e --prerelease \
+            --title "浮光掠影 App 第 592 版" \
+            --notes "书源：我的 → 功能 → 书源（贴链接或 JSON 导入、仓库合集）；找书源没成会写明每个书源卡在哪一步；http 的书源站能连；搜书并发默认 8，跟她说就能调。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/48791578853"
