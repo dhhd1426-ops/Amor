@@ -207,54 +207,101 @@ object BsHttp {
 
     fun fetch(r: Req): BsResp = fetcher(r)
 
+    private class Raw(val code: Int, val headers: List<Pair<String, String>>, val body: ByteArray)
+
     private fun real(r: Req): BsResp {
         var url = r.url
         var method = r.method
         var body = r.body
         repeat(6) {
-            val c = URL(url).openConnection() as HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 15_000
-                c.readTimeout = 20_000
-                c.requestMethod = method
-                r.headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-                if (r.headers.keys.none { it.equals("Accept-Encoding", true) }) c.setRequestProperty("Accept-Encoding", "gzip")
-                if (r.headers.keys.none { it.equals("Cookie", true) }) BsCookie.getCookie(url).takeIf { it.isNotEmpty() }?.let { c.setRequestProperty("Cookie", it) }
-                if (body != null && method == "POST") {
-                    c.doOutput = true
-                    c.outputStream.use { it.write(body) }
-                }
-                val code = c.responseCode
-                BsCookie.take(url, c.headerFields.entries.filter { it.key?.equals("Set-Cookie", true) == true }.flatMap { it.value })
-                if (code in 300..399) {
-                    val loc = c.getHeaderField("Location")
-                    if (loc != null) {
-                        url = URL(URL(url), loc).toString()
-                        if (code != 307 && code != 308) { method = "GET"; body = null }
-                        return@repeat
-                    }
-                }
-                val raw = (if (code >= 400) c.errorStream else c.inputStream)?.use { s ->
-                    val enc = c.contentEncoding?.lowercase().orEmpty()
-                    (when { "gzip" in enc -> GZIPInputStream(s); "deflate" in enc -> InflaterInputStream(s); else -> s }).use { it.readBytes() }
-                } ?: ByteArray(0)
-                val headers = c.headerFields.entries.filter { it.key != null }.associate { it.key to it.value.joinToString(", ") }
-                return BsResp(url, decode(raw, r.charset, c.contentType), code, headers)
-            } finally {
-                c.disconnect()
+            val h = LinkedHashMap(r.headers)
+            if (h.keys.none { it.equals("Accept-Encoding", true) }) h["Accept-Encoding"] = "gzip"
+            if (h.keys.none { it.equals("Cookie", true) }) BsCookie.getCookie(url).takeIf { it.isNotEmpty() }?.let { h["Cookie"] = it }
+            val raw = if (url.startsWith("http://", true)) plain(url, method, h, body) else secure(url, method, h, body)
+            BsCookie.take(url, raw.headers.filter { it.first.equals("Set-Cookie", true) }.map { it.second })
+            fun head(n: String) = raw.headers.firstOrNull { it.first.equals(n, true) }?.second
+            val loc = head("Location")
+            if (raw.code in 300..399 && loc != null) {
+                url = URL(URL(url), loc).toString()
+                if (raw.code != 307 && raw.code != 308) { method = "GET"; body = null }
+                return@repeat
             }
+            val enc = head("Content-Encoding")?.lowercase().orEmpty()
+            val data = runCatching {
+                when { "gzip" in enc -> GZIPInputStream(raw.body.inputStream()).use { it.readBytes() }; "deflate" in enc -> InflaterInputStream(raw.body.inputStream()).use { it.readBytes() }; else -> raw.body }
+            }.getOrDefault(raw.body)
+            return BsResp(url, decode(data, r.charset, head("Content-Type")), raw.code, raw.headers.groupBy({ it.first }, { it.second }).mapValues { it.value.joinToString(", ") })
         }
         throw IllegalStateException("跳转太多次：$url")
     }
 
-    fun bytes(url: String, headers: Map<String, String>): ByteArray {
+    private fun secure(url: String, method: String, headers: Map<String, String>, body: ByteArray?): Raw {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 15_000; c.readTimeout = 20_000
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 15_000
+            c.readTimeout = 20_000
+            c.requestMethod = method
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-            return c.inputStream.use { it.readBytes() }
-        } finally { c.disconnect() }
+            if (body != null && method == "POST") { c.doOutput = true; c.outputStream.use { it.write(body) } }
+            val code = c.responseCode
+            val data = (if (code >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
+            return Raw(code, c.headerFields.entries.filter { it.key != null }.flatMap { e -> e.value.map { v -> e.key to v } }, data)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /**
+     * http:// 的书源站：App 的网络安全配置只对本机放开明文（内置浏览器的隐私保证，不能全局打开），
+     * HttpURLConnection 会被系统拦下，所以这一种自己用 Socket 说最简单的 HTTP/1.1（Connection: close，认 chunked）。
+     */
+    private fun plain(url: String, method: String, headers: Map<String, String>, body: ByteArray?): Raw {
+        val u = URL(url)
+        java.net.Socket().use { sock ->
+            sock.connect(java.net.InetSocketAddress(u.host, if (u.port > 0) u.port else 80), 15_000)
+            sock.soTimeout = 20_000
+            val path = (u.path.ifEmpty { "/" }) + (u.query?.let { "?$it" } ?: "")
+            val head = StringBuilder("$method $path HTTP/1.1\r\nHost: ${u.host}${if (u.port > 0 && u.port != 80) ":" + u.port else ""}\r\nConnection: close\r\n")
+            headers.forEach { (k, v) -> if (!k.equals("Host", true) && !k.equals("Connection", true) && !k.equals("Content-Length", true)) head.append(k).append(": ").append(v.replace("\r", "").replace("\n", "")).append("\r\n") }
+            val data = if (method == "POST") body ?: ByteArray(0) else null
+            if (data != null) head.append("Content-Length: ").append(data.size).append("\r\n")
+            head.append("\r\n")
+            val out = sock.getOutputStream()
+            out.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+            if (data != null) out.write(data)
+            out.flush()
+            return parsePlain(sock.getInputStream().readBytes())
+        }
+    }
+
+    /** 整段原始回应 → 状态码、头、正文（chunked 的拼起来）。单独放着，测试直接喂字节。 */
+    internal fun parsePlainForTest(all: ByteArray) = parsePlain(all).let { Triple(it.code, it.headers, it.body) }
+
+    private fun parsePlain(all: ByteArray): Raw {
+        var cut = -1
+        for (i in 0 until all.size - 3) if (all[i] == 13.toByte() && all[i + 1] == 10.toByte() && all[i + 2] == 13.toByte() && all[i + 3] == 10.toByte()) { cut = i; break }
+        if (cut < 0) throw IllegalStateException("对方回的不是 HTTP")
+        val lines = String(all, 0, cut, Charsets.ISO_8859_1).split("\r\n")
+        val code = lines[0].split(' ').getOrNull(1)?.toIntOrNull() ?: throw IllegalStateException("对方回的不是 HTTP：" + lines[0].take(40))
+        val hs = lines.drop(1).mapNotNull { l -> val i = l.indexOf(':'); if (i > 0) l.substring(0, i).trim() to l.substring(i + 1).trim() else null }
+        var body = all.copyOfRange(cut + 4, all.size)
+        if (hs.any { it.first.equals("Transfer-Encoding", true) && it.second.contains("chunked", true) }) {
+            val o = ByteArrayOutputStream()
+            var p = 0
+            while (p < body.size) {
+                var q = p
+                while (q < body.size - 1 && !(body[q] == 13.toByte() && body[q + 1] == 10.toByte())) q++
+                val n = String(body, p, q - p, Charsets.ISO_8859_1).substringBefore(';').trim().toIntOrNull(16) ?: break
+                if (n == 0) break
+                val from = q + 2
+                val to = minOf(from + n, body.size)
+                o.write(body, from, to - from)
+                p = to + 2
+            }
+            body = o.toByteArray()
+        }
+        return Raw(code, hs, body)
     }
 
     /** 编码：书源指定的 → 响应头 → 网页 meta → UTF-8（UTF-8 解出乱码再试 GBK）。 */
@@ -283,8 +330,8 @@ object BsHttp {
 }
 
 /**
- * 书源脚本：Rhino 解释执行（安卓上不能生成字节码）。只给安全的标准对象，没有 Packages；
- * 能碰的 Java 类只放行字符串、集合、jsoup、xpath 和这里的几个类，读文件、反射、开进程一律看不见。单次最多跑 20 秒。
+ * 书源脚本：Rhino 解释执行（安卓上不能生成字节码）。标准对象和 Legado 一样带 Packages / JavaImporter（不少书源写 java.lang.String、org.jsoup.Jsoup），
+ * 但能碰的 Java 类只放行字符串、集合、编码、jsoup、xpath 和这里的几个类，读文件、反射、开进程一律看不见。单次最多跑 20 秒。
  */
 object BsJs {
     private const val LIMIT_MS = 20_000L
@@ -298,6 +345,7 @@ object BsJs {
     private val SAFE = setOf(
         "java.lang.String", "java.lang.Integer", "java.lang.Long", "java.lang.Double", "java.lang.Float", "java.lang.Boolean", "java.lang.Character",
         "java.lang.Byte", "java.lang.Short", "java.lang.Number", "java.lang.Object", "java.lang.Math", "java.lang.StringBuilder", "java.lang.CharSequence",
+        "java.net.URLEncoder", "java.net.URLDecoder", "java.text.SimpleDateFormat", "java.text.DateFormat",
         "java.lang.Exception", "java.lang.RuntimeException", "java.lang.IllegalStateException", "java.lang.IllegalArgumentException", "java.lang.Throwable",
     )
 
@@ -337,7 +385,7 @@ object BsJs {
     }
 
     private fun std(cx: Context): ScriptableObject = std ?: synchronized(this) {
-        std ?: cx.initSafeStandardObjects(null, true).also { std = it }
+        std ?: cx.initStandardObjects(null, true).also { std = it }
     }
 
     /** 书源的 jsLib：每个书源算一次，放在一层共用作用域里，规则里的 JS 都能调到里面的函数。 */
@@ -598,7 +646,7 @@ class BsUrl(
     private fun enc(v: String, cs: Charset?, checkEncoded: Boolean): String {
         if (checkEncoded && encoded.matcher(v).matches()) return v
         if (cs == null) return v.map { ch -> if (ch.code < 128 && (ch.isLetterOrDigit() || ch in "*@-_+./")) ch.toString() else if (ch.code < 256) "%%%02X".format(ch.code) else "%%u%04X".format(ch.code) }.joinToString("")
-        return URLEncoder.encode(v, cs)
+        return URLEncoder.encode(v, cs.name())
     }
 
     fun evalJS(js: String, result: Any? = null): Any? = BsJs.eval(js, mapOf(

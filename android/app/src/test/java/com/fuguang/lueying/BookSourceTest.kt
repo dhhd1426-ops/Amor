@@ -157,13 +157,27 @@ class BookSourceTest {
         val rule = BsRule(BsBook(), html).setContent("<p>x</p>")
         for (js in listOf(
             "java.getClass().forName('java.lang.Runtime')",
-            "Packages.java.io.File",
             "java.lang.Runtime.getRuntime()",
             "''.getClass()",
+            "new Packages.java.io.File('/')",
+            "Packages.java.lang.Runtime.getRuntime()",
+            "new Packages.java.net.URL('https://a.test').openConnection()",
         )) {
             val r = runCatching { rule.evalJS(js) }
             if (r.isSuccess && r.getOrNull() != null) fail("脚本不该拿到：$js → ${r.getOrNull()}")
         }
         assertEquals("正常的脚本照常跑", "3", rule.evalJS("String(1+2)"))
+        assertEquals("书源常写的 Java 字符串、编码照常能用", "%E9%9B%AA", rule.evalJS("String(Packages.java.net.URLEncoder.encode(new Packages.java.lang.String('雪'), 'UTF-8'))"))
+    }
+
+    // ───── 5. http:// 的站自己读回应：分块的要拼对 ─────
+    @Test
+    fun plainHttpResponseWithChunks() {
+        val raw = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nTransfer-Encoding: chunked\r\nSet-Cookie: a=1; path=/\r\n\r\n" +
+            "5\r\n<p>ab\r\n5;x=1\r\ncd</p\r\n1\r\n>\r\n0\r\n\r\n"
+        val (code, headers, body) = BsHttp.parsePlainForTest(raw.toByteArray(Charsets.ISO_8859_1))
+        assertEquals(200, code)
+        assertEquals("<p>abcd</p>", String(body))
+        assertEquals("a=1; path=/", headers.first { it.first == "Set-Cookie" }.second)
     }
 }

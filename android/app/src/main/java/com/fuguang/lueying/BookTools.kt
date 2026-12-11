@@ -29,7 +29,8 @@ object BookTools {
             "用他装着的所有书源搜一本小说（网文、出版书都行），按书名 + 作者合并，给出每本有几个书源、最新章节、简介。下之前先搜。",
             JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("name", str("书名，可以只写一部分"))
-                .put("author", str("作者，知道就写，用来排除同名的书"))).put("required", JSONArray().put("name")),
+                .put("author", str("作者，知道就写，用来排除同名的书"))
+                .put("threads", JSONObject().put("type", "integer").put("description", "同时搜几个书源，1 到 64，默认 8。他说到并发、线程、搜快一点 / 慢一点、别太猛，或者你自己看书源很多（几百个以上）8 个搜不过来、网站老是拒绝要放慢，就写上；写了会记住，之后都用这个数"))).put("required", JSONArray().put("name")),
         ),
         ToolSpec(
             DOWNLOAD,
@@ -49,6 +50,7 @@ object BookTools {
 
     fun system(call: String): String =
         "你能替${call}找小说、下到他手机上（用的是 Legado「阅读」格式的书源，他装了 ${BookStore.count()} 个，开着 ${BookStore.onCount()} 个）。" +
+            "搜书是并发的：现在同时搜 ${BookStore.threads} 个书源（默认 8），每个书源最多等 15 秒、整体 40 秒，有 5 个书源搜到就提前收。他提到并发、线程、快慢，你听懂了就在 $SEARCH 里写 threads 改，不用他说具体数字；他没说，你也可以自己看情况调（书源很多搜不完就调高，网站老拒绝就调低），调了跟他说一句。" +
             "他要看哪本书：先 $SEARCH，结果里同一本书合并了，看书名和作者对不对得上；对得上就直接 $DOWNLOAD，同名不同作者、或者他没说清是哪本，问一句再下。" +
             "下载会自己挑书源、在后台接着下，聊天里有张卡，你不用念章节，说一句从哪个书源下、多少章就行。" +
             "一个书源都没有、搜不到、或者挑不出能用的，用 $FIND 找新书源（可以先上网查书源合集的链接传给它），找好了再搜一次。" +
@@ -69,12 +71,15 @@ object BookTools {
         BookStore.load()
         val on = BookStore.enabled().count { it.searchUrl != null && it.bookSourceType == 0 }
         if (on == 0) return ToolOut(JSONObject().put("result", "一个能搜书的书源都没开").put("next", "用 $FIND 找书源").toString())
+        if (a.has("threads")) withContext(Dispatchers.Main) { BookStore.useThreads(a.optInt("threads", 0)) }
         say("$name · $on 个书源")
-        val found = BookStore.search(name, a.optString("author").trim().ifEmpty { null }) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
+        val res = BookStore.search(name, a.optString("author").trim().ifEmpty { null }) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
+        val found = res.found
+        val how = "同时 ${res.threads} 个" + "，${res.total} 个书源搜了 ${res.done} 个" + if (res.early) "，够 5 个书源有这本就收了" else ""
         last = found
         synchronized(said) { said[SEARCH + name] = "搜了《${name.take(14)}》· ${found.sumOf { it.hits.size }} 个结果" }
-        if (found.isEmpty()) return ToolOut(JSONObject().put("result", "$on 个书源都没搜到「$name」").put("next", "换个写法再搜，或者用 $FIND 找新书源").toString())
-        return ToolOut(JSONObject().put("books", JSONArray(found.mapIndexed { i, f ->
+        if (found.isEmpty()) return ToolOut(JSONObject().put("result", "$on 个书源都没搜到「$name」").put("next", "换个写法再搜，或者用 $FIND 找新书源").put("how", how).toString())
+        return ToolOut(JSONObject().put("how", how).put("books", JSONArray(found.mapIndexed { i, f ->
             JSONObject().put("n", i + 1).put("name", f.name).put("author", f.author).put("sources", f.hits.size)
                 .apply { f.latest?.let { put("latest", it.take(40)) }; f.kind?.let { put("kind", it.take(30)) }; f.intro?.let { put("intro", it.take(120)) } }
         })).toString())
@@ -86,7 +91,7 @@ object BookTools {
         val p = BookStore.choose(f, say)
         if (p == null) {
             synchronized(said) { said[DOWNLOAD + f.name] = "《${f.name.take(14)}》没找到能用的书源" }
-            return ToolOut(JSONObject().put("result", "${f.hits.size} 个书源都没拿到能看的正文（目录打不开、正文是空的或乱码）").put("next", "用 $FIND 找新书源再试").toString())
+            return ToolOut(JSONObject().put("result", "${f.hits.size} 个书源都没拿到能看的正文（目录打不开、正文是空的或乱码）").put("why", BookStore.chooseWhy.take(900)).put("next", "用 $FIND 找新书源再试").toString())
         }
         val d = withContext(Dispatchers.Main) { BookStore.start(p) }
         say("开始下载 · ${p.src.bookSourceName}")
@@ -105,7 +110,7 @@ object BookTools {
             r.candidates == 0 -> "合集里没有新的书源（都装过了，或者链接打不开）"
             r.added.isEmpty() -> "${r.candidates} 个候选拿「$probe」试了 ${r.tested} 个，一个都不能用"
             else -> "${r.candidates} 个候选拿「$probe」试了 ${r.tested} 个，${r.added.size} 个能用，已经装上，其余的没装"
-        }).put("installed", BookStore.count()).apply { if (r.added.isNotEmpty()) put("ui", "聊天里有张「书源 +${r.added.size}」卡，点开是全部书源，每个有开关") }.toString())
+        }).put("installed", BookStore.count()).apply { if (r.added.isEmpty()) put("why", r.why).put("ui", "我的 › 书源 顶上有一个诊断框，写着每个书源卡在哪一步") }.apply { if (r.added.isNotEmpty()) put("ui", "聊天里有张「书源 +${r.added.size}」卡，点开是全部书源，每个有开关") }.toString())
     }
 
     private val said = HashMap<String, String>()

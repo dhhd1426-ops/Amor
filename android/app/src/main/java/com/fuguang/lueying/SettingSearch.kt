@@ -75,6 +75,7 @@ internal object SettingIndex {
         SettingSpot("web", "联网搜索", "我的 › 功能", "联网 搜索 网页 上网 exa", "features"),
         SettingSpot("skills", "技能", "我的 › 功能", "技能 skill 本事 工具", "features"),
         SettingSpot("sandbox", "沙箱", "我的 › 功能", "沙箱 sandbox ubuntu linux 命令 终端 shell python 代码", "features"),
+        SettingSpot("booksource", "书源", "我的 › 功能", "书源 小说 找书 下载 阅读 legado 导入 书", "features"),
         SettingSpot("gpt", "GPT 控制台", "我的 › 功能", "gpt chatgpt openai 账号 套餐 登录 控制台 额度", "features"),
         SettingSpot("usage", "用量", "我的 › 用量", "用量 余额 限额 额度 token 费用 速率", "usage"),
         SettingSpot("mcp", "MCP 服务", "我的 › 连接器", "mcp 服务 高德 地图 车票 连接", "mcp"),

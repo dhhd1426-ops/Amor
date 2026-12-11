@@ -213,6 +213,8 @@ object BookUi {
         val lit = BookStore.fresh
         LaunchedEffect(lit) { if (lit.isNotEmpty()) { state.scrollToItem(0); delay(1800); BookStore.fresh = emptySet() } }
         LazyColumn(Modifier.fillMaxWidth().heightIn(min = 120.dp), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
+            // 上次找书源一个都没装上：哪一步卡住的写在这
+            if (BookStore.findDiag.isNotEmpty()) item(key = "diag") { Box(Modifier.padding(bottom = 8.dp)) { DiagBox(BookStore.findDiag) } }
             itemsIndexed(list, key = { _, r -> r.url }) { i, r -> SrcRow(r, r.url in lit, i) }
         }
     }

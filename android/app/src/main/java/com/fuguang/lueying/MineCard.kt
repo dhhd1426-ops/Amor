@@ -189,13 +189,6 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
         SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
     }
     Spacer(Modifier.height(6.dp))
-    // 书源（BookUi.kt）：找书下书用的 Legado 书源；点开是书源那层弹层
-    MineRow(2, t, "书源", "", { BookUi.openSources() }, glyph = { SvgIcon(KI.book, warm, 19.dp, stroke = 1.6f) }) {
-        Txt(if (BookStore.count() == 0) "" else "${BookStore.onCount()} 个", Page.muted, 13.5.sp, maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
     // 定时任务：常驻后台开关 + 到点她来找你的那些（约定也在里面）
     MineRow(2, t, "定时任务", "", { onGo("tasks") }, glyph = { SvgIcon(taskIc, warm, 19.dp, stroke = 1.6f) }) {
         val on = Pacts.all.count { it.on }

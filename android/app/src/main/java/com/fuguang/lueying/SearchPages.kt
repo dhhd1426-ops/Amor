@@ -90,6 +90,17 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
             SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
         }
         }
+        Spacer(Modifier.height(6.dp))
+        // 书源（BookUi.kt）：找书下书用的 Legado 书源；点开那层里「＋」贴网上别人整理的合集链接或 JSON，「仓库」是自带的几份
+        val srcOn = BookStore.onCount()
+        Column(Modifier.spot("booksource")) {
+        MineRow(4, 1f, "书源", if (BookStore.count() == 0) "还没有 · 贴链接导入" else "$srcOn 个在用", { BookUi.openSources() }, glyph = { SvgIcon(KI.book, warm, 19.dp, stroke = 1.6f) }) {
+            if (srcOn > 0) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
+            Txt(if (BookStore.count() == 0) "未添加" else "${BookStore.count()} 个", Page.muted, 13.sp)
+            Spacer(Modifier.width(4.dp))
+            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+        }
+        }
     }
 }
 
