@@ -1,0 +1,30 @@
+name: Publish check APK 591
+
+on:
+  push:
+    branches: [release/check-apk-591]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16524863298/zip" > artifact.zip
+          echo "e63804eb852543dc98cfb991d81bc7a4250fd1d30950988524ce04661a80e464  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-591.apk > fuguang-lueying-591.apk
+          test -s fuguang-lueying-591.apk
+          unzip -tq fuguang-lueying-591.apk
+          gh release create app-build-591 fuguang-lueying-591.apk \
+            --target c70eabfc1d4f3ca0d9e0624a6625c155c8789b80 --prerelease \
+            --title "浮光掠影 App 第 591 版" \
+            --notes "沿用 check 分支通过编译的 APK。找书接入番茄小说（内置书源）；修子助理读书查原文和找书工具撞名。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/48790161938"
