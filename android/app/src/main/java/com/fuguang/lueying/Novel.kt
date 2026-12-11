@@ -31,7 +31,7 @@ import java.io.File
  * 原文存在 filesDir/novels/<书 id>.txt，助理要引原文、核对细节时用 [FIND] 查原句。
  */
 object Novel {
-    const val FIND = "book_search"
+    const val FIND = "novel_find"
     val names = setOf(FIND)
     /** 每段多少字：留够模板、示例和输出的地方。 */
     private const val CHUNK = 50_000

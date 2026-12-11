@@ -124,6 +124,33 @@ class BookSourceTest {
         assertEquals("https://c.test/b/42", b.bookUrl)
     }
 
+    // ───── 番茄内置书源：搜书 → 官网目录（按卷分组） → 正文去掉听书标记 ─────
+    @Test
+    fun fanqieBuiltinSource() {
+        val src = BsSource(BsFanqie.json())
+        val dir = "https://fanqienovel.com/api/reader/directory/detail?bookId=7143038691944959011"
+        site(mapOf(
+            "http://101.35.133.34:5000/api/search" to """{"code":200,"data":{"search_tabs":[
+                {"title":"综合","data":[]},
+                {"title":"书籍","data":[{"book_data":[{"book_id":"7143038691944959011","book_name":"十日终焉","author":"杀虫队队员","abstract":"十日。","word_number":"3000000"}]}]}]}}""",
+            dir to """{"code":0,"data":{"chapterListWithVolume":[
+                [{"itemId":"101","title":"第1章 空屋"},{"itemId":"102","title":"第2章 规则"}],
+                [{"itemId":"201","title":"第3章 终焉"}]]}}""",
+            "http://101.35.133.34:5000/api/raw_full" to """{"code":200,"data":{"content":"<div class=\"novel-fm-asr\">听书</div><p>齐夏睁开了眼。</p>{!-- PGC_VOICE:{\"a\":1} --}<p>房间里有九个人。</p>"}}""",
+        ))
+        val b = BsWeb.search(src, "十日终焉").single()
+        assertEquals("十日终焉", b.name)
+        assertEquals("杀虫队队员", b.author)
+        assertEquals(dir, b.bookUrl)
+        BsWeb.info(src, b)
+        val toc = BsWeb.toc(src, b)
+        assertEquals("几卷的目录要接成一串", listOf("第1章 空屋", "第2章 规则", "第3章 终焉"), toc.map { it.title })
+        assertEquals("http://101.35.133.34:5000/api/raw_full?item_id=101", toc[0].url)
+        val text = BsWeb.content(src, b, toc[0], toc[1].url)
+        assertTrue("正文要在：$text", text.contains("齐夏睁开了眼") && text.contains("房间里有九个人"))
+        assertFalse("听书标记要去掉：$text", text.contains("听书") || text.contains("PGC_VOICE"))
+    }
+
     // ───── 4. 脚本碰不到系统 ─────
     @Test
     fun scriptsCannotReachTheSystem() {

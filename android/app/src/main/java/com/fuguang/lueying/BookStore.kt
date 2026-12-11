@@ -68,12 +68,17 @@ object BookStore {
         if (loaded) return@withLock
         withContext(Dispatchers.IO) {
             val arr = runCatching { JSONArray(srcFile().readText()) }.getOrNull() ?: JSONArray()
-            val list = jsonArr(arr).map { BsSource(it) }.filter { it.bookSourceUrl.isNotEmpty() }
+            var list = jsonArr(arr).map { BsSource(it) }.filter { it.bookSourceUrl.isNotEmpty() }
+            // 内置番茄书源只装一次：标记文件在就不再装（用户删了不回来）
+            val seed = File(app.filesDir, "booksources.fanqie")
+            val seeding = !seed.exists()
+            if (seeding && list.none { it.bookSourceUrl == BsFanqie.URL }) list = listOf(BsSource(BsFanqie.json())) + list
             withContext(Dispatchers.Main) {
                 srcs.clear(); rows.clear()
                 list.forEach { s -> srcs[s.bookSourceUrl] = s; rows.add(Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), s.json.optBoolean("enabled", true))) }
                 loaded = true
             }
+            if (seeding) { saveSources(); seed.writeText("1") }
         }
     }
 

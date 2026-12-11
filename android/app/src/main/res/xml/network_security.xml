@@ -5,4 +5,8 @@
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
     </domain-config>
+    <!-- 内置番茄书源（BsFanqie.kt）：搜书和正文的接口只有明文 http -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">101.35.133.34</domain>
+    </domain-config>
 </network-security-config>
