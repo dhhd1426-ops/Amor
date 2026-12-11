@@ -1,0 +1,30 @@
+name: Publish check APK 593
+
+on:
+  push:
+    branches: [release/check-apk-593]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16536059582/zip" > artifact.zip
+          echo "8a0b9bcc9fa7bf6828fa9d2ff2e5fa5aa8fc5d3be8c60d522d648fe9ed341827  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-593.apk > fuguang-lueying-593.apk
+          test -s fuguang-lueying-593.apk
+          unzip -tq fuguang-lueying-593.apk
+          gh release create app-build-593 fuguang-lueying-593.apk \
+            --target 65ae54aac469f18fc0fb830d92a8bc903a82ff85 --prerelease \
+            --title "浮光掠影 App 第 593 版" \
+            --notes "找书页：她搜完半屏弹出，上拉全屏、下拉关；结果 → 详情（换书源、目录、下载全本、导出）→ 在线看一章；返回手势一次退一层。书源页右上角加搜书入口。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/48812839764"
