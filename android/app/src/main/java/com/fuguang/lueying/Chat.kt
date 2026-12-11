@@ -413,7 +413,7 @@ class ChatState(val history: ConvStore) {
                     (if (on("file")) listOf(SentFiles.spec) else emptyList()) + (if (on("pic")) listOf(SentPics.spec) else emptyList()) +
                     (if (on("pact")) Pacts.specs else emptyList()) + (if (on("worldbook")) listOf(WbTools.spec) else emptyList()) + (if (on("material")) Materials.specs else emptyList()) + (if (on("video")) VideoParse.specs else emptyList()) +
                     (if (!on("motion")) emptyList() else if (videoRefs.isEmpty()) MotionTools.specs.filter { it.name == MotionTools.RENDER } else MotionTools.specs) +
-                    (if (on("pan")) PanTools.specs else emptyList()) + (if (on("clock")) ClockTools.specs else emptyList()) + (if (Whale.active) listOf(WhaleTools.spec) else emptyList()) +
+                    (if (on("pan")) PanTools.specs else emptyList()) + (if (on(BookTools.GROUP)) BookTools.specs else emptyList()) + (if (on("clock")) ClockTools.specs else emptyList()) + (if (Whale.active) listOf(WhaleTools.spec) else emptyList()) +
                     WebHand.specs.filter { if (it.name == WebHand.ASK) on("ask") else on("web") } + skills + (if (web) listOf(WebSearch.spec) else emptyList()) +
                     (if (novels.isNotEmpty()) listOf(Novel.spec) else emptyList()) + (if (recall) listOf(Recall.spec, Recall.openSpec) else emptyList()) + (if (folded != null) listOf(Fold.spec) else emptyList()) + mcp +
                     LocalTools.specs(ax) + (if (on(SbxTools.GROUP)) SbxTools.specs else emptyList())
@@ -434,6 +434,7 @@ class ChatState(val history: ConvStore) {
                     if (on("video")) append("\n").append(VideoParse.system(Memory.userCall))
                     if (videoRefs.isNotEmpty() && on("motion")) append("\n").append(MotionTools.rule).append(MotionTools.context(videoRefs))
                     if (on("pan")) append("\n").append(PanTools.system(Memory.userCall))
+                    if (on(BookTools.GROUP)) append("\n").append(BookTools.system(Memory.userCall))
                     if (on("clock")) append("\n").append(ClockTools.system(Memory.userCall))
                     WhaleTools.system(Memory.userCall).takeIf { it.isNotEmpty() }?.let { append("\n").append(it) }
                     if (on("web") || on("ask")) append("\n").append(WebHand.system(Memory.userCall))
@@ -520,6 +521,10 @@ class ChatState(val history: ConvStore) {
                             else if (n == VideoParse.TOOL || n == VideoParse.SAVE) VideoParse.run(n, a) { l -> if (messages.none { l in it.clips } && l !in pendingClips) pendingClips.add(l) }
                             else if (n == PanTools.OPEN || n == PanTools.GET) PanTools.run(n, a) { l -> if (messages.none { l in it.clips } && l !in pendingClips) pendingClips.add(l) }
                             else if (n == WhaleTools.ACT) WhaleTools.run(a)
+                            // 找书下书（BookTools.kt）：卡片插在她动手时写到的地方；进度写在这一行上（从后台线程来，切回主线程再改）
+                            else if (n in BookTools.names) BookTools.run(n, a, { ref -> pendingWorks.add(ref); pendingWorkAt.add(partial.length) }) { d ->
+                                android.os.Handler(android.os.Looper.getMainLooper()).post { if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d) }
+                            }
                             else if (n in ClockTools.names) ClockTools.run(n, a, who.id) { l -> if (l !in pendingClips) pendingClips.add(l) }
                             else if (n == Materials.OPEN || n == Materials.LOOK) Materials.run(n, a, Attach.vision(p.id, model0))
                             else if (n == Skills.OPEN || n == Skills.FIND || n == Skills.LEARN) Skills.run(n, a)

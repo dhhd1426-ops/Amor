@@ -1,0 +1,142 @@
+package com.fuguang.lueying
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.util.Base64
+
+/**
+ * 书源引擎守的是这几件事（不出网，网页都是写死的）：
+ * 1. 三种常见书源（网页 + 默认规则、POST GBK 的 JSON 接口 + JS、XPath）都能搜出书名作者、走到正文；
+ * 2. 一章分几页、目录分几页的，能接全，到下一章就停；
+ * 3. 书源里的脚本碰不到系统：拿不到 Class、没有 Packages。
+ */
+class BookSourceTest {
+
+    private val sent = ArrayList<BsHttp.Req>()
+
+    private fun site(pages: Map<String, String>) {
+        sent.clear()
+        BsHttp.fetcher = { r ->
+            sent.add(r)
+            val key = r.url.substringBefore('?')
+            val body = pages[r.url] ?: pages[key] ?: throw IllegalStateException("没这页：${r.url}")
+            BsResp(r.url, body)
+        }
+    }
+
+    // ───── 1. 网页书源：Legado 默认规则写法 ─────
+    private val html = BsSource(JSONObject("""
+        {"bookSourceName":"甲站","bookSourceUrl":"https://a.test",
+         "searchUrl":"/search?q={{key}}",
+         "ruleSearch":{"bookList":"class.list@tag.li","name":"tag.h3@text","author":"class.author@text##作者[：:]","bookUrl":"tag.a.0@href","lastChapter":"class.last@text"},
+         "ruleBookInfo":{"intro":"id.intro@text","tocUrl":"id.toc@href"},
+         "ruleToc":{"chapterList":"id.chapters@tag.a","chapterName":"text","chapterUrl":"href","nextTocUrl":"text.下一页@href"},
+         "ruleContent":{"content":"id.content@html","nextContentUrl":"text.下一页@href","replaceRegex":"##本站广告.*"}}
+    """.trimIndent()))
+
+    private val htmlPages = mapOf(
+        "https://a.test/search" to """<ul class="list">
+            <li><h3>雪中悍刀行</h3><span class="author">作者：烽火戏诸侯</span><a href="/book/1">看</a><span class="last">第三章</span></li>
+            <li><h3>剑来</h3><span class="author">作者：烽火戏诸侯</span><a href="/book/2">看</a></li></ul>""",
+        "https://a.test/book/1" to """<p id="intro">江湖。</p><a id="toc" href="/book/1/toc">目录</a>""",
+        "https://a.test/book/1/toc" to """<div id="chapters"><a href="/c/1">第一章 小二上酒</a><a href="/c/2">第二章 白狐儿脸</a></div><a href="/book/1/toc2">下一页</a>""",
+        "https://a.test/book/1/toc2" to """<div id="chapters"><a href="/c/3">第三章 老黄</a></div>""",
+        "https://a.test/c/1" to """<div id="content"><p>北凉王府。</p><p>本站广告请收藏</p></div><a href="/c/1_2">下一页</a>""",
+        "https://a.test/c/1_2" to """<div id="content"><p>世子回府。</p></div><a href="/c/2">下一页</a>""",
+    )
+
+    @Test
+    fun htmlSourceSearchTocAndPagedContent() {
+        site(htmlPages)
+        val books = BsWeb.search(html, "雪中")
+        assertEquals(2, books.size)
+        val b = books[0]
+        assertEquals("雪中悍刀行", b.name)
+        assertEquals("烽火戏诸侯", b.author)
+        assertEquals("https://a.test/book/1", b.bookUrl)
+        assertEquals("第三章", b.latestChapterTitle)
+        assertTrue("搜索词要进地址", sent[0].url.contains("q=%E9%9B%AA%E4%B8%AD"))
+
+        BsWeb.info(html, b)
+        assertEquals("江湖。", b.intro)
+        assertEquals("https://a.test/book/1/toc", b.tocUrl)
+
+        val toc = BsWeb.toc(html, b)
+        assertEquals("目录翻页要接上", listOf("第一章 小二上酒", "第二章 白狐儿脸", "第三章 老黄"), toc.map { it.title })
+
+        val text = BsWeb.content(html, b, toc[0], toc[1].url)
+        assertTrue("同一章的第二页要接上：$text", text.contains("北凉王府") && text.contains("世子回府"))
+        assertFalse("广告要被 replaceRegex 去掉：$text", text.contains("广告"))
+        assertFalse("到下一章就停，不能把第二章拿进来", sent.any { it.url == "https://a.test/c/2" })
+    }
+
+    // ───── 2. 接口书源：POST + GBK、JSONPath、jsLib、@js、NativeObject 当列表 ─────
+    private val api = BsSource(JSONObject("""
+        {"bookSourceName":"乙站","bookSourceUrl":"https://b.test",
+         "jsLib":"function dec(s){ return java.base64Decode(s); }",
+         "searchUrl":"https://b.test/api/search,{\"method\":\"POST\",\"body\":\"kw={{key}}&p={{page}}\",\"charset\":\"gbk\"}",
+         "ruleSearch":{"bookList":"$.data[*]","name":"$.title","author":"$.author","bookUrl":"https://b.test/api/book/{{$.id}}"},
+         "ruleBookInfo":{"tocUrl":"@js:'https://b.test/api/toc/'+JSON.parse(result).id"},
+         "ruleToc":{"chapterList":"@js:JSON.parse(result).list","chapterName":"name","chapterUrl":"url"},
+         "ruleContent":{"content":"$.text@js:dec(result)"}}
+    """.trimIndent()))
+
+    @Test
+    fun jsonSourceWithPostGbkAndJsLib() {
+        val chapter = Base64.getEncoder().encodeToString("萧炎，斗之气三段。".toByteArray())
+        site(mapOf(
+            "https://b.test/api/search" to """{"data":[{"id":7,"title":"斗破苍穹","author":"天蚕土豆"}]}""",
+            "https://b.test/api/book/7" to """{"id":7}""",
+            "https://b.test/api/toc/7" to """{"list":[{"name":"第一章 陨落的天才","url":"https://b.test/api/c/1"}]}""",
+            "https://b.test/api/c/1" to """{"text":"$chapter"}""",
+        ))
+        val books = BsWeb.search(api, "斗破")
+        assertEquals(1, books.size)
+        assertEquals("斗破苍穹", books[0].name)
+        assertEquals("天蚕土豆", books[0].author)
+        assertEquals("https://b.test/api/book/7", books[0].bookUrl)
+        val post = sent[0]
+        assertEquals("POST", post.method)
+        assertEquals("GBK 编码的表单", "kw=%B6%B7%C6%C6&p=1", String(post.body!!))
+
+        BsWeb.info(api, books[0])
+        assertEquals("https://b.test/api/toc/7", books[0].tocUrl)
+        val toc = BsWeb.toc(api, books[0])
+        assertEquals("第一章 陨落的天才", toc.single().title)
+        assertEquals("萧炎，斗之气三段。", BsWeb.content(api, books[0], toc[0], null).trim())
+    }
+
+    // ───── 3. XPath 书源，@put / @get 存取变量 ─────
+    @Test
+    fun xpathSourceAndPutGet() {
+        val src = BsSource(JSONObject("""
+            {"bookSourceName":"丙站","bookSourceUrl":"https://c.test","searchUrl":"https://c.test/s?k={{key}}",
+             "ruleSearch":{"bookList":"//div[@class='item']","name":"//h3/text()@put:{\"sid\":\"//span/text()\"}","author":"//em/text()","bookUrl":"https://c.test/b/@get:{sid}"}}
+        """.trimIndent()))
+        site(mapOf("https://c.test/s" to """<div class="item"><h3>三体</h3><em>刘慈欣</em><span>42</span></div>"""))
+        val b = BsWeb.search(src, "三体").single()
+        assertEquals("三体", b.name)
+        assertEquals("刘慈欣", b.author)
+        assertEquals("https://c.test/b/42", b.bookUrl)
+    }
+
+    // ───── 4. 脚本碰不到系统 ─────
+    @Test
+    fun scriptsCannotReachTheSystem() {
+        val rule = BsRule(BsBook(), html).setContent("<p>x</p>")
+        for (js in listOf(
+            "java.getClass().forName('java.lang.Runtime')",
+            "Packages.java.io.File",
+            "java.lang.Runtime.getRuntime()",
+            "''.getClass()",
+        )) {
+            val r = runCatching { rule.evalJS(js) }
+            if (r.isSuccess && r.getOrNull() != null) fail("脚本不该拿到：$js → ${r.getOrNull()}")
+        }
+        assertEquals("正常的脚本照常跑", "3", rule.evalJS("String(1+2)"))
+    }
+}

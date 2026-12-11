@@ -13,6 +13,7 @@
 | 壁纸 | [`docs/壁纸.md`](docs/壁纸.md) |
 | 内置浏览器（标签页、盾牌、连接隐私） | [`docs/浏览器.md`](docs/浏览器.md) |
 | 沙箱（Ubuntu、跑命令、八个文件工具） | [`docs/沙箱.md`](docs/沙箱.md) |
+| 找书下书、书源（Legado 格式） | [`docs/找书.md`](docs/找书.md) |
 | 做网页原型 | [`docs/原型.md`](docs/原型.md) |
 | 推送、编译、发安装包 | [`docs/发包.md`](docs/发包.md) |
 

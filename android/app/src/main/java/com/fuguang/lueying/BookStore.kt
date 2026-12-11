@@ -1,0 +1,528 @@
+package com.fuguang.lueying
+
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * 书源和下下来的书（引擎在 BsCore / BsRule / BsWeb）：
+ * - 书源存在 files/booksources.json（Legado 导出的格式原样，多一个 enabled）；
+ * - 仓库是几份公开的书源合集，「加入」= 整份导入；
+ * - 书一本一个文件夹 files/books/<id>/：meta.json、toc.json、c/<章号>.txt，断了能接着下；
+ * - 导出 txt / epub 存到 下载/浮光掠影。
+ */
+object BookStore {
+    private lateinit var app: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val io = Mutex()
+
+    fun init(ctx: Context) {
+        app = ctx.applicationContext
+        scope.launch { loadBooks(); runCatching { load() } }
+    }
+
+    // ───────── 书源 ─────────
+
+    /** 书源页上的一行：只放界面要的几样；整份 JSON 在 [srcs] 里。 */
+    class Row(val url: String, val name: String, val host: String, on: Boolean) { var on by mutableStateOf(on) }
+
+    val rows = mutableStateListOf<Row>()
+    private val srcs = LinkedHashMap<String, BsSource>()
+    var loaded by mutableStateOf(false); private set
+    /** 刚加进来的书源：书源页打开时亮一下。 */
+    var fresh by mutableStateOf<Set<String>>(emptySet())
+
+    private fun srcFile() = File(app.filesDir, "booksources.json")
+
+    suspend fun load() = io.withLock {
+        if (loaded) return@withLock
+        withContext(Dispatchers.IO) {
+            val arr = runCatching { JSONArray(srcFile().readText()) }.getOrNull() ?: JSONArray()
+            val list = jsonArr(arr).map { BsSource(it) }.filter { it.bookSourceUrl.isNotEmpty() }
+            withContext(Dispatchers.Main) {
+                srcs.clear(); rows.clear()
+                list.forEach { s -> srcs[s.bookSourceUrl] = s; rows.add(Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), s.json.optBoolean("enabled", true))) }
+                loaded = true
+            }
+        }
+    }
+
+    private fun host(u: String) = runCatching { java.net.URL(u.substringBefore("#").substringBefore(",{")).host.removePrefix("www.") }.getOrDefault(u).take(40)
+
+    private suspend fun saveSources() = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        val on = rows.associate { it.url to it.on }
+        srcs.values.forEach { s -> arr.put(JSONObject(s.json.toString()).put("enabled", on[s.bookSourceUrl] ?: true)) }
+        val tmp = File(app.filesDir, "booksources.json.tmp")
+        tmp.writeText(arr.toString())
+        tmp.renameTo(srcFile())
+    }
+
+    fun source(url: String): BsSource? = srcs[url]
+    fun enabled(): List<BsSource> { val on = rows.filter { it.on }.map { it.url }.toSet(); return srcs.values.filter { it.bookSourceUrl in on } }
+    fun count() = rows.size
+    fun onCount() = rows.count { it.on }
+
+    fun toggle(r: Row) { r.on = !r.on; scope.launch { saveSources() } }
+
+    fun remove(r: Row) {
+        rows.remove(r); srcs.remove(r.url); BsJs.forget(r.url)
+        scope.launch { saveSources() }
+    }
+
+    /** 读一段书源：JSON 数组、单个对象，或者合集网页里包着的那种（{"bookSourceList":[…]}）。 */
+    fun parse(text: String): List<JSONObject> {
+        val t = text.trim().removePrefix("﻿")
+        val any = runCatching { if (t.startsWith("[")) JSONArray(t) else JSONObject(t) }.getOrNull() ?: return emptyList()
+        val list = when (any) {
+            is JSONArray -> jsonArr(any)
+            is JSONObject -> any.optJSONArray("bookSourceList")?.let { jsonArr(it) } ?: listOf(any)
+            else -> emptyList()
+        }
+        return list.filter { it.optString("bookSourceUrl").isNotBlank() && it.has("searchUrl").or(it.has("ruleSearch")) }
+    }
+
+    /** 加进来（同一个地址的换成新的），返回这次加进来的地址。 */
+    suspend fun add(list: List<JSONObject>): List<String> {
+        load()
+        val urls = ArrayList<String>()
+        withContext(Dispatchers.Main) {
+            list.forEach { o ->
+                val s = BsSource(o)
+                if (s.bookSourceUrl.isEmpty()) return@forEach
+                val had = srcs.containsKey(s.bookSourceUrl)
+                srcs[s.bookSourceUrl] = s
+                BsJs.forget(s.bookSourceUrl)
+                if (had) rows.removeAll { it.url == s.bookSourceUrl }
+                rows.add(0, Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), true))
+                urls.add(s.bookSourceUrl)
+            }
+            fresh = urls.toSet()
+        }
+        saveSources()
+        return urls
+    }
+
+    /** 导入框里贴的：链接就去拿，JSON 就直接读。 */
+    suspend fun importText(text: String): Result<List<String>> = runCatching {
+        val t = text.trim()
+        val body = if (t.startsWith("http://") || t.startsWith("https://") || t.startsWith("legado://")) fetchText(t) else t
+        val list = parse(body)
+        if (list.isEmpty()) throw IllegalArgumentException("没读出书源：不是 Legado 的书源 JSON")
+        add(list)
+    }
+
+    /** 把 legado://import/bookSource?src=… 这种一键导入的链接也认下来。 */
+    private suspend fun fetchText(link: String): String = withContext(Dispatchers.IO) {
+        val url = if (link.startsWith("legado://")) java.net.URLDecoder.decode(link.substringAfter("src="), "UTF-8") else link
+        BsHttp.fetch(BsHttp.Req(url, headers = mapOf("User-Agent" to BsHttp.UA))).also { if (!it.isSuccessful()) throw IllegalStateException("打不开（${it.code()}）：$url") }.body().orEmpty()
+    }
+
+    // ───────── 仓库：公开的书源合集（aoaostar/legado 每天同步的那几份 + XIU2/Yuedu） ─────────
+
+    class Repo(val id: String, val name: String, val urls: List<String>, var size: Int) { var joined by mutableStateOf(false); var busy by mutableStateOf(false) }
+
+    val repos = listOf(
+        Repo("xiu2", "XIU2 精品", listOf("https://legado.aoaostar.com/sources/71e56d4f.json", "https://jsd.onmicrosoft.cn/gh/XIU2/Yuedu/shuyuan", "https://cdn.jsdmirror.com/gh/XIU2/Yuedu/shuyuan"), 22),
+        Repo("pobing", "破冰", listOf("https://legado.aoaostar.com/sources/4dc410d1.json"), 128),
+        Repo("guaner", "关耳女频", listOf("https://legado.aoaostar.com/sources/e3e5d620.json"), 86),
+        Repo("dahuilang", "大灰狼", listOf("https://legado.aoaostar.com/sources/e29e19ee.json"), 939),
+        Repo("sanwu", "三舞", listOf("https://legado.aoaostar.com/sources/2a1f129b.json"), 1554),
+        Repo("kaiyuan", "开源阅读合集", listOf("https://legado.aoaostar.com/sources/3bb7b751.json"), 2117),
+    )
+
+    private fun joinedFile() = File(app.filesDir, "bookrepos.json")
+    private fun loadJoined() { runCatching { JSONArray(joinedFile().readText()) }.getOrNull()?.let { a -> val ids = (0 until a.length()).map { a.optString(it) }.toSet(); repos.forEach { it.joined = it.id in ids } } }
+    private fun saveJoined() { runCatching { joinedFile().writeText(JSONArray(repos.filter { it.joined }.map { it.id }).toString()) } }
+
+    /** 拿一份合集：几个镜像挨个试。 */
+    suspend fun fetchRepo(r: Repo): List<JSONObject> = withContext(Dispatchers.IO) {
+        var last: Throwable? = null
+        for (u in r.urls) {
+            val got = runCatching { parse(fetchText(u)) }.onFailure { last = it }.getOrNull()
+            if (!got.isNullOrEmpty()) { r.size = got.size; return@withContext got }
+        }
+        throw IllegalStateException("「${r.name}」拿不到：${last?.message ?: "内容是空的"}")
+    }
+
+    suspend fun join(r: Repo): Result<Int> {
+        if (r.busy) return Result.failure(IllegalStateException("正在加"))
+        r.busy = true
+        return try {
+            runCatching {
+                val n = add(fetchRepo(r)).size
+                r.joined = true; saveJoined(); n
+            }
+        } finally { r.busy = false }
+    }
+
+    // ───────── 搜书 ─────────
+
+    class Hit(val src: BsSource, val book: BsBook)
+    class Found(val name: String, val author: String, val hits: List<Hit>) {
+        val latest get() = hits.firstNotNullOfOrNull { it.book.latestChapterTitle?.takeIf { s -> s.isNotBlank() } }
+        val intro get() = hits.firstNotNullOfOrNull { it.book.intro?.takeIf { s -> s.isNotBlank() } }
+        val kind get() = hits.firstNotNullOfOrNull { it.book.kind?.takeIf { s -> s.isNotBlank() } }
+    }
+
+    /** 所有开着的文字书源一起搜：同时 16 个，每个最多 15 秒，整体最多 40 秒；按书名 + 作者合并。 */
+    suspend fun search(key: String, author: String?, onProgress: (done: Int, total: Int, hit: Int) -> Unit): List<Found> = coroutineScope {
+        load()
+        val list = enabled().filter { it.searchUrl != null && it.bookSourceType == 0 }
+        if (list.isEmpty()) return@coroutineScope emptyList()
+        val gate = Semaphore(16)
+        var done = 0; var hit = 0
+        val lock = Mutex()
+        val all = ArrayList<Hit>()
+        withTimeoutOrNull(40_000) {
+            list.map { s ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        val r = withTimeoutOrNull(15_000) { runCatching { runInterruptible { BsWeb.search(s, key) } }.getOrNull() }.orEmpty()
+                        lock.withLock {
+                            done++
+                            if (r.isNotEmpty()) hit++
+                            r.forEach { b -> all.add(Hit(s, b)) }
+                            onProgress(done, list.size, hit)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        val k = norm(key)
+        val a = author?.let { norm(it) }.orEmpty()
+        lock.withLock { all.toList() }
+            .filter { a.isEmpty() || norm(it.book.author).contains(a) || a.contains(norm(it.book.author)) }
+            .groupBy { norm(it.book.name) + "\u0000" + norm(it.book.author) }
+            .values.map { hs -> Found(hs[0].book.name, hs[0].book.author, hs.distinctBy { it.src.bookSourceUrl }) }
+            .sortedWith(compareByDescending<Found> { norm(it.name) == k }.thenByDescending { norm(it.name).contains(k) }.thenByDescending { it.hits.size })
+            .take(10)
+    }
+
+    private fun norm(s: String) = s.replace(Regex("[\\s《》()（）【】\\[\\]·:：]"), "").lowercase()
+
+    // ───────── 下载 ─────────
+
+    /** 一本在下 / 下好的书：卡片上看的就是它。 */
+    class Dl(val id: String) {
+        var name by mutableStateOf("")
+        var author by mutableStateOf("")
+        var origin by mutableStateOf("")
+        var originName by mutableStateOf("")
+        var total by mutableIntStateOf(0)
+        var got by mutableIntStateOf(0)
+        /** 0 在下、1 下好了、2 停了（没下全或出错）。 */
+        var state by mutableIntStateOf(0)
+        var why by mutableStateOf("")
+        var diag by mutableStateOf("")
+        var exported by mutableStateOf<Set<String>>(emptySet())
+        internal var job: Job? = null
+        internal var book = BsBook()
+        internal var toc: List<BsChapter> = emptyList()
+    }
+
+    val books = mutableStateMapOf<String, Dl>()
+
+    private fun dir(id: String) = File(app.filesDir, "books/$id")
+
+    private suspend fun loadBooks() {
+        loadJoined()
+        val root = File(app.filesDir, "books")
+        val got = root.listFiles()?.mapNotNull { d -> runCatching { readMeta(d.name) }.getOrNull() }.orEmpty()
+        withContext(Dispatchers.Main) { got.forEach { books[it.id] = it } }
+    }
+
+    private fun readMeta(id: String): Dl {
+        val m = JSONObject(File(dir(id), "meta.json").readText())
+        return Dl(id).apply {
+            name = m.optString("name"); author = m.optString("author"); origin = m.optString("origin"); originName = m.optString("originName")
+            total = m.optInt("total"); got = m.optInt("got"); why = m.optString("why")
+            // 上次没下完（App 被关了）：停着，卡上点「继续」接着下
+            state = if (m.optInt("state") == 1) 1 else 2
+            if (state == 2 && why.isEmpty()) why = "上次没下完"
+            book = bookFrom(m.optJSONObject("book") ?: JSONObject())
+        }
+    }
+
+    private fun bookTo(b: BsBook) = JSONObject().put("name", b.name).put("author", b.author).put("intro", b.intro).put("kind", b.kind).put("coverUrl", b.coverUrl)
+        .put("bookUrl", b.bookUrl).put("tocUrl", b.tocUrl).put("origin", b.origin).put("originName", b.originName).put("vars", JSONObject(b.getVariableMap()))
+    private fun bookFrom(o: JSONObject) = BsBook().apply {
+        name = o.optString("name"); author = o.optString("author"); intro = o.optString("intro").ifEmpty { null }; kind = o.optString("kind").ifEmpty { null }
+        coverUrl = o.optString("coverUrl").ifEmpty { null }; bookUrl = o.optString("bookUrl"); tocUrl = o.optString("tocUrl")
+        origin = o.optString("origin"); originName = o.optString("originName")
+        o.optJSONObject("vars")?.let { v -> v.keys().forEach { k -> putVariable(k, v.optString(k)) } }
+    }
+
+    private fun saveMeta(d: Dl) = runCatching {
+        dir(d.id).mkdirs()
+        File(dir(d.id), "meta.json").writeText(JSONObject().put("name", d.name).put("author", d.author).put("origin", d.origin).put("originName", d.originName)
+            .put("total", d.total).put("got", d.got).put("state", d.state).put("why", d.why).put("book", bookTo(d.book)).toString())
+    }
+
+    private fun saveToc(d: Dl) = runCatching {
+        File(dir(d.id), "toc.json").writeText(JSONArray(d.toc.map { c -> JSONObject().put("t", c.title).put("u", c.url).put("b", c.baseUrl).put("v", c.isVolume).put("vars", JSONObject(c.getVariableMap())) }).toString())
+    }
+
+    private fun loadToc(d: Dl): List<BsChapter> = runCatching {
+        jsonArr(JSONArray(File(dir(d.id), "toc.json").readText())).mapIndexed { i, o ->
+            BsChapter().apply { title = o.optString("t"); url = o.optString("u"); baseUrl = o.optString("b"); isVolume = o.optBoolean("v"); index = i; o.optJSONObject("vars")?.let { v -> v.keys().forEach { k -> putVariable(k, v.optString(k)) } } }
+        }
+    }.getOrDefault(emptyList())
+
+    /** 一个候选：这个书源上这本书的目录。 */
+    class Pick(val src: BsSource, val book: BsBook, val toc: List<BsChapter>)
+
+    /**
+     * 挑书源：最多同时看 6 个，拿详情和目录，章节最多的排前面；再试读第一章，正文像样才用它。
+     * [say] 把进行到哪告诉聊天里那一行。
+     */
+    suspend fun choose(f: Found, say: (String) -> Unit): Pick? = coroutineScope {
+        say("比对目录 · ${f.hits.size} 个书源")
+        val cands = f.hits.take(6).map { h ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(45_000) {
+                    runCatching {
+                        runInterruptible {
+                            val b = h.book
+                            BsWeb.info(h.src, b)
+                            Pick(h.src, b, BsWeb.toc(h.src, b))
+                        }
+                    }.getOrNull()
+                }
+            }
+        }.awaitAll().filterNotNull().filter { p -> p.toc.count { !it.isVolume } > 0 }
+            .sortedByDescending { p -> p.toc.count { !it.isVolume } }
+        if (cands.isEmpty()) return@coroutineScope null
+        val best = cands[0]
+        say("比对目录 · ${best.src.bookSourceName} ${best.toc.count { !it.isVolume }} 章最全")
+        for (p in cands) {
+            say("试读第一章 · ${p.src.bookSourceName}")
+            val first = p.toc.firstOrNull { !it.isVolume } ?: continue
+            val next = p.toc.getOrNull(first.index + 1)?.url
+            val text = withTimeoutOrNull(30_000) { runCatching { runInterruptible { BsWeb.content(p.src, p.book, first, next) } }.getOrNull() }
+            if (text != null && readable(text)) { say("试读第一章 · ${p.src.bookSourceName} 正文完整"); return@coroutineScope p }
+        }
+        null
+    }
+
+    /** 正文像不像样：够长，中文和标点占大多数（乱码、验证页、「请关闭广告拦截」都过不了）。 */
+    fun readable(t: String): Boolean {
+        val s = t.filterNot { it.isWhitespace() }
+        if (s.length < 80) return false
+        val good = s.count { it in '一'..'鿿' || it in "，。！？、；：“”‘’…—（）《》" || it.isLetterOrDigit() }
+        return good >= s.length * 0.85
+    }
+
+    /** 开始下一本：先落一张卡，后台一章章下（同时 3 章，每章最多试 3 次）。 */
+    fun start(p: Pick): Dl {
+        val id = "b" + Integer.toHexString((p.src.bookSourceUrl + p.book.bookUrl).hashCode()) + System.currentTimeMillis().toString(36).takeLast(4)
+        val d = Dl(id).apply {
+            name = p.book.name; author = p.book.author; origin = p.src.bookSourceUrl; originName = p.src.bookSourceName
+            book = p.book; toc = p.toc; total = p.toc.size
+        }
+        books[id] = d
+        dir(id).mkdirs()
+        saveToc(d); saveMeta(d)
+        go(d)
+        return d
+    }
+
+    fun resume(d: Dl) {
+        if (d.state == 0) return
+        if (d.toc.isEmpty()) d.toc = loadToc(d)
+        d.state = 0; d.why = ""; d.diag = ""
+        go(d)
+    }
+
+    private fun go(d: Dl) {
+        d.job?.cancel()
+        d.job = scope.launch {
+            load()
+            val src = source(d.origin)
+            if (src == null) { stop(d, "书源「${d.originName}」已经删了", ""); return@launch }
+            if (d.toc.isEmpty()) d.toc = loadToc(d)
+            val cdir = File(dir(d.id), "c").apply { mkdirs() }
+            val missing = d.toc.filter { !File(cdir, "${it.index}.txt").exists() }
+            withContext(Dispatchers.Main) { d.got = d.total - missing.size }
+            val gate = Semaphore(3)
+            var lastErr = ""
+            val fails = java.util.concurrent.atomic.AtomicInteger()
+            coroutineScope {
+                missing.map { c ->
+                    async {
+                        gate.withPermit {
+                            if (!isActive) return@withPermit
+                            val next = d.toc.getOrNull(c.index + 1)?.url
+                            var text: String? = null
+                            for (attempt in 0 until 3) {
+                                text = withTimeoutOrNull(40_000) {
+                                    runCatching { runInterruptible { BsWeb.content(src, d.book, c, next) } }.onFailure { lastErr = it.message ?: it.javaClass.simpleName }.getOrNull()
+                                }
+                                if (text != null) break
+                            }
+                            if (text == null) { fails.incrementAndGet(); return@withPermit }
+                            File(cdir, "${c.index}.txt").writeText(text)
+                            withContext(Dispatchers.Main) { d.got++ }
+                            if (d.got % 20 == 0) saveMeta(d)
+                        }
+                    }
+                }.awaitAll()
+            }
+            if (fails.get() > 0) stop(d, "有 ${fails.get()} 章没下到", "书：${d.name}\n书源：${d.originName}（${d.origin}）\n没下到：${fails.get()} / ${d.total} 章\n最后一次报错：$lastErr\n" + footer())
+            else { withContext(Dispatchers.Main) { d.state = 1 }; saveMeta(d) }
+        }
+    }
+
+    private suspend fun stop(d: Dl, why: String, diag: String) {
+        withContext(Dispatchers.Main) { d.state = 2; d.why = why; d.diag = diag }
+        saveMeta(d)
+    }
+
+    // ───────── 导出 ─────────
+
+    private fun chapters(d: Dl): List<Pair<String, String>> {
+        if (d.toc.isEmpty()) d.toc = loadToc(d)
+        val cdir = File(dir(d.id), "c")
+        return d.toc.map { c -> c.title to (File(cdir, "${c.index}.txt").takeIf { it.exists() }?.readText().orEmpty()) }
+    }
+
+    /** 存到 下载/浮光掠影，返回给人看的位置。 */
+    suspend fun export(d: Dl, fmt: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val chs = chapters(d)
+            val name = (d.name.ifBlank { "未命名" } + "." + fmt).replace(Regex("[\\\\/:*?\"<>|\\n]"), "_")
+            val bytes = if (fmt == "epub") epub(d, chs) else txt(d, chs).toByteArray()
+            val cv = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, if (fmt == "epub") "application/epub+zip" else "text/plain")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/浮光掠影")
+            }
+            val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw IllegalStateException("系统没给存的地方")
+            app.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
+            withContext(Dispatchers.Main) { d.exported = d.exported + fmt }
+            "下载/浮光掠影/$name"
+        }
+    }
+
+    private fun txt(d: Dl, chs: List<Pair<String, String>>) = buildString {
+        append(d.name).append("\n作者：").append(d.author).append("\n")
+        d.book.intro?.takeIf { it.isNotBlank() }?.let { append("\n").append(it.trim()).append("\n") }
+        chs.forEach { (t, c) -> append("\n\n").append(t).append("\n\n").append(c.trimEnd()) }
+        append("\n")
+    }
+
+    /** EPUB 3（带 EPUB 2 的 toc.ncx，老阅读器也认）：mimetype 不压缩放第一个。 */
+    private fun epub(d: Dl, chs: List<Pair<String, String>>): ByteArray {
+        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+        val uid = "urn:uuid:" + java.util.UUID.nameUUIDFromBytes((d.origin + d.book.bookUrl).toByteArray())
+        val out = java.io.ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            val mt = "application/epub+zip".toByteArray()
+            z.putNextEntry(ZipEntry("mimetype").apply { method = ZipEntry.STORED; size = mt.size.toLong(); compressedSize = mt.size.toLong(); crc = CRC32().apply { update(mt) }.value })
+            z.write(mt); z.closeEntry()
+            fun put(path: String, s: String) { z.putNextEntry(ZipEntry(path)); z.write(s.toByteArray()); z.closeEntry() }
+            put("META-INF/container.xml", """<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+            val css = "body{margin:0 5%;line-height:1.75;font-family:serif}h2{font-size:1.2em;margin:2em 0 1em}p{text-indent:2em;margin:.4em 0}"
+            put("OEBPS/style.css", css)
+            val items = StringBuilder(); val spine = StringBuilder(); val nav = StringBuilder(); val ncx = StringBuilder()
+            chs.forEachIndexed { i, (t, c) ->
+                val f = "c$i.xhtml"
+                val body = c.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("") { "<p>${esc(it)}</p>" }
+                put("OEBPS/$f", """<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN"><head><title>${esc(t)}</title><link rel="stylesheet" href="style.css"/></head><body><h2>${esc(t)}</h2>$body</body></html>""")
+                items.append("""<item id="c$i" href="$f" media-type="application/xhtml+xml"/>""")
+                spine.append("""<itemref idref="c$i"/>""")
+                nav.append("""<li><a href="$f">${esc(t)}</a></li>""")
+                ncx.append("""<navPoint id="n$i" playOrder="${i + 1}"><navLabel><text>${esc(t)}</text></navLabel><content src="$f"/></navPoint>""")
+            }
+            put("OEBPS/nav.xhtml", """<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>目录</title></head><body><nav epub:type="toc"><h1>目录</h1><ol>$nav</ol></nav></body></html>""")
+            put("OEBPS/toc.ncx", """<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="$uid"/></head><docTitle><text>${esc(d.name)}</text></docTitle><navMap>$ncx</navMap></ncx>""")
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
+            put("OEBPS/content.opf", """<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="zh-CN"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">$uid</dc:identifier><dc:title>${esc(d.name)}</dc:title><dc:creator>${esc(d.author)}</dc:creator><dc:language>zh-CN</dc:language>${d.book.intro?.let { "<dc:description>${esc(it)}</dc:description>" }.orEmpty()}<meta property="dcterms:modified">$now</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="style.css" media-type="text/css"/>$items</manifest><spine toc="ncx">$spine</spine></package>""")
+        }
+        return out.toByteArray()
+    }
+
+    // ───────── 找书源：拿合集来，挨个试，能用的才留 ─────────
+
+    class Tried(val tested: Int, val candidates: Int, val added: List<String>)
+
+    /**
+     * 候选：她给的链接（她自己上网查到的合集），没给就用还没加入的那几份仓库（小的在前）。
+     * 每个候选拿 [probe] 搜一次 → 详情 → 目录 → 第一章，正文像样才算能用；同时 8 个，最多试 60 个、整体 3 分钟。
+     */
+    suspend fun find(urls: List<String>, probe: String, say: (String) -> Unit): Tried = coroutineScope {
+        load()
+        say("拿书源合集")
+        val pool = ArrayList<JSONObject>()
+        if (urls.isNotEmpty()) urls.forEach { u -> runCatching { parse(fetchText(u)) }.getOrNull()?.let { pool.addAll(it) } }
+        else for (r in repos.filter { !it.joined }.sortedBy { it.size }) { runCatching { fetchRepo(r) }.getOrNull()?.let { pool.addAll(it) }; if (pool.size >= 200) break }
+        val have = srcs.keys
+        val cands = pool.distinctBy { it.optString("bookSourceUrl") }
+            .filter { it.optString("bookSourceUrl") !in have && it.optInt("bookSourceType", 0) == 0 && !it.optString("searchUrl").isNullOrBlank() && it.optBoolean("enabled", true) }
+            .take(60)
+        say("${cands.size} 个候选")
+        if (cands.isEmpty()) return@coroutineScope Tried(0, 0, emptyList())
+        val gate = Semaphore(8)
+        val ok = java.util.Collections.synchronizedList(ArrayList<JSONObject>())
+        val tested = java.util.concurrent.atomic.AtomicInteger()
+        withTimeoutOrNull(180_000) {
+            cands.map { o ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        val good = withTimeoutOrNull(40_000) { runCatching { runInterruptible { works(BsSource(o), probe) } }.getOrDefault(false) } == true
+                        if (good) ok.add(o)
+                        val n = tested.incrementAndGet()
+                        say("逐个试搜 $probe · ${cands.size} 个里试了 $n 个，${ok.size} 个能用")
+                    }
+                }
+            }.awaitAll()
+        }
+        val added = if (ok.isEmpty()) emptyList() else add(ok.toList())
+        Tried(tested.get(), cands.size, added)
+    }
+
+    /** 一个书源能不能用：搜得到、目录有章、第一章正文像样。 */
+    private fun works(s: BsSource, probe: String): Boolean {
+        val b = BsWeb.search(s, probe).firstOrNull { it.name.contains(probe) || probe.contains(it.name) } ?: return false
+        BsWeb.info(s, b)
+        val toc = BsWeb.toc(s, b)
+        val first = toc.firstOrNull { !it.isVolume } ?: return false
+        return readable(BsWeb.content(s, b, first, toc.getOrNull(first.index + 1)?.url))
+    }
+
+    /** 诊断框末尾：App 版本、机型、系统。 */
+    private fun footer(): String {
+        val ver = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+        return "App：$ver\n手机：${Build.MANUFACTURER} ${Build.MODEL} · 安卓 ${Build.VERSION.RELEASE}"
+    }
+}

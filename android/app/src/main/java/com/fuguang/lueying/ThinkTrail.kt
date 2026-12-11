@@ -98,6 +98,7 @@ object Trail {
         in PeerMem.names -> PeerMem.liveTitle(n)
         SentFiles.TOOL -> "正在打包文件"; SentPics.TOOL -> "正在拿图"; Pacts.SET -> "正在记约定"; Pacts.DROP -> "正在取消约定"; Works.MAKE -> "正在动手做"; WorkJobs.START -> "正在交代"; WorkJobs.STOP -> "正在停下"; WhaleTools.ACT -> "正在动一下"; WorkJobs.RESUME -> "正在接着做"; "get_work_status" -> "正在查做到哪"; Works.EDIT -> "正在改作品"; Works.READ -> "正在看原稿"; Steps.TOOL -> "正在理要做的事"
         Novel.FIND -> "正在查原文"; WbTools.WRITE -> "正在写世界书"
+        in BookTools.names -> BookTools.liveTitle(n)
         else -> if (Mcp.owns(n)) Mcp.note(n).trimEnd('…') else "正在处理"
     }
 
@@ -123,6 +124,7 @@ object Trail {
         Materials.OPEN -> Materials.doneTitle(a.optString("url"))
         VideoParse.TOOL, VideoParse.SAVE -> VideoParse.doneTitle(n, a)
         PanTools.OPEN, PanTools.GET -> PanTools.doneTitle(n, a)
+        in BookTools.names -> BookTools.doneTitle(n, a)
         in ClockTools.names -> ClockTools.doneTitle(n, a)
         in WebHand.names -> WebHand.doneTitle(n, a)
         in SbxTools.names -> SbxTools.title(n)
@@ -134,7 +136,7 @@ object Trail {
     }
 
     fun failTitle(n: String, a: JSONObject): String =
-        if (n in SbxTools.names) SbxTools.title(n) else if (n in PeerMem.names) PeerMem.title(n, a) else if (n in MotionTools.names) "画面检查未完成" else if (n == WbTools.WRITE) "世界书没写成" else if (n == Steps.TOOL) "要做的事没记上" else if (n == Works.EDIT) "「${workTitle(a)}」没改成" else "作品「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」没做成"
+        if (n in SbxTools.names) SbxTools.title(n) else if (n in PeerMem.names) PeerMem.title(n, a) else if (n in MotionTools.names) "画面检查未完成" else if (n == WbTools.WRITE) "世界书没写成" else if (n in BookTools.names) BookTools.failTitle(n) else if (n == Steps.TOOL) "要做的事没记上" else if (n == Works.EDIT) "「${workTitle(a)}」没改成" else "作品「${a.optString("title").trim().ifEmpty { "未命名" }.take(20)}」没做成"
 
     private fun workTitle(a: JSONObject) = a.optString("title").trim().ifEmpty { Works.get(a.optString("id").trim())?.title ?: "作品" }.take(20)
 
@@ -152,6 +154,7 @@ object Trail {
         Materials.OPEN -> a.optString("url")
         VideoParse.TOOL, VideoParse.SAVE -> Douyin.link(a.optString("text")) ?: a.optString("text")
         PanTools.OPEN, PanTools.GET -> Pan.link(a.optString("text"))?.link ?: a.optString("text")
+        in BookTools.names -> BookTools.detail(n, a)
         Works.EDIT -> "改 ${a.optJSONArray("edits")?.length() ?: 0} 处"
         SentFiles.TOOL -> a.optJSONArray("files")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.joinToString("、") { o -> o.optString("name").trim() + "." + o.optString("format") } }.orEmpty()
         SentPics.TOOL -> a.optJSONArray("images")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.joinToString("、") { o -> o.optString("caption").trim().ifEmpty { o.optString("url").substringAfterLast('/').take(24) } } }.orEmpty()
@@ -167,6 +170,7 @@ object Trail {
         Skills.OPEN, Skills.FIND, Skills.LEARN -> skillIcon
         Works.MAKE, Works.EDIT -> shapes; Works.READ, SentFiles.TOOL -> page; Pacts.SET, Pacts.DROP -> alarmIcon; WbTools.WRITE -> KI.worldBook; Steps.TOOL -> todo
         in Novel.names -> page
+        in BookTools.names -> KI.book
         ClockTools.ALARM, ClockTools.NEXT, ClockTools.OFF -> alarmIcon
         in ClockTools.names -> calIcon
         in WebHand.names -> globe

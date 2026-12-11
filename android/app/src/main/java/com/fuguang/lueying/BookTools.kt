@@ -1,0 +1,123 @@
+package com.fuguang.lueying
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 她手边的找书下书（原型 UszjP239qkLVSxij68q4ni）：
+ * book_search 用所有开着的书源搜 → book_download 挑目录最全、第一章正文像样的书源开始下，聊天里落一张下载卡（bk:）；
+ * book_sources_find 拿书源合集挨个试，能用的才装上，落一张「书源 +N」卡（bs:）。
+ * 搜书、挑书源、试书源的进度写在思考过程那一行上（onDetail）。
+ */
+object BookTools {
+    const val SEARCH = "book_search"
+    const val DOWNLOAD = "book_download"
+    const val FIND = "book_sources_find"
+    const val GROUP = "book"
+    val names = setOf(SEARCH, DOWNLOAD, FIND)
+
+    const val P_BOOK = "bk:"
+    const val P_SRC = "bs:"
+
+    private fun str(d: String) = JSONObject().put("type", "string").put("description", d)
+
+    val specs = listOf(
+        ToolSpec(
+            SEARCH,
+            "用他装着的所有书源搜一本小说（网文、出版书都行），按书名 + 作者合并，给出每本有几个书源、最新章节、简介。下之前先搜。",
+            JSONObject().put("type", "object").put("properties", JSONObject()
+                .put("name", str("书名，可以只写一部分"))
+                .put("author", str("作者，知道就写，用来排除同名的书"))).put("required", JSONArray().put("name")),
+        ),
+        ToolSpec(
+            DOWNLOAD,
+            "把 $SEARCH 搜到的一本书下到他手机上：自动挑目录最全、第一章正文完整的书源，在后台一章章下。聊天里会落一张下载卡，下完卡上能导出 txt 或 epub。",
+            JSONObject().put("type", "object").put("properties", JSONObject()
+                .put("n", JSONObject().put("type", "integer").put("description", "$SEARCH 结果里的编号"))).put("required", JSONArray().put("n")),
+        ),
+        ToolSpec(
+            FIND,
+            "书源不够用、搜不到、都打不开的时候，找新的书源：拿书源合集（Legado 格式），每个用一本常见的书试搜、试读第一章，能用的才装上。聊天里会落一张「书源 +N」卡。最多要三分钟。",
+            JSONObject().put("type", "object").put("properties", JSONObject()
+                .put("urls", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))
+                    .put("description", "书源合集的链接（返回 Legado 书源 JSON 的那种，legado://import 链接也行），比如你上网查到的；不写就用 App 自带的几份公开合集"))
+                .put("probe", str("拿来试的书名，选一本到处都有的，比如他想看的那本；不写用「斗破苍穹」"))),
+        ),
+    )
+
+    fun system(call: String): String =
+        "你能替${call}找小说、下到他手机上（用的是 Legado「阅读」格式的书源，他装了 ${BookStore.count()} 个，开着 ${BookStore.onCount()} 个）。" +
+            "他要看哪本书：先 $SEARCH，结果里同一本书合并了，看书名和作者对不对得上；对得上就直接 $DOWNLOAD，同名不同作者、或者他没说清是哪本，问一句再下。" +
+            "下载会自己挑书源、在后台接着下，聊天里有张卡，你不用念章节，说一句从哪个书源下、多少章就行。" +
+            "一个书源都没有、搜不到、或者挑不出能用的，用 $FIND 找新书源（可以先上网查书源合集的链接传给它），找好了再搜一次。" +
+            "书源里的书是网站上的，版权归作者；他问起来照实说。"
+
+    /** 最近一次搜书的结果：book_download 的 n 指它。 */
+    @Volatile private var last: List<BookStore.Found> = emptyList()
+
+    suspend fun run(n: String, a: JSONObject, onCard: (String) -> Unit, onDetail: (String) -> Unit): ToolOut = when (n) {
+        SEARCH -> search(a, onDetail)
+        DOWNLOAD -> download(a, onCard, onDetail)
+        else -> find(a, onCard, onDetail)
+    }
+
+    private suspend fun search(a: JSONObject, say: (String) -> Unit): ToolOut {
+        val name = a.optString("name").trim().trim('《', '》')
+        if (name.isEmpty()) return ToolOut("没写书名", failed = true)
+        BookStore.load()
+        val on = BookStore.enabled().count { it.searchUrl != null && it.bookSourceType == 0 }
+        if (on == 0) return ToolOut(JSONObject().put("result", "一个能搜书的书源都没开").put("next", "用 $FIND 找书源").toString())
+        say("$name · $on 个书源")
+        val found = BookStore.search(name, a.optString("author").trim().ifEmpty { null }) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
+        last = found
+        synchronized(said) { said[SEARCH + name] = "搜了《${name.take(14)}》· ${found.sumOf { it.hits.size }} 个结果" }
+        if (found.isEmpty()) return ToolOut(JSONObject().put("result", "$on 个书源都没搜到「$name」").put("next", "换个写法再搜，或者用 $FIND 找新书源").toString())
+        return ToolOut(JSONObject().put("books", JSONArray(found.mapIndexed { i, f ->
+            JSONObject().put("n", i + 1).put("name", f.name).put("author", f.author).put("sources", f.hits.size)
+                .apply { f.latest?.let { put("latest", it.take(40)) }; f.kind?.let { put("kind", it.take(30)) }; f.intro?.let { put("intro", it.take(120)) } }
+        })).toString())
+    }
+
+    private suspend fun download(a: JSONObject, onCard: (String) -> Unit, say: (String) -> Unit): ToolOut {
+        val i = a.optInt("n", 0) - 1
+        val f = last.getOrNull(i) ?: return ToolOut("没有第 ${i + 1} 本：先用 $SEARCH 搜", failed = true)
+        val p = BookStore.choose(f, say)
+        if (p == null) {
+            synchronized(said) { said[DOWNLOAD + f.name] = "《${f.name.take(14)}》没找到能用的书源" }
+            return ToolOut(JSONObject().put("result", "${f.hits.size} 个书源都没拿到能看的正文（目录打不开、正文是空的或乱码）").put("next", "用 $FIND 找新书源再试").toString())
+        }
+        val d = withContext(Dispatchers.Main) { BookStore.start(p) }
+        say("开始下载 · ${p.src.bookSourceName}")
+        onCard(P_BOOK + d.id)
+        synchronized(said) { said[DOWNLOAD + f.name] = "开始下《${f.name.take(14)}》" }
+        return ToolOut(JSONObject().put("result", "开始下了：${d.total} 章，从「${p.src.bookSourceName}」下，后台接着下").put("ui", "聊天里有张下载卡，走着进度，下完卡上有「导出 txt」「导出 epub」").toString())
+    }
+
+    private suspend fun find(a: JSONObject, onCard: (String) -> Unit, say: (String) -> Unit): ToolOut {
+        val urls = a.optJSONArray("urls")?.let { arr -> (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.startsWith("http") || it.startsWith("legado://") } }.orEmpty()
+        val probe = a.optString("probe").trim().trim('《', '》').ifEmpty { "斗破苍穹" }
+        val r = BookStore.find(urls, probe, say)
+        synchronized(said) { said[FIND] = if (r.added.isEmpty()) "没找到能用的书源" else "装了 ${r.added.size} 个书源" }
+        if (r.added.isNotEmpty()) onCard(P_SRC + r.added.size)
+        return ToolOut(JSONObject().put("result", when {
+            r.candidates == 0 -> "合集里没有新的书源（都装过了，或者链接打不开）"
+            r.added.isEmpty() -> "${r.candidates} 个候选拿「$probe」试了 ${r.tested} 个，一个都不能用"
+            else -> "${r.candidates} 个候选拿「$probe」试了 ${r.tested} 个，${r.added.size} 个能用，已经装上，其余的没装"
+        }).put("installed", BookStore.count()).apply { if (r.added.isNotEmpty()) put("ui", "聊天里有张「书源 +${r.added.size}」卡，点开是全部书源，每个有开关") }.toString())
+    }
+
+    private val said = HashMap<String, String>()
+
+    fun liveTitle(n: String) = when (n) { SEARCH -> "正在搜书"; DOWNLOAD -> "正在挑书源"; else -> "正在找书源" }
+    fun doneTitle(n: String, a: JSONObject): String = synchronized(said) {
+        when (n) {
+            SEARCH -> said[SEARCH + a.optString("name").trim().trim('《', '》')]
+            DOWNLOAD -> last.getOrNull(a.optInt("n", 0) - 1)?.let { said[DOWNLOAD + it.name] }
+            else -> said[FIND]
+        }
+    } ?: when (n) { SEARCH -> "搜了书"; DOWNLOAD -> "下了书"; else -> "找了书源" }
+    fun failTitle(n: String) = when (n) { SEARCH -> "书没搜成"; DOWNLOAD -> "书没下成"; else -> "书源没找成" }
+    fun detail(n: String, a: JSONObject) = when (n) { SEARCH -> a.optString("name"); DOWNLOAD -> last.getOrNull(a.optInt("n", 0) - 1)?.name.orEmpty(); else -> a.optString("probe") }
+}

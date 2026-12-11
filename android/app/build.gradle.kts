@@ -55,7 +55,11 @@ android {
         jniLibs.useLegacyPackaging = true
         // sherpa-onnx 和 onnxruntime Java 接口各带一份 libonnxruntime.so：同为 1.27.1、逐字节相同，留一份
         jniLibs.pickFirsts += "**/libonnxruntime.so"
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // 书源那几个库（json-path、json-smart、antlr、rhino）各带一份说明文件和 module-info，打包时撞名
+            excludes += listOf("/META-INF/DEPENDENCIES", "/META-INF/LICENSE*", "/META-INF/NOTICE*", "/META-INF/versions/9/OSGI-INF/MANIFEST.MF", "**/module-info.class")
+        }
     }
 
     sourceSets {
@@ -118,6 +122,10 @@ dependencies {
     // 拖动排序（世界书的书和条目）：Calvin-LL/Reorderable，Apache-2.0
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
     implementation("org.jsoup:jsoup:1.18.3")
+    // 书源（Legado 格式，BsCore / BsRule / BsParse）：XPath、JSONPath 和跑书源脚本的 Rhino，版本照 Legado
+    implementation("cn.wanghaomiao:JsoupXpath:2.5.3")
+    implementation("com.jayway.jsonpath:json-path:2.10.0")
+    implementation("org.mozilla:rhino:1.8.1")
     // 阿里实时识别的 WebSocket
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.caverock:androidsvg-aar:1.4")

@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
         val prefs = Prefs(this)
         ModelUsage.init(prefs)
         Novel.init(this)
+        BookStore.init(this)
         Works.init(this)
         ArtworkJob.init(this)
         SentFiles.init(this)
