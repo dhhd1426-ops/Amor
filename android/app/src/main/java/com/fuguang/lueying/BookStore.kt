@@ -86,13 +86,16 @@ object BookStore {
 
     private fun host(u: String) = runCatching { java.net.URL(u.substringBefore("#").substringBefore(",{")).host.removePrefix("www.") }.getOrDefault(u).take(40)
 
-    private suspend fun saveSources() = withContext(Dispatchers.IO) {
-        val arr = JSONArray()
-        val on = rows.associate { it.url to it.on }
-        srcs.values.forEach { s -> arr.put(JSONObject(s.json.toString()).put("enabled", on[s.bookSourceUrl] ?: true)) }
-        val tmp = File(app.filesDir, "booksources.json.tmp")
-        tmp.writeText(arr.toString())
-        tmp.renameTo(srcFile())
+    private suspend fun saveSources() {
+        // 先在主线程把当前这一份抄下来（测试书源时会一边删一边存），再去写盘
+        val snap = withContext(Dispatchers.Main) { val on = rows.associate { it.url to it.on }; srcs.values.map { it.json to (on[it.bookSourceUrl] ?: true) } }
+        withContext(Dispatchers.IO) {
+            val arr = JSONArray()
+            snap.forEach { (j, on) -> arr.put(JSONObject(j.toString()).put("enabled", on)) }
+            val tmp = File(app.filesDir, "booksources.json.tmp")
+            tmp.writeText(arr.toString())
+            tmp.renameTo(srcFile())
+        }
     }
 
     fun source(url: String): BsSource? = srcs[url]
@@ -120,7 +123,7 @@ object BookStore {
     }
 
     /** 加进来（同一个地址的换成新的），返回这次加进来的地址。 */
-    suspend fun add(list: List<JSONObject>): List<String> {
+    suspend fun add(list: List<JSONObject>, test: Boolean = true): List<String> {
         load()
         val urls = ArrayList<String>()
         withContext(Dispatchers.Main) {
@@ -137,6 +140,8 @@ object BookStore {
             fresh = urls.toSet()
         }
         saveSources()
+        // 新加进来的自动测一遍，没用的直接删（她找书源那条路已经试过了，不再测）
+        if (test) test(urls)
         return urls
     }
 
@@ -157,6 +162,81 @@ object BookStore {
     private suspend fun fetchText(link: String): String = withContext(Dispatchers.IO) {
         val url = if (link.startsWith("legado://")) java.net.URLDecoder.decode(link.substringAfter("src="), "UTF-8") else link
         BsHttp.fetch(BsHttp.Req(url, headers = mapOf("User-Agent" to BsHttp.UA))).also { if (!it.isSuccessful()) throw IllegalStateException("打不开（${it.code()}）：$url") }.body().orEmpty()
+    }
+
+    // ───────── 测试书源：没用的直接删 ─────────
+
+    var testing by mutableStateOf(false); private set
+    var testTotal by mutableIntStateOf(0); private set
+    var testDone by mutableIntStateOf(0); private set
+    var testCut by mutableIntStateOf(0); private set
+    /** 测完的一句话（「测了 22 个，留下 9 个」「网络不通，没测」）；看过几秒后界面清掉。 */
+    var testNote by mutableStateOf("")
+    /** 删了哪些、各是什么原因（书源页「已装」顶上的诊断框）。 */
+    var testDiag by mutableStateOf(""); private set
+    private val testQueue = ArrayDeque<String>()
+
+    /** 把这些书源排进去测；正在测就接在后面。在后台跑，关了书源页也接着测。 */
+    fun test(urls: List<String>) {
+        scope.launch(Dispatchers.Main) {
+            // 内置的番茄书源不测不删
+            testQueue.addAll(urls.filter { it != BsFanqie.URL && it !in testQueue })
+            if (testing) { testTotal = testDone + testQueue.size + testRunning; return@launch }
+            if (testQueue.isEmpty()) return@launch
+            testing = true; testDone = 0; testCut = 0; testRunning = 0; testTotal = testQueue.size; testNote = ""; testDiag = ""
+            // 先看手机能不能上网：不通就不测，不然一断网所有书源都会被当成没用的删掉
+            val online = withContext(Dispatchers.IO) { listOf("https://www.baidu.com", "https://www.qq.com").any { u -> runCatching { BsHttp.fetch(BsHttp.Req(u, headers = mapOf("User-Agent" to BsHttp.UA))).code() < 500 }.getOrDefault(false) } }
+            if (!online) { testQueue.clear(); testing = false; testNote = "网络不通，没测"; return@launch }
+            val cut = ArrayList<Pair<String, String>>()
+            val gate = Semaphore(16)
+            coroutineScope {
+                while (true) {
+                    val url = testQueue.removeFirstOrNull() ?: if (testRunning > 0) { kotlinx.coroutines.delay(200); continue } else break
+                    val src = source(url)
+                    if (src == null) { testDone++; continue }
+                    testRunning++
+                    gate.acquire()
+                    launch {
+                        val why = try {
+                            if (src.searchUrl == null || src.bookSourceType != 0) null   // 不是文字搜索类的（发现页、有声、漫画）：测不了，留着
+                            else withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { runInterruptible { check(src) } }.getOrElse { "出错：" + brief(it) } } ?: "30 秒没走完：" }.ifEmpty { null }
+                        } finally { gate.release() }
+                        if (why != null) {
+                            rows.removeAll { it.url == url }; srcs.remove(url); BsJs.forget(url)
+                            cut.add(src.bookSourceName to why); testCut++
+                        }
+                        testDone++; testRunning--
+                        if (testDone % 40 == 0) saveSources()
+                    }
+                }
+            }
+            saveSources()
+            val total = testDone
+            testing = false
+            testNote = "测了 $total 个，留下 ${total - cut.size} 个"
+            if (cut.isNotEmpty()) testDiag = buildString {
+                append("测试书源：测了 $total 个，删了 ${cut.size} 个（拿「$PROBE」搜 → 目录 → 第一章）\n")
+                cut.groupBy { it.second.substringBefore("：") }.entries.sortedByDescending { it.value.size }.forEach { (k, v) ->
+                    append("$k × ${v.size}\n")
+                    v.take(12).forEach { (name, w) -> append("  · $name" + w.substringAfter("：", "").take(90).let { if (it.isBlank()) "" else "：$it" } + "\n") }
+                    if (v.size > 12) append("  · …还有 ${v.size - 12} 个\n")
+                }
+                append(footer())
+            }
+        }
+    }
+    private var testRunning = 0
+    /** 和 Legado 自带的校验一样用「我的」：绝大多数站都能搜出书，不挑男频女频。 */
+    private const val PROBE = "我的"
+
+    /** 一个书源有没有用：搜得出书、目录有章、第一章正文像样。有用回 ""，没用回「卡在哪一步：原因」。 */
+    private fun check(s: BsSource): String {
+        val found = try { BsWeb.search(s, PROBE) } catch (e: Exception) { return "搜索出错：" + brief(e) }
+        val b = found.firstOrNull() ?: return "搜不出书："
+        val toc = try { BsWeb.info(s, b); BsWeb.toc(s, b) } catch (e: Exception) { return "目录出错：" + brief(e) }
+        val first = toc.firstOrNull { !it.isVolume } ?: return "目录出错：没有章节"
+        val text = try { BsWeb.content(s, b, first, toc.getOrNull(first.index + 1)?.url) } catch (e: Exception) { return "正文出错：" + brief(e) }
+        return if (readable(text)) "" else "正文不像样：" + text.filterNot { it.isWhitespace() }.take(40)
     }
 
     // ───────── 仓库：公开的书源合集（aoaostar/legado 每天同步的那几份 + XIU2/Yuedu） ─────────
@@ -580,7 +660,7 @@ object BookStore {
                 }
             }.awaitAll()
         }
-        val added = if (ok.isEmpty()) emptyList() else add(ok.toList())
+        val added = if (ok.isEmpty()) emptyList() else add(ok.toList(), test = false)
         // 卡在哪一步的各有几个，每种带两个例子
         val groups = bad.toList().groupBy { it.second.substringBefore("：") }.entries.sortedByDescending { it.value.size }
         val why = buildString {

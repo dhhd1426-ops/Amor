@@ -52,7 +52,7 @@ object BookTools {
     fun system(call: String): String =
         "你能替${call}找小说、下到他手机上（用的是 Legado「阅读」格式的书源，他装了 ${BookStore.count()} 个，开着 ${BookStore.onCount()} 个）。" +
             "搜书是并发的：现在同时搜 ${BookStore.threads} 个书源（默认 8），每个书源最多等 15 秒、整体 40 秒，有 5 个书源搜到就提前收。他提到并发、线程、快慢，你听懂了就在 $SEARCH 里写 threads 改，不用他说具体数字；他没说，你也可以自己看情况调（书源很多搜不完就调高，网站老拒绝就调低），调了跟他说一句。" +
-            "他要找哪本书：先 $SEARCH，搜完结果页会在他屏幕上半屏弹出来，他可以自己点开看、下载。他明说了要下下来、书名和作者又对得上，你就直接 $DOWNLOAD；他只是找找看、或者同名不同作者分不清，就说一句结果打开了让他挑，不要替他下。" +
+            "他要找哪本书：先 $SEARCH，搜到的书会一本本显示在聊天里，他可以自己点开看、下载。他明说了要下下来、书名和作者又对得上，你就直接 $DOWNLOAD；他只是找找看、或者同名不同作者分不清，就说一句搜到了哪几本让他挑，不要替他下，也不要把书名再列一遍。" +
             "下载会自己挑书源、在后台接着下，聊天里有张卡，你不用念章节，说一句从哪个书源下、多少章就行。" +
             "一个书源都没有、搜不到、或者挑不出能用的，用 $FIND 找新书源（可以先上网查书源合集的链接传给它），找好了再搜一次。" +
             "书源里的书是网站上的，版权归作者；他问起来照实说。"
@@ -74,16 +74,18 @@ object BookTools {
         if (on == 0) return ToolOut(JSONObject().put("result", "一个能搜书的书源都没开").put("next", "用 $FIND 找书源").toString())
         if (a.has("threads")) withContext(Dispatchers.Main) { BookStore.useThreads(a.optInt("threads", 0)) }
         say("$name · $on 个书源")
-        val res = BookStore.search(name, a.optString("author").trim().ifEmpty { null }, null) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
+        // 聊天里先落下这次搜索的位置：书卡边搜边出（BookFinder.FindCard），前三本显示，其余折叠
+        val live = withContext(Dispatchers.Main) { BookFinder.liveBegin(name) }
+        onCard(P_FIND + name)
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val res = BookStore.search(name, a.optString("author").trim().ifEmpty { null }, { list -> main.post { if (live.searching) BookFinder.liveUpdate(live, list) } }) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
         val found = res.found
         val how = "同时 ${res.threads} 个" + "，${res.total} 个书源搜了 ${res.done} 个" + if (res.early) "，够 5 个书源有这本就收了" else ""
         last = found
         synchronized(said) { said[SEARCH + name] = "搜了《${name.take(14)}》· ${found.sumOf { it.hits.size }} 个结果" }
+        withContext(Dispatchers.Main) { BookFinder.liveEnd(live, found, res.total) }
         if (found.isEmpty()) return ToolOut(JSONObject().put("result", "$on 个书源都没搜到「$name」").put("next", "换个写法再搜，或者用 $FIND 找新书源").put("how", how).toString())
-        // 结果页半屏弹出来给他挑（BookFinder.kt），聊天里留一张能再打开的卡
-        withContext(Dispatchers.Main) { BookFinder.present(name, found, res.total) }
-        onCard(P_FIND + name)
-        return ToolOut(JSONObject().put("how", how).put("ui", "结果页已经在他屏幕上半屏弹出来了：他能自己点一本看简介、目录、在线看、下载全本，也能改书名再搜；聊天里有张「找书」卡能再打开").put("books", JSONArray(found.mapIndexed { i, f ->
+        return ToolOut(JSONObject().put("how", how).put("ui", "搜到的书已经一本本显示在聊天里了（前三本，其余折叠在「还有 N 本」里）：他点哪本就打开详情，能看简介、目录、在线看、下载全本").put("books", JSONArray(found.mapIndexed { i, f ->
             JSONObject().put("n", i + 1).put("name", f.name).put("author", f.author).put("sources", f.hits.size)
                 .apply { f.latest?.let { put("latest", it.take(40)) }; f.kind?.let { put("kind", it.take(30)) }; f.intro?.let { put("intro", it.take(120)) } }
         })).toString())

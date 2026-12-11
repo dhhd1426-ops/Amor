@@ -406,7 +406,8 @@ fun WebHandLayer() {
     val t by animateFloatAsState(if (up) 1f else 0f, tween(if (up) 440 else 280, easing = if (up) Curves.decel else Curves.accel), label = "hand")
     // 轮到他、要他挑：收起着也升起来
     LaunchedEffect(WebHand.turn, WebHand.choice) { if (active && (WebHand.turn != null || WebHand.choice != null)) WebHand.shown = true }
-    BackHandler(enabled = up) { WebHand.shown = false }
+    // 返回手势：网页里还能后退就先退一页，退到头了才收起这一层（以前一划就直接回聊天）
+    BackHandler(enabled = up) { val w = WebHand.web; if (w != null && w.canGoBack()) w.goBack() else WebHand.shown = false }
     var h by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize().onSizeChanged { h = it.height }) {
         if (active) {

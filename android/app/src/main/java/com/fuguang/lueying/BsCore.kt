@@ -148,13 +148,26 @@ class BsChapter : BsVars() {
     }
 }
 
-/** 一次请求的结果（书源里 java.connect 拿到的就是它）。 */
-class BsResp(private val u: String, private val b: String?, private val c: Int = 200, private val h: Map<String, String> = emptyMap()) {
+/**
+ * 一次请求的结果：书源里 java.connect 拿到的是它；java.get / java.post / java.head 在 Legado 里回的是 jsoup 的 Connection.Response，
+ * 脚本会接着调 .cookie("名字")、.header("token")、.statusCode()，所以那一套方法这里也有。
+ */
+class BsResp(private val u: String, private val b: String?, private val c: Int = 200, private val h: Map<String, String> = emptyMap(), private val ck: Map<String, String> = emptyMap()) {
     fun body(): String? = b
     fun url(): String = u
     fun code(): Int = c
+    fun statusCode(): Int = c
+    fun statusMessage(): String = ""
     fun header(name: String): String? = h.entries.firstOrNull { it.key.equals(name, true) }?.value
     fun headers(): Map<String, String> = h
+    fun hasHeader(name: String): Boolean = header(name) != null
+    /** 这一次回应里 Set-Cookie 带下来的。 */
+    fun cookie(name: String): String? = ck[name]
+    fun cookies(): Map<String, String> = ck
+    fun hasCookie(name: String): Boolean = ck.containsKey(name)
+    fun contentType(): String? = header("Content-Type")
+    fun charset(): String? = contentType()?.let { Regex("charset=([\\w-]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1) }
+    fun bodyAsBytes(): ByteArray = b.orEmpty().toByteArray()
     fun isSuccessful(): Boolean = c in 200..299
     override fun toString(): String = b.orEmpty()
 }
@@ -230,7 +243,9 @@ object BsHttp {
             val data = runCatching {
                 when { "gzip" in enc -> GZIPInputStream(raw.body.inputStream()).use { it.readBytes() }; "deflate" in enc -> InflaterInputStream(raw.body.inputStream()).use { it.readBytes() }; else -> raw.body }
             }.getOrDefault(raw.body)
-            return BsResp(url, decode(data, r.charset, head("Content-Type")), raw.code, raw.headers.groupBy({ it.first }, { it.second }).mapValues { it.value.joinToString(", ") })
+            val set = LinkedHashMap<String, String>()
+            raw.headers.filter { it.first.equals("Set-Cookie", true) }.forEach { (_, v) -> val kv = v.substringBefore(';'); val i = kv.indexOf('='); if (i > 0) set[kv.substring(0, i).trim()] = kv.substring(i + 1).trim() }
+            return BsResp(url, decode(data, r.charset, head("Content-Type")), raw.code, raw.headers.groupBy({ it.first }, { it.second }).mapValues { it.value.joinToString(", ") }, set)
         }
         throw IllegalStateException("跳转太多次：$url")
     }
@@ -443,8 +458,16 @@ abstract class BsJava(@JvmField protected val src: BsSource?) {
         val h = header?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { o -> o.keys().asSequence().associateWith { k -> o.optString(k) } }
         return runCatching { BsUrl(url, source = src, book = ruleBook(), headers = h).fetch() }.getOrElse { BsResp(url, it.toString(), 500) }
     }
-    fun get(url: String, headers: Map<String, String>): BsResp = BsHttp.fetch(BsHttp.Req(url, headers = headers))
-    fun post(url: String, body: String, headers: Map<String, String>): BsResp = BsHttp.fetch(BsHttp.Req(url, "POST", headers, body.toByteArray()))
+    fun get(url: String, headers: Map<String, String>): BsResp = BsHttp.fetch(BsHttp.Req(url, headers = ua(headers)))
+    fun post(url: String, body: String, headers: Map<String, String>): BsResp = BsHttp.fetch(BsHttp.Req(url, "POST", ua(headers), body.toByteArray()))
+    fun head(url: String, headers: Map<String, String>): BsResp = BsHttp.fetch(BsHttp.Req(url, "HEAD", ua(headers)))
+    /** 脚本给的头（JS 对象，值可能不是字符串）理成字符串；没带 UA 的补上书源自己的。 */
+    private fun ua(headers: Map<*, *>): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        headers.forEach { (k, v) -> if (k != null && v != null) out[k.toString()] = v.toString() }
+        if (out.keys.none { it.equals("User-Agent", true) }) out["User-Agent"] = BsHttp.UA
+        return out
+    }
     fun importScript(path: String): String = if (path.startsWith("http")) ajax(path).orEmpty() else ""
 
     protected open fun ruleBook(): BsBook? = null

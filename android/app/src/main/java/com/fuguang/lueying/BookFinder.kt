@@ -134,11 +134,20 @@ object BookFinder {
     var textErr by mutableStateOf(""); private set
     private var readJob: Job? = null
 
-    /** 她搜完：把她的结果放进来，半屏弹出。 */
-    fun present(q: String, list: List<BookStore.Found>, sources: Int) {
+    /** 她在聊天里搜的那一次：书卡边搜边出（[FindCard] 画的就是它）。只在内存里，App 重开后旧消息里的卡退回成一张「找书」入口。 */
+    class Live(val q: String) { val list = mutableStateListOf<BookStore.Found>(); var searching by mutableStateOf(true); var sources by mutableIntStateOf(0) }
+    val lives = mutableStateMapOf<String, Live>()
+
+    fun liveBegin(q: String): Live = Live(q).also { lives[q] = it }
+    fun liveUpdate(l: Live, list: List<BookStore.Found>) { l.list.clear(); l.list.addAll(list) }
+    fun liveEnd(l: Live, list: List<BookStore.Found>, sources: Int) { liveUpdate(l, list); l.sources = sources; l.searching = false }
+
+    /** 点聊天里的一本书：把那次的结果放进结果页，直接进这本的详情（全屏）；返回一次到结果，再一次关。 */
+    fun openFromChat(l: Live, b: BookStore.Found) {
         job?.cancel(); searching = false
-        query = q; found.clear(); found.addAll(list); total = sources; done = sources; note = ""
-        level = 0; full = false; shown = true
+        query = l.q; found.clear(); found.addAll(l.list); total = l.sources; done = l.sources; note = ""
+        shown = true
+        openBook(b)
     }
 
     /** 聊天里那张「找书」卡：结果还在就直接打开，不在了重搜一遍。 */
@@ -229,10 +238,38 @@ object BookFinder {
     }
 }
 
-/** 聊天里的「找书」卡：点开是同一页。 */
+/**
+ * 聊天里的搜书结果：她一边搜，书卡一边一本本出来；前三本直接显示，第四本起收进「还有 N 本」，点一下展开。
+ * 点一本进它的详情。结果不在内存里了（App 重开过）就退回成一张「找书」入口。
+ */
 @Composable
 internal fun FindCard(ref: String) {
     val q = ref.removePrefix(BookTools.P_FIND)
+    val live = BookFinder.lives[q]
+    if (live != null) {
+        var open by remember(live) { mutableStateOf(false) }
+        Column(Modifier.widthIn(max = 340.dp).fillMaxWidth().padding(vertical = 4.dp)) {
+            live.list.take(3).forEach { b -> androidx.compose.runtime.key(b.name + "\u0000" + b.author) { ChatBook(live, b) } }
+            val rest = live.list.drop(3)
+            androidx.compose.animation.AnimatedVisibility(open && rest.isNotEmpty(), enter = androidx.compose.animation.expandVertically(tween(260, easing = Curves.standard)) + fadeIn(tween(260)), exit = androidx.compose.animation.shrinkVertically(tween(220, easing = Curves.standard)) + fadeOut(tween(160))) {
+                Column { rest.forEach { b -> androidx.compose.runtime.key(b.name + "\u0000" + b.author) { ChatBook(live, b) } } }
+            }
+            if (rest.isNotEmpty()) {
+                val rise = remember { Animatable(0f) }
+                LaunchedEffect(Unit) { rise.animateTo(1f, tween(300, easing = Curves.decel)) }
+                Pressable({ open = !open }, Modifier.fillMaxWidth().graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }, label = if (open) "收起" else "展开其余的书") { pressed ->
+                    val k by animateFloatAsState(if (pressed) .98f else 1f, tween(if (pressed) 70 else 180, easing = Curves.standard), label = "foldK")
+                    val rot by animateFloatAsState(if (open) -90f else 90f, tween(260, easing = Curves.standard), label = "foldRot")
+                    Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = k; scaleY = k }.height(38.dp).clip(RoundedCornerShape(14.dp)).background(veil(if (pressed) .12f else .06f)), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Txt(if (open) "收起" else "还有 ${rest.size} 本", Page.muted, 13.5.sp, maxLines = 1)
+                        Spacer(Modifier.width(4.dp))
+                        SvgIcon(KI.chev, Page.muted, 14.dp, stroke = 2f, modifier = Modifier.graphicsLayer { rotationZ = rot })
+                    }
+                }
+            }
+        }
+        return
+    }
     Pressable({ BookFinder.reopen(q) }, Modifier.widthIn(max = 340.dp).fillMaxWidth().padding(vertical = 4.dp), label = "打开找书") { pressed ->
         val k by animateFloatAsState(if (pressed) .98f else 1f, tween(if (pressed) 70 else 180, easing = Curves.standard), label = "findK")
         Row(
@@ -246,6 +283,26 @@ internal fun FindCard(ref: String) {
                 Txt(q, Page.muted, 13.sp, maxLines = 1)
             }
             SvgIcon(KI.chev, Page.muted, 16.dp, stroke = 2f)
+        }
+    }
+}
+
+/** 聊天里的一本书：封面、书名、作者 · 类型、几个书源；进来时上浮 8dp + 淡入。 */
+@Composable
+private fun ChatBook(live: BookFinder.Live, b: BookStore.Found) {
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { rise.animateTo(1f, tween(300, easing = Curves.decel)) }
+    Pressable({ BookFinder.openFromChat(live, b) }, Modifier.padding(bottom = 6.dp).fillMaxWidth().graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }, label = b.name) { pressed ->
+        val k by animateFloatAsState(if (pressed) .98f else 1f, tween(if (pressed) 70 else 180, easing = Curves.standard), label = "chatBookK")
+        Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = k; scaleY = k }.clip(RoundedCornerShape(16.dp)).background(veil(if (pressed) .12f else .07f)).padding(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CoverBox(b.name, 42.dp, 58.dp, 10)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Txt(b.name, Page.ink, 15.sp, weight = FontWeight.SemiBold, maxLines = 1)
+                Txt(listOfNotNull(b.author.ifBlank { null }, b.kind?.replace(",", " · ")).joinToString(" · "), Page.muted, 13.sp, maxLines = 1)
+            }
+            Spacer(Modifier.width(8.dp))
+            Txt("${b.hits.size} 个书源", Skin.accent, 12.5.sp, maxLines = 1)
         }
     }
 }

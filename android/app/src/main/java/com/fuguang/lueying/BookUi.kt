@@ -59,6 +59,7 @@ import kotlinx.coroutines.launch
  * 书源页是自己登记的一层弹层；导入那层用全 App 共用的 AppSheet，叠在书源页上面。
  */
 
+private val PulseIcon = Ic("M3 12h4l2.5-6 4 12 2.5-6h5")
 private val BookIcon = Ic("M5 4.5h3.5v15H5zM10.5 4.5H14v15h-3.5zM16 5.6l3.3-.9 3.2 14.1-3.3.9z")
 
 /** 下载卡：封面、书名、「作者 · 已下 / 总章」和进度条；下完换成两个导出按钮；停了给「继续」和诊断框。 */
@@ -177,6 +178,13 @@ object BookUi {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt("书源", Page.ink, 20.sp, Modifier.weight(1f), weight = FontWeight.SemiBold)
+                // 测试全部：没用的直接删（BookStore.test）；正在测时点不了
+                Pressable({ tab = 0; BookStore.test(BookStore.rows.map { it.url }) }, enabled = !BookStore.testing && BookStore.rows.isNotEmpty(), label = "测试全部书源") { pressed ->
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(if (pressed) veil(.08f) else Color.Transparent), contentAlignment = Alignment.Center) {
+                        SvgIcon(PulseIcon, Page.ink, 20.dp, stroke = 2f)
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 // 自己搜书：收起这层，全屏打开找书页
                 Pressable({ sheet.close(); BookFinder.manual() }, label = "搜书") { pressed ->
                     Box(Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(if (pressed) veil(.08f) else Color.Transparent), contentAlignment = Alignment.Center) {
@@ -191,8 +199,28 @@ object BookUi {
                 }
             }
             Seg(listOf("已装", "仓库"), tab) { tab = it }
+            TestStrip()
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(200, 40)) togetherWith fadeOut(tween(120)) }, label = "srcTab") { t ->
                 if (t == 0) Installed() else Repos(scope)
+            }
+        }
+    }
+
+    /** 测试进度：「正在测试 14 / 22」「删了 6 个」+ 细进度条；测完停几秒收起。 */
+    @Composable
+    private fun TestStrip() {
+        val s = BookStore
+        LaunchedEffect(s.testing, s.testNote) { if (!s.testing && s.testNote.isNotEmpty()) { delay(6000); s.testNote = "" } }
+        androidx.compose.animation.AnimatedVisibility(s.testing || s.testNote.isNotEmpty(), enter = androidx.compose.animation.expandVertically(tween(260, easing = Curves.standard)) + fadeIn(tween(260)), exit = androidx.compose.animation.shrinkVertically(tween(220, easing = Curves.standard)) + fadeOut(tween(160))) {
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp).fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth()) {
+                    Txt(if (s.testing) "正在测试 ${s.testDone} / ${s.testTotal}" else s.testNote, Page.ink, 13.sp, Modifier.weight(1f), weight = FontWeight.Medium, maxLines = 1)
+                    if (s.testCut > 0) Txt("删了 ${s.testCut} 个", Page.muted, 13.sp, maxLines = 1)
+                }
+                val f by animateFloatAsState(if (!s.testing) 1f else if (s.testTotal == 0) 0f else s.testDone / s.testTotal.toFloat(), tween(240, easing = Curves.standard), label = "testProg")
+                Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(50)).background(veil(.12f))) {
+                    Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(50)).background(Skin.accent))
+                }
             }
         }
     }
@@ -221,8 +249,11 @@ object BookUi {
         LaunchedEffect(lit) { if (lit.isNotEmpty()) { state.scrollToItem(0); delay(1800); BookStore.fresh = emptySet() } }
         LazyColumn(Modifier.fillMaxWidth().heightIn(min = 120.dp), state = state, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp)) {
             // 上次找书源一个都没装上：哪一步卡住的写在这
+            // 测试删掉了哪些、各是什么原因
+            if (BookStore.testDiag.isNotEmpty()) item(key = "testDiag") { Box(Modifier.padding(bottom = 8.dp)) { DiagBox(BookStore.testDiag) } }
             if (BookStore.findDiag.isNotEmpty()) item(key = "diag") { Box(Modifier.padding(bottom = 8.dp)) { DiagBox(BookStore.findDiag) } }
-            itemsIndexed(list, key = { _, r -> r.url }) { i, r -> SrcRow(r, r.url in lit, i) }
+            // 测试删掉的那一行淡出，下面的补上来
+            itemsIndexed(list, key = { _, r -> r.url }) { i, r -> Box(Modifier.animateItem()) { SrcRow(r, r.url in lit, i) } }
         }
     }
 

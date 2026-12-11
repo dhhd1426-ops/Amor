@@ -180,4 +180,16 @@ class BookSourceTest {
         assertEquals("<p>abcd</p>", String(body))
         assertEquals("a=1; path=/", headers.first { it.first == "Set-Cookie" }.second)
     }
+
+    // ───── 6. java.get 的结果能接着取 cookie 和头（和图书那类书源：先拿 PHPSESSID，再拿 token 头）─────
+    @Test
+    fun javaGetResponseHasCookieAndHeader() {
+        BsHttp.fetcher = { r ->
+            if (r.url.endsWith("/page")) BsResp(r.url, "<html>页</html>", 200, mapOf("Set-Cookie" to "PHPSESSID=abc; path=/"), mapOf("PHPSESSID" to "abc"))
+            else BsResp(r.url, "", 200, mapOf("token" to "T-" + r.headers["cookie"]))
+        }
+        val rule = BsRule(BsBook(), html).setContent("<p>x</p>")
+        val js = "var c='PHPSESSID='+java.get('https://a.test/page',{}).cookie('PHPSESSID'); String(java.get('https://a.test/r1.json',{'X-Requested-With':'XMLHttpRequest','cookie':String(c)}).header('token'))"
+        assertEquals("T-PHPSESSID=abc", rule.evalJS(js))
+    }
 }
