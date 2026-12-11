@@ -1,0 +1,30 @@
+name: Publish check APK 594
+
+on:
+  push:
+    branches: [release/check-apk-594]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16544020795/zip" > artifact.zip
+          echo "9802105effb614d16d3f628c92b7e423a95a3c906e037a79ea43d9cae7bcc984  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-594.apk > fuguang-lueying-594.apk
+          test -s fuguang-lueying-594.apk
+          unzip -tq fuguang-lueying-594.apk
+          gh release create app-build-594 fuguang-lueying-594.apk \
+            --target ef8129c93c0b8139dca8fefed8220748ca8007ff --prerelease \
+            --title "浮光掠影 App 第 594 版" \
+            --notes "聊天里边搜边出书卡（前三本，其余折叠）；书源自动测试，没用的直接删；她弹出的网页返回手势先退一页；修和图书第一章取不到。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/48819539808"
