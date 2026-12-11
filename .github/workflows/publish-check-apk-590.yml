@@ -1,0 +1,30 @@
+name: Publish check APK 590
+
+on:
+  push:
+    branches: [release/check-apk-590]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16491341273/zip" > artifact.zip
+          echo "428296bc5d63e4906f53e8c58887ae432c82285810edd145d9a6432c6118bef2  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-590.apk > fuguang-lueying-590.apk
+          test -s fuguang-lueying-590.apk
+          unzip -tq fuguang-lueying-590.apk
+          gh release create app-build-590 fuguang-lueying-590.apk \
+            --target 2fd847c6e02271cb18a95f19684542bbc1ea4706 --prerelease \
+            --title "浮光掠影 App 第 590 版" \
+            --notes "找书下书：聊天里让她搜小说、挑书源、后台下载，下完导出 txt / epub；我的 → 书源：开关、6 份公开合集、粘贴链接或 JSON 导入。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/48722534531"
