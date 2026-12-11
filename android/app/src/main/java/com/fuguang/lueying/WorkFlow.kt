@@ -107,8 +107,8 @@ private fun WorkSlot(id: String?, draft: WorkDraft?, onWork: (String) -> Unit, c
         Box(Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }) { PactCard(id) }
         return
     }
-    if (id != null && (id.startsWith(BookTools.P_BOOK) || id.startsWith(BookTools.P_SRC))) {
-        Box(Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }) { if (id.startsWith(BookTools.P_BOOK)) BookCard(id) else SrcCard(id) }
+    if (id != null && (id.startsWith(BookTools.P_BOOK) || id.startsWith(BookTools.P_SRC) || id.startsWith(BookTools.P_FIND))) {
+        Box(Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }) { if (id.startsWith(BookTools.P_BOOK)) BookCard(id) else if (id.startsWith(BookTools.P_SRC)) SrcCard(id) else FindCard(id) }
         return
     }
     if (id != null && id.startsWith(WbTools.PREFIX)) {

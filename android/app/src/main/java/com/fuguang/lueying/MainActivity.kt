@@ -114,6 +114,8 @@ class MainActivity : ComponentActivity() {
                         else controller.show(WindowInsetsCompat.Type.systemBars())
                     },
                 )
+                // 找书页（BookFinder.kt）：她搜完半屏弹出来的那层，在弹层下面
+                BookFinderLayer()
                 // 所有底部弹层画在整屏这一层：遮罩铺满，弹层贴屏幕两边和底边
                 SheetLayerHost()
             }

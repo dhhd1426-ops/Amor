@@ -219,7 +219,7 @@ object BookStore {
      * 每个书源最多等 15 秒，整体最多 40 秒。已经有 [ENOUGH] 个书源搜到书名对得上的就提前收（下载只挑目录最全的一个，够比了）。
      * 结果按书名 + 作者合并。
      */
-    suspend fun search(key: String, author: String?, onProgress: (done: Int, total: Int, hit: Int) -> Unit): Searched {
+    suspend fun search(key: String, author: String?, onFound: ((List<Found>) -> Unit)? = null, onProgress: (done: Int, total: Int, hit: Int) -> Unit): Searched {
         load()
         val list = enabled().filter { it.searchUrl != null && it.bookSourceType == 0 }
         if (list.isEmpty()) return Searched(emptyList(), 0, 0, 0, false)
@@ -245,6 +245,8 @@ object BookStore {
                                     r.forEach { b -> all.add(Hit(s, b)) }
                                     if (r.any { norm(it.name) == k && (a.isEmpty() || norm(it.author).contains(a) || a.contains(norm(it.author))) }) exact++
                                     onProgress(done, list.size, hit)
+                                    // 找书页：有新结果就把合并好的一份递过去，结果一本本进来
+                                    if (r.isNotEmpty() && onFound != null) onFound(merge(all.toList(), k, a))
                                     exact >= ENOUGH
                                 }
                                 if (stop) { early = true; group.cancel(EnoughException()) }
@@ -254,14 +256,29 @@ object BookStore {
                 }
             } catch (e: java.util.concurrent.CancellationException) { if (!early) throw e }
         }
-        val found = lock.withLock { all.toList() }
-            .filter { a.isEmpty() || norm(it.book.author).contains(a) || a.contains(norm(it.book.author)) }
-            .groupBy { norm(it.book.name) + "\u0000" + norm(it.book.author) }
-            .values.map { hs -> Found(hs[0].book.name, hs[0].book.author, hs.distinctBy { it.src.bookSourceUrl }) }
-            .sortedWith(compareByDescending<Found> { norm(it.name) == k }.thenByDescending { norm(it.name).contains(k) }.thenByDescending { it.hits.size })
-            .take(10)
+        val found = merge(lock.withLock { all.toList() }, k, a)
         return Searched(found, list.size, lock.withLock { done }, n, early)
     }
+
+    private fun merge(all: List<Hit>, k: String, a: String): List<Found> = all
+        .filter { a.isEmpty() || norm(it.book.author).contains(a) || a.contains(norm(it.book.author)) }
+        .groupBy { norm(it.book.name) + "\u0000" + norm(it.book.author) }
+        .values.map { hs -> Found(hs[0].book.name, hs[0].book.author, hs.distinctBy { it.src.bookSourceUrl }) }
+        .sortedWith(compareByDescending<Found> { norm(it.name) == k }.thenByDescending { norm(it.name).contains(k) }.thenByDescending { it.hits.size })
+        .take(10)
+
+    /** 找书页的详情：这个书源上这本书的详情和目录（45 秒拿不到算失败，原因抛出去）。 */
+    suspend fun tocOf(h: Hit): Pick = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(45_000) { runInterruptible { BsWeb.info(h.src, h.book); Pick(h.src, h.book, BsWeb.toc(h.src, h.book)) } } ?: throw IllegalStateException("45 秒没拿到目录")
+    }
+
+    /** 找书页在线看：取一章正文（30 秒）。 */
+    suspend fun chapterText(p: Pick, c: BsChapter): String = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(30_000) { runInterruptible { BsWeb.content(p.src, p.book, c, p.toc.getOrNull(c.index + 1)?.url) } } ?: throw IllegalStateException("30 秒没拿到正文")
+    }
+
+    /** 这本书在这个书源上是不是已经在下 / 下过。 */
+    fun dlOf(p: Pick): Dl? = books.values.firstOrNull { it.origin == p.src.bookSourceUrl && it.book.bookUrl == p.book.bookUrl }
 
     private const val ENOUGH = 5
     /** 搜够了：拿它把还在搜的一组一起取消（不是出错）。 */

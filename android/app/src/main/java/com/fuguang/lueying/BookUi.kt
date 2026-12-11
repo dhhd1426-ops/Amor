@@ -177,6 +177,13 @@ object BookUi {
         Column(Modifier.fillMaxWidth().heightIn(max = 760.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt("书源", Page.ink, 20.sp, Modifier.weight(1f), weight = FontWeight.SemiBold)
+                // 自己搜书：收起这层，全屏打开找书页
+                Pressable({ sheet.close(); BookFinder.manual() }, label = "搜书") { pressed ->
+                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(if (pressed) veil(.08f) else Color.Transparent), contentAlignment = Alignment.Center) {
+                        SvgIcon(FinderIc.search, Page.ink, 20.dp, stroke = 2f)
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 Pressable({ openImport() }, label = "导入书源") { pressed ->
                     Box(Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(if (pressed) veil(.08f) else Color.Transparent), contentAlignment = Alignment.Center) {
                         SvgIcon(KI.plus, Page.ink, 22.dp, stroke = 2f)
