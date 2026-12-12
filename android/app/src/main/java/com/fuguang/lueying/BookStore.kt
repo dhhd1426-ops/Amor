@@ -12,12 +12,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -42,6 +44,16 @@ import java.util.zip.ZipOutputStream
  * - 书一本一个文件夹 files/books/<id>/：meta.json、toc.json、c/<章号>.txt，断了能接着下；
  * - 导出 txt / epub 存到 下载/浮光掠影。
  */
+/**
+ * 书源那边会卡住线程的一步（连接、读网页）：外面一取消（点了停止、超时）就把连接掐断，不等它自己超时。
+ * 光靠 runInterruptible 打断线程不够：卡在 socket 上的读写不认打断。
+ */
+private suspend fun <T> held(block: () -> T): T = coroutineScope {
+    val ab = BsAbort()
+    val watch = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { ab.kill() } }
+    try { runInterruptible { BsAbort.now.set(ab); try { block() } finally { BsAbort.now.set(null) } } } finally { watch.cancel() }
+}
+
 object BookStore {
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,7 +68,7 @@ object BookStore {
     // ───────── 书源 ─────────
 
     /** 书源页上的一行：只放界面要的几样；整份 JSON 在 [srcs] 里。 */
-    class Row(val url: String, val name: String, val host: String, on: Boolean) { var on by mutableStateOf(on) }
+    class Row(val url: String, val name: String, val host: String, val group: String, on: Boolean) { var on by mutableStateOf(on) }
 
     val rows = mutableStateListOf<Row>()
     private val srcs = LinkedHashMap<String, BsSource>()
@@ -77,7 +89,7 @@ object BookStore {
             if (seeding && list.none { it.bookSourceUrl == BsFanqie.URL }) list = listOf(BsSource(BsFanqie.json())) + list
             withContext(Dispatchers.Main) {
                 srcs.clear(); rows.clear()
-                list.forEach { s -> srcs[s.bookSourceUrl] = s; rows.add(Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), s.json.optBoolean("enabled", true))) }
+                list.forEach { s -> srcs[s.bookSourceUrl] = s; rows.add(Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), group(s), s.json.optBoolean("enabled", true))) }
                 loaded = true
             }
             if (seeding) { saveSources(); seed.writeText("1") }
@@ -85,6 +97,8 @@ object BookStore {
     }
 
     private fun host(u: String) = runCatching { java.net.URL(u.substringBefore("#").substringBefore(",{")).host.removePrefix("www.") }.getOrDefault(u).take(40)
+
+    private fun group(s: BsSource) = if (s.bookSourceUrl == BsFanqie.URL) "内置" else s.groupName
 
     private suspend fun saveSources() {
         // 先在主线程把当前这一份抄下来（测试书源时会一边删一边存），再去写盘
@@ -110,6 +124,33 @@ object BookStore {
         scope.launch { saveSources() }
     }
 
+    /** 多选里的「启用」「停用」，和组头上的整组开关。 */
+    fun setOn(urls: Collection<String>, on: Boolean) {
+        val set = urls.toSet()
+        rows.forEach { if (it.url in set) it.on = on }
+        scope.launch { saveSources() }
+    }
+
+    /** 批量删掉的那些：原来排第几、哪一行、整份书源，「撤销」时照原位放回去。 */
+    class Cut(val at: List<Triple<Int, Row, BsSource>>)
+
+    fun removeAll(urls: Collection<String>): Cut {
+        val set = urls.toSet()
+        val at = rows.withIndex().filter { it.value.url in set }.mapNotNull { v -> srcs[v.value.url]?.let { Triple(v.index, v.value, it) } }
+        rows.removeAll { it.url in set }
+        set.forEach { srcs.remove(it); BsJs.forget(it) }
+        scope.launch { saveSources() }
+        return Cut(at)
+    }
+
+    fun restore(c: Cut) {
+        c.at.forEach { (i, r, s) -> if (!srcs.containsKey(r.url)) { srcs[r.url] = s; rows.add(i.coerceAtMost(rows.size), r) } }
+        scope.launch { saveSources() }
+    }
+
+    /** 能搜书的那些（开着的文字书源）；only 写了就只留名字或网址里带这些字的。 */
+    fun pick(only: List<String>): List<BsSource> = bsPick(enabled().filter { it.searchUrl != null && it.bookSourceType == 0 }, only)
+
     /** 读一段书源：JSON 数组、单个对象，或者合集网页里包着的那种（{"bookSourceList":[…]}）。 */
     fun parse(text: String): List<JSONObject> {
         val t = text.trim().removePrefix("﻿")
@@ -134,7 +175,7 @@ object BookStore {
                 srcs[s.bookSourceUrl] = s
                 BsJs.forget(s.bookSourceUrl)
                 if (had) rows.removeAll { it.url == s.bookSourceUrl }
-                rows.add(0, Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), true))
+                rows.add(0, Row(s.bookSourceUrl, s.bookSourceName, host(s.bookSourceUrl), group(s), true))
                 urls.add(s.bookSourceUrl)
             }
             fresh = urls.toSet()
@@ -199,7 +240,7 @@ object BookStore {
                     launch {
                         val why = try {
                             if (src.searchUrl == null || src.bookSourceType != 0) null   // 不是文字搜索类的（发现页、有声、漫画）：测不了，留着
-                            else withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { runInterruptible { check(src) } }.getOrElse { "出错：" + brief(it) } } ?: "30 秒没走完：" }.ifEmpty { null }
+                            else withContext(Dispatchers.IO) { withTimeoutOrNull(30_000) { runCatching { held { check(src) } }.getOrElse { "出错：" + brief(it) } } ?: "30 秒没走完：" }.ifEmpty { null }
                         } finally { gate.release() }
                         if (why != null) {
                             rows.removeAll { it.url == url }; srcs.remove(url); BsJs.forget(url)
@@ -299,9 +340,9 @@ object BookStore {
      * 每个书源最多等 15 秒，整体最多 40 秒。已经有 [ENOUGH] 个书源搜到书名对得上的就提前收（下载只挑目录最全的一个，够比了）。
      * 结果按书名 + 作者合并。
      */
-    suspend fun search(key: String, author: String?, onFound: ((List<Found>) -> Unit)? = null, onProgress: (done: Int, total: Int, hit: Int) -> Unit): Searched {
+    suspend fun search(key: String, author: String?, onFound: ((List<Found>) -> Unit)? = null, only: List<String> = emptyList(), onProgress: (done: Int, total: Int, hit: Int) -> Unit): Searched {
         load()
-        val list = enabled().filter { it.searchUrl != null && it.bookSourceType == 0 }
+        val list = pick(only)
         if (list.isEmpty()) return Searched(emptyList(), 0, 0, 0, false)
         val n = threadsFor(list.size)
         val gate = Semaphore(n)
@@ -318,7 +359,7 @@ object BookStore {
                     list.forEach { s ->
                         launch(Dispatchers.IO) {
                             gate.withPermit {
-                                val r = withTimeoutOrNull(15_000) { runCatching { runInterruptible { BsWeb.search(s, key) } }.getOrNull() }.orEmpty()
+                                val r = withTimeoutOrNull(15_000) { runCatching { held { BsWeb.search(s, key) } }.getOrNull() }.orEmpty()
                                 val stop = lock.withLock {
                                     done++
                                     if (r.isNotEmpty()) hit++
@@ -349,12 +390,12 @@ object BookStore {
 
     /** 找书页的详情：这个书源上这本书的详情和目录（45 秒拿不到算失败，原因抛出去）。 */
     suspend fun tocOf(h: Hit): Pick = withContext(Dispatchers.IO) {
-        withTimeoutOrNull(45_000) { runInterruptible { BsWeb.info(h.src, h.book); Pick(h.src, h.book, BsWeb.toc(h.src, h.book)) } } ?: throw IllegalStateException("45 秒没拿到目录")
+        withTimeoutOrNull(45_000) { held { BsWeb.info(h.src, h.book); Pick(h.src, h.book, BsWeb.toc(h.src, h.book)) } } ?: throw IllegalStateException("45 秒没拿到目录")
     }
 
     /** 找书页在线看：取一章正文（30 秒）。 */
     suspend fun chapterText(p: Pick, c: BsChapter): String = withContext(Dispatchers.IO) {
-        withTimeoutOrNull(30_000) { runInterruptible { BsWeb.content(p.src, p.book, c, p.toc.getOrNull(c.index + 1)?.url) } } ?: throw IllegalStateException("30 秒没拿到正文")
+        withTimeoutOrNull(30_000) { held { BsWeb.content(p.src, p.book, c, p.toc.getOrNull(c.index + 1)?.url) } } ?: throw IllegalStateException("30 秒没拿到正文")
     }
 
     /** 这本书在这个书源上是不是已经在下 / 下过。 */
@@ -449,7 +490,7 @@ object BookStore {
             async(Dispatchers.IO) {
                 withTimeoutOrNull(45_000) {
                     runCatching {
-                        runInterruptible {
+                        held {
                             val b = h.book
                             BsWeb.info(h.src, b)
                             Pick(h.src, b, BsWeb.toc(h.src, b))
@@ -466,7 +507,7 @@ object BookStore {
             say("试读第一章 · ${p.src.bookSourceName}")
             val first = p.toc.firstOrNull { !it.isVolume } ?: continue
             val next = p.toc.getOrNull(first.index + 1)?.url
-            val text = withTimeoutOrNull(30_000) { runCatching { runInterruptible { BsWeb.content(p.src, p.book, first, next) } }.onFailure { why.add("${p.src.bookSourceName}：正文出错 " + brief(it)) }.getOrNull() }
+            val text = withTimeoutOrNull(30_000) { runCatching { held { BsWeb.content(p.src, p.book, first, next) } }.onFailure { why.add("${p.src.bookSourceName}：正文出错 " + brief(it)) }.getOrNull() }
             if (text != null && readable(text)) { say("试读第一章 · ${p.src.bookSourceName} 正文完整"); return@coroutineScope p }
             if (text != null) why.add("${p.src.bookSourceName}：正文不像样 " + text.filterNot { it.isWhitespace() }.take(60))
         }
@@ -528,7 +569,7 @@ object BookStore {
                             var text: String? = null
                             for (attempt in 0 until 3) {
                                 text = withTimeoutOrNull(40_000) {
-                                    runCatching { runInterruptible { BsWeb.content(src, d.book, c, next) } }.onFailure { lastErr = it.message ?: it.javaClass.simpleName }.getOrNull()
+                                    runCatching { held { BsWeb.content(src, d.book, c, next) } }.onFailure { lastErr = it.message ?: it.javaClass.simpleName }.getOrNull()
                                 }
                                 if (text != null) break
                             }
@@ -652,7 +693,7 @@ object BookStore {
                 async(Dispatchers.IO) {
                     gate.withPermit {
                         val s = BsSource(o)
-                        val why = withTimeoutOrNull(30_000) { runCatching { runInterruptible { works(s, probe) } }.getOrElse { "出错：" + brief(it) } } ?: "30 秒没走完"
+                        val why = withTimeoutOrNull(30_000) { runCatching { held { works(s, probe) } }.getOrElse { "出错：" + brief(it) } } ?: "30 秒没走完"
                         if (why == null) ok.add(o) else bad.add(s.bookSourceName to why)
                         val n = tested.incrementAndGet()
                         say("逐个试搜 $probe · ${cands.size} 个里试了 $n 个，${ok.size} 个能用")

@@ -27,10 +27,11 @@ object BookTools {
     val specs = listOf(
         ToolSpec(
             SEARCH,
-            "用他装着的所有书源搜一本小说（网文、出版书都行），按书名 + 作者合并，给出每本有几个书源、最新章节、简介。下之前先搜。",
+            "用他开着的书源搜一本小说（默认全部一起搜，sources 写了就只搜点名的那几个）（网文、出版书都行），按书名 + 作者合并，给出每本有几个书源、最新章节、简介。下之前先搜。",
             JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("name", str("书名，可以只写一部分"))
                 .put("author", str("作者，知道就写，用来排除同名的书"))
+                .put("sources", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "只搜这几个书源：写书源名字里的字，比如「番茄」「起点」。他点名只用哪个书源、别用哪些以外的，就写上；不写就搜所有开着的"))
                 .put("threads", JSONObject().put("type", "integer").put("description", "同时搜几个书源，1 到 64，默认 8。他说到并发、线程、搜快一点 / 慢一点、别太猛，或者你自己看书源很多（几百个以上）8 个搜不过来、网站老是拒绝要放慢，就写上；写了会记住，之后都用这个数"))).put("required", JSONArray().put("name")),
         ),
         ToolSpec(
@@ -52,6 +53,7 @@ object BookTools {
     fun system(call: String): String =
         "你能替${call}找小说、下到他手机上（用的是 Legado「阅读」格式的书源，他装了 ${BookStore.count()} 个，开着 ${BookStore.onCount()} 个）。" +
             "搜书是并发的：现在同时搜 ${BookStore.threads} 个书源（默认 8），每个书源最多等 15 秒、整体 40 秒，有 5 个书源搜到就提前收。他提到并发、线程、快慢，你听懂了就在 $SEARCH 里写 threads 改，不用他说具体数字；他没说，你也可以自己看情况调（书源很多搜不完就调高，网站老拒绝就调低），调了跟他说一句。" +
+            "他点名只用某个书源（「只用番茄搜」）：在 $SEARCH 的 sources 里写上那个名字，这次就只搜它，之后 $DOWNLOAD 也只从它下；没有对得上的书源会告诉你开着的有哪些，照实跟他说。" +
             "他要找哪本书：先 $SEARCH，搜到的书会一本本显示在聊天里，他可以自己点开看、下载。他明说了要下下来、书名和作者又对得上，你就直接 $DOWNLOAD；他只是找找看、或者同名不同作者分不清，就说一句搜到了哪几本让他挑，不要替他下，也不要把书名再列一遍。" +
             "下载会自己挑书源、在后台接着下，聊天里有张卡，你不用念章节，说一句从哪个书源下、多少章就行。" +
             "一个书源都没有、搜不到、或者挑不出能用的，用 $FIND 找新书源（可以先上网查书源合集的链接传给它），找好了再搜一次。" +
@@ -70,7 +72,11 @@ object BookTools {
         val name = a.optString("name").trim().trim('《', '》')
         if (name.isEmpty()) return ToolOut("没写书名", failed = true)
         BookStore.load()
-        val on = BookStore.enabled().count { it.searchUrl != null && it.bookSourceType == 0 }
+        // sources：模型有时直接写成一个字符串，也认
+        val only = a.optJSONArray("sources")?.let { arr -> (0 until arr.length()).map { arr.optString(it).trim() } }.orEmpty().ifEmpty { listOfNotNull((a.opt("sources") as? String)?.trim()) }.filter { it.isNotEmpty() }
+        val pool = BookStore.pick(only)
+        val on = pool.size
+        if (on == 0 && only.isNotEmpty()) return ToolOut(JSONObject().put("result", "开着的书源里没有名字带「${only.joinToString("、")}」的").put("open", JSONArray(BookStore.pick(emptyList()).take(40).map { it.bookSourceName })).put("next", "照 open 里的名字再写一次 sources；要的那个不在里面，就是没装或者关着，让他在「我的 › 书源」里打开").toString())
         if (on == 0) return ToolOut(JSONObject().put("result", "一个能搜书的书源都没开").put("next", "用 $FIND 找书源").toString())
         if (a.has("threads")) withContext(Dispatchers.Main) { BookStore.useThreads(a.optInt("threads", 0)) }
         say("$name · $on 个书源")
@@ -78,9 +84,9 @@ object BookTools {
         val live = withContext(Dispatchers.Main) { BookFinder.liveBegin(name) }
         onCard(P_FIND + name)
         val main = android.os.Handler(android.os.Looper.getMainLooper())
-        val res = BookStore.search(name, a.optString("author").trim().ifEmpty { null }, { list -> main.post { if (live.searching) BookFinder.liveUpdate(live, list) } }) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
+        val res = BookStore.search(name, a.optString("author").trim().ifEmpty { null }, { list -> main.post { if (live.searching) BookFinder.liveUpdate(live, list) } }, only) { done, total, hit -> say("$name · $total 个书源，搜完 $done 个，$hit 个有结果") }
         val found = res.found
-        val how = "同时 ${res.threads} 个" + "，${res.total} 个书源搜了 ${res.done} 个" + if (res.early) "，够 5 个书源有这本就收了" else ""
+        val how = "同时 ${res.threads} 个" + "，${res.total} 个书源搜了 ${res.done} 个" + (if (res.early) "，够 5 个书源有这本就收了" else "") + if (only.isNotEmpty()) "；只搜了：" + pool.take(8).joinToString("、") { it.bookSourceName } else ""
         last = found
         synchronized(said) { said[SEARCH + name] = "搜了《${name.take(14)}》· ${found.sumOf { it.hits.size }} 个结果" }
         withContext(Dispatchers.Main) { BookFinder.liveEnd(live, found, res.total) }

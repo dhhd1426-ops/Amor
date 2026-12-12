@@ -43,6 +43,8 @@ class BsSource(val json: JSONObject) {
     val bookSourceUrl: String = json.optString("bookSourceUrl").trim()
     val bookSourceName: String = json.optString("bookSourceName").trim().ifEmpty { bookSourceUrl }
     val bookSourceGroup: String = json.optString("bookSourceGroup").trim()
+    /** 书源页按它折叠：Legado 的分组可以写好几个（逗号、分号隔开），取第一个；没写的归「未分组」。 */
+    val groupName: String get() = bookSourceGroup.split(',', '，', ';', '；').firstOrNull { it.isNotBlank() }?.trim() ?: "未分组"
     val bookSourceType: Int = json.optInt("bookSourceType", 0)
     val searchUrl: String? = str(json, "searchUrl")
     val header: String? = str(json, "header")
@@ -210,6 +212,31 @@ object BsCache {
 }
 
 /** 联网：HttpURLConnection（Downloads.kt 也是它），自己处理 gzip、编码、cookie、跳转。 */
+/** 他点名「只用番茄」这种：名字或网址里带其中一个词的留下（不分大小写）；没写词就全留。 */
+fun bsPick(list: List<BsSource>, only: List<String>): List<BsSource> {
+    val keys = only.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    if (keys.isEmpty()) return list
+    return list.filter { s -> keys.any { k -> s.bookSourceName.lowercase().contains(k) || s.bookSourceUrl.lowercase().contains(k) } }
+}
+
+/**
+ * 正在走的那次请求挂在这上面：外面一取消（点了停止、超时），kill() 把连接掐断，
+ * 卡在连接 / 读取上的线程马上抛异常出来，不等它自己的 15 / 20 秒（OkHttp `Call.cancel()` 的路子）。
+ */
+class BsAbort {
+    @Volatile private var closer: (() -> Unit)? = null
+    @Volatile var dead = false
+        private set
+    fun hold(c: () -> Unit) { closer = c; if (dead) runCatching(c) }
+    fun drop() { closer = null }
+    fun kill() { dead = true; closer?.let { runCatching(it) } }
+    companion object {
+        /** 这条线程现在替谁干活（BookStore.held 进来时放上，出去时拿走）。 */
+        val now = ThreadLocal<BsAbort?>()
+        fun check() { if (now.get()?.dead == true) throw java.io.InterruptedIOException("已取消") }
+    }
+}
+
 object BsHttp {
     const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
@@ -251,8 +278,11 @@ object BsHttp {
     }
 
     private fun secure(url: String, method: String, headers: Map<String, String>, body: ByteArray?): Raw {
+        BsAbort.check()
         val c = URL(url).openConnection() as HttpURLConnection
+        val ab = BsAbort.now.get()
         try {
+            ab?.hold { c.disconnect() }
             c.instanceFollowRedirects = false
             c.connectTimeout = 15_000
             c.readTimeout = 20_000
@@ -263,6 +293,7 @@ object BsHttp {
             val data = (if (code >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
             return Raw(code, c.headerFields.entries.filter { it.key != null }.flatMap { e -> e.value.map { v -> e.key to v } }, data)
         } finally {
+            ab?.drop()
             c.disconnect()
         }
     }
@@ -273,7 +304,10 @@ object BsHttp {
      */
     private fun plain(url: String, method: String, headers: Map<String, String>, body: ByteArray?): Raw {
         val u = URL(url)
+        BsAbort.check()
+        val ab = BsAbort.now.get()
         java.net.Socket().use { sock ->
+            ab?.hold { sock.close() }
             sock.connect(java.net.InetSocketAddress(u.host, if (u.port > 0) u.port else 80), 15_000)
             sock.soTimeout = 20_000
             val path = (u.path.ifEmpty { "/" }) + (u.query?.let { "?$it" } ?: "")

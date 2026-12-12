@@ -192,4 +192,40 @@ class BookSourceTest {
         val js = "var c='PHPSESSID='+java.get('https://a.test/page',{}).cookie('PHPSESSID'); String(java.get('https://a.test/r1.json',{'X-Requested-With':'XMLHttpRequest','cookie':String(c)}).header('token'))"
         assertEquals("T-PHPSESSID=abc", rule.evalJS(js))
     }
+
+    // ───── 他点名「只用番茄」：只搜名字对得上的书源 ─────
+    private fun named(n: String, url: String, group: String = "") = BsSource(JSONObject().put("bookSourceName", n).put("bookSourceUrl", url).put("bookSourceGroup", group))
+
+    @Test fun namingASourceSearchesOnlyThatOne() {
+        val all = listOf(named("番茄小说", "https://fanqienovel.com#amor"), named("笔趣阁", "https://biquge.test"), named("起点中文网", "https://m.qidian.com"))
+        assertEquals(listOf("番茄小说"), bsPick(all, listOf("番茄")).map { it.bookSourceName })
+        // 写网址里的字也认，不分大小写；写了几个就是这几个
+        assertEquals(listOf("笔趣阁", "起点中文网"), bsPick(all, listOf("BIQUGE", "起点")).map { it.bookSourceName })
+        // 没点名：全部；点了名却一个都对不上：一个都不搜（不能悄悄退回全部）
+        assertEquals(3, bsPick(all, emptyList()).size)
+        assertEquals(3, bsPick(all, listOf(" ")).size)
+        assertTrue(bsPick(all, listOf("晋江")).isEmpty())
+    }
+
+    // ───── 书源页按分组折叠 ─────
+    @Test fun sourcesFoldByTheirFirstGroup() {
+        assertEquals("男频", named("a", "https://a.test", "男频,精品").groupName)
+        assertEquals("女频", named("a", "https://a.test", " ；女频").groupName)
+        assertEquals("未分组", named("a", "https://a.test").groupName)
+    }
+
+    // ───── 点了停止：卡着的请求马上断，不等超时 ─────
+    @Test fun stoppingCutsTheRequestInFlight() {
+        val ab = BsAbort()
+        var closed = 0
+        ab.hold { closed++ }
+        ab.kill()
+        assertEquals(1, closed)
+        // 已经停了，后面再发起的请求一上来就断
+        ab.hold { closed++ }
+        assertEquals(2, closed)
+        BsAbort.now.set(ab)
+        try { BsAbort.check(); fail("停了以后不该再发请求") } catch (e: java.io.InterruptedIOException) { } finally { BsAbort.now.set(null) }
+        BsAbort.check()
+    }
 }
