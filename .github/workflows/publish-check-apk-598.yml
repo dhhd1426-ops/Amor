@@ -1,0 +1,30 @@
+name: Publish check APK 598
+
+on:
+  push:
+    branches: [release/check-apk-598]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17012652916/zip" > artifact.zip
+          echo "3950711984b8f965a48a7d8b685200716d76129f98cc3e13809215c210f92e5d  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-598.apk > fuguang-lueying-598.apk
+          test -s fuguang-lueying-598.apk
+          unzip -tq fuguang-lueying-598.apk
+          gh release create app-build-598 fuguang-lueying-598.apk \
+            --target a3acfc33b02f9f9ad36247348d72baa1cfa45484 --prerelease \
+            --title "浮光掠影 App 第 598 版" \
+            --notes "沿用 check 分支通过编译的 APK。新版外壳第三包：「我的」第 1 级改成整页分组，用量行换成小圈，用量页换底和卡色，定时任务只留侧栏入口。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/49824743374"
