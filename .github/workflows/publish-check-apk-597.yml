@@ -1,0 +1,30 @@
+name: Publish check APK 597
+
+on:
+  push:
+    branches: [release/check-apk-597]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16999931533/zip" > artifact.zip
+          echo "004ca51a51a0fd8d419174e9f6d781819138096263e56e771efe3abbf45cb358  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-597.apk > fuguang-lueying-597.apk
+          test -s fuguang-lueying-597.apk
+          unzip -tq fuguang-lueying-597.apk
+          gh release create app-build-597 fuguang-lueying-597.apk \
+            --target 4f71303c72e61d8405a46ec86bb6d76fadb81651 --prerelease \
+            --title "浮光掠影 App 第 597 版" \
+            --notes "沿用 check 分支通过编译的 APK。新版外壳第二包：侧栏新布局（已置顶可收起、更多、底下齿轮 / 搜索 / 新对话），侧栏搜索铺满整屏带筛选，顶栏搜索，项目置顶和排序。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/49797232374"
