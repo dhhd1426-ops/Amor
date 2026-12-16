@@ -473,7 +473,7 @@ internal fun ShellSortMenu() {
 /* ---------- 底部标签栏 ---------- */
 
 private const val CELL = 78f
-private val POP_MS = intArrayOf(360, 340, 320, 360)
+private val POP_MS = intArrayOf(360, 340, 320, 420)
 
 /** 原型里的 Sp：一根有阻尼的弹簧，单位 dp。 */
 private class Sp(var x: Float, private val zeta: Float, var k: Float) {
@@ -755,7 +755,7 @@ private inline fun DrawScope.tabLayer(block: DrawScope.() -> Unit) {
 
 /**
  * 一个图标：f = 0 线框、1 实心；t = 它自己那个动作走到哪了（1 = 停着）。
- * 对话歪 8°、项目两条横线压到盒盖再弹回、沙箱括号撑开、作品两张卡多张开 6°。
+ * 对话歪 8°、项目两条横线压到盒盖再弹回、沙箱括号撑开、作品两张卡向两边错开再收拢。
  */
 private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: Boolean, held: Float, off: Color, ink: Color, hole: Color) {
     val o = 1f - f
@@ -794,7 +794,8 @@ private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: 
             translate(dx(-1f), 0f) { drawPath(p.chevR, c, style = st) }
         }
         else -> {
-            fun fan(d: Float) = keys(t, Kf(0f, 0f, dec), Kf(.32f, d, std), Kf(.74f, -d * .18f, std), Kf(1f, 0f))
+            // 两张卡向两边错开再收拢：各转 13°、往外移 3 个单位左右，回来时过头两成（原型里从 6° 放大的，6° 在手机上看不出来）
+            val k = keys(t, Kf(0f, 0f, dec), Kf(.32f, 1f, std), Kf(.74f, -.2f, std), Kf(1f, 0f))
             val fp = Offset(21.3f, 34.5f)
             val bp = Offset(39.5f, 25.2f)
             val fAt = Offset(10.05f, 19f)
@@ -802,22 +803,22 @@ private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: 
             val bAt = Offset(28f, 9.2f)
             val bSz = Size(23f, 32f)
             val r = CornerRadius(5f)
-            val fr = -5.5f + fan(-6f)
-            val br = 5.5f + fan(6f)
+            fun front(block: DrawScope.() -> Unit) = translate(-3f * k, 2f * k) { rotate(-5.5f - 13f * k, fp, block) }
+            fun back(block: DrawScope.() -> Unit) = translate(3.5f * k, -2.5f * k) { rotate(5.5f + 13f * k, bp, block) }
             // 后面那张被前面那张挡住的部分挖掉：线框时贴着挖，实心时四周多留一圈缝
-            fun cut(w: Float) = rotate(fr, fp) {
+            fun cut(w: Float) = front {
                 drawRoundRect(Color.Black, fAt, fSz, r, blendMode = BlendMode.Clear)
                 drawRoundRect(Color.Black, fAt, fSz, r, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Clear)
             }
             if (o > 0f) tabLayer {
-                rotate(br, bp) { drawRoundRect(off.a(o), bAt, bSz, r, style = TabStroke) }
+                back { drawRoundRect(off.a(o), bAt, bSz, r, style = TabStroke) }
                 cut(3.4f)
             }
             if (f > 0f) tabLayer {
-                rotate(br, bp) { drawRoundRect(ink.a(f), bAt, bSz, r); drawRoundRect(ink.a(f), bAt, bSz, r, style = TabStroke) }
+                back { drawRoundRect(ink.a(f), bAt, bSz, r); drawRoundRect(ink.a(f), bAt, bSz, r, style = TabStroke) }
                 cut(9.6f)
             }
-            rotate(fr, fp) {
+            front {
                 if (o > 0f) drawRoundRect(off.a(o), fAt, fSz, r, style = TabStroke)
                 if (f > 0f) { drawRoundRect(ink.a(f), fAt, fSz, r); drawRoundRect(ink.a(f), fAt, fSz, r, style = TabStroke) }
             }
