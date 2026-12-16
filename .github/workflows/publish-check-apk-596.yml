@@ -1,0 +1,30 @@
+name: Publish check APK 596
+
+on:
+  push:
+    branches: [release/check-apk-596]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/16997579924/zip" > artifact.zip
+          echo "fa1db8d301b9cd3e360ec31d1cc784feb52a3a5879c34c263d044f0a6d968cb3  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-596.apk > fuguang-lueying-596.apk
+          test -s fuguang-lueying-596.apk
+          unzip -tq fuguang-lueying-596.apk
+          gh release create app-build-596 fuguang-lueying-596.apk \
+            --target 8ea54e82d00362c1c8a019fcede685d982b188ec --prerelease \
+            --title "浮光掠影 App 第 596 版" \
+            --notes "沿用 check 分支通过编译的 APK。新版外壳第一包：顶栏、内容卡、底部四格标签栏（对话 / 项目 / 沙箱 / 作品，图标动效、按住横滑）；项目、沙箱、作品嵌进标签页。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/49794063581"
