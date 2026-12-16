@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -936,13 +937,18 @@ fun ChatPage(
     var flyHost by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     // 底部标签（Shell.kt）：在项目 / 沙箱 / 作品页按返回，回到对话；换到别的页时收键盘
     androidx.activity.compose.BackHandler(enabled = Shell.tab != Shell.CHAT) { Shell.tab = Shell.CHAT }
+    // 顶栏的搜索开着：返回先收搜索
+    androidx.activity.compose.BackHandler(enabled = Shell.search) { Shell.search = false }
     val focusOwner = androidx.compose.ui.platform.LocalFocusManager.current
     val softKeys = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Shell.tab) { if (Shell.tab != Shell.CHAT) { focusOwner.clearFocus(); softKeys?.hide() } }
-    val tabA by animateFloatAsState(if (Shell.tab == Shell.CHAT) 1f else 0f, if (Shell.tab == Shell.CHAT) tween(200, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "tabA")
+    val tabA by animateFloatAsState(if (Shell.chatShown) 1f else 0f, if (Shell.chatShown) tween(200, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "tabA")
     val scrubA by animateFloatAsState(if (Shell.scrub) .12f else 1f, tween(200, easing = Curves.standard), label = "scrubA")
     androidx.activity.compose.BackHandler(enabled = menu && !dressing) { menu = false }
     LaunchedEffect(Projects.chatTick) { if (Projects.chatTick > 0) menu = false }
+    // 侧栏收起：铺满整屏的「全部对话 / 搜索」跟着收回；它开着时侧栏放宽到整屏（soft 弹簧，和侧栏开合同一条）
+    LaunchedEffect(menu) { if (!menu) SideAll.open = false }
+    val sideWide by animateFloatAsState(if (menu && SideAll.open) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = .894f, stiffness = 180f), label = "sideWide")
     LaunchedEffect(dressing) { if (dressing) menu = false }
     // 侧栏跟手拖（原型 18wFrtuDFDTLLPcaZ6eVHz）：拖动中的位置放 menuDrag，松手交回 menuA，用 soft 弹簧（k180 c24）接着手指的速度走完。
     // 点按钮、返回、点遮罩也走同一条弹簧。值只在 graphicsLayer 里读，整页只在「开始露出 / 完全收起」时重组
@@ -978,7 +984,7 @@ fun ChatPage(
     }
     // 鲸鱼娘让路：助理在回复、键盘开着、输入框里有字时不说自己的话；侧栏完全拉开、整页卡片打开时停帧
     LaunchedEffect(chat) { snapshotFlow { chat.busy || imeOpen || chat.draft.isNotBlank() }.collect { Whale.hold("chat", it) } }
-    LaunchedEffect(Unit) { snapshotFlow { (!Whale.dressing && menuP() > .98f) || MineCard.open || Shell.tab != Shell.CHAT }.collect { Whale.cover(it) } }
+    LaunchedEffect(Unit) { snapshotFlow { (!Whale.dressing && menuP() > .98f) || MineCard.open || !Shell.chatShown }.collect { Whale.cover(it) } }
     // 换装时输入框和对话退下去，主页标志收起
     val dressA by animateFloatAsState(if (Whale.dressing && Whale.active) 1f else 0f, tween(if (Whale.dressing) 320 else 200, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "dress")
     val hello = chat.messages.isEmpty() && !chat.busy
@@ -987,7 +993,7 @@ fun ChatPage(
     val menuPx = with(density) { menuW.toPx() }
     val flingPx = with(density) { 350.dp.toPx() }
     // 横着拖整页：关着往右拉开、开着往左收回；竖着划还是滚对话，横向滚动的块（代码等）自己先吃掉手势。别的弹层开着时不接
-    val menuDraggable = !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
+    val menuDraggable = !Shell.search && !SideAll.open && !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
     Box(
         Modifier.fillMaxSize().background(Skin.shade(.38f))
             .draggable(
@@ -1061,6 +1067,7 @@ fun ChatPage(
             Chats.fresh()
             Chats.current?.let { it.draft = "帮我搭一块画板："; it.focusTick++ }
         }
+        ShellSearchPage(chat.history)
         if (!dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
         if (menuOn) {
             Box(
@@ -1072,8 +1079,14 @@ fun ChatPage(
         if (menuOn) {
             // 菜单本体：对话记录
             Box(
-                Modifier.fillMaxHeight().width(menuW)
-                    .graphicsLayer { translationX = (menuP() - 1f) * menuPx }
+                Modifier.fillMaxHeight()
+                    // 平时 86% 宽（最多 340dp）；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
+                    .layout { m, c ->
+                        val w = (menuPx + (c.maxWidth - menuPx) * sideWide).toInt().coerceIn(0, c.maxWidth)
+                        val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
+                        layout(w, p.height) { p.place(0, 0) }
+                    }
+                    .graphicsLayer { translationX = (menuP() - 1f) * size.width }
                     .then(if (Skin.glass) Modifier.frost(RectangleShape, Skin.panel) else Modifier.background(Skin.panel))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .windowInsetsPadding(WindowInsets.safeDrawing),
@@ -1083,6 +1096,8 @@ fun ChatPage(
                     onOpen = { Chats.open(it); menu = false },
                     onNew = { Chats.fresh(); menu = false },
                     onJournal = { menu = false; NoteCard.open = true },
+                    onTasks = { menu = false; ChatTools.go?.invoke("tasks") },
+                    onProject = { menu = false; Projects.showing = it; Projects.open = true },
                     onMine = { onMine() },
                     onAssistants = { menu = false; onAssistants() },
                 )
@@ -1154,6 +1169,7 @@ fun ChatPage(
             }
         }
         ProjNewSheet()
+        ShellSortMenu()
         SelectTextPage(selectText) { selectText = null }
         ConvMenuLayer(chat.history)
         BoxToast(toast, Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp)) { toast = null }

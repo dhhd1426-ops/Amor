@@ -27,7 +27,7 @@ object Chats {
 
     /** 打开一段对话：手上这段她还在写，就留在后台写完。 */
     fun open(c: Conv) {
-        Shell.tab = Shell.CHAT
+        Shell.tab = Shell.CHAT; Shell.search = false
         val cur = current ?: return
         if (cur.convId == c.id) return
         running.remove(c.id)?.let { back -> park(cur); back.onScreen = true; current = back; return }
@@ -36,7 +36,7 @@ object Chats {
 
     /** 开新对话：手上这段她还在写，就留在后台写完。 */
     fun fresh() {
-        Shell.tab = Shell.CHAT
+        Shell.tab = Shell.CHAT; Shell.search = false
         val cur = current ?: return
         if (cur.busy) { park(cur); current = ChatState(cur.history) } else cur.reset()
     }

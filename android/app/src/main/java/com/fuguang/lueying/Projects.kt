@@ -33,6 +33,11 @@ object Projects {
     val all = mutableStateListOf<Project>()
     /** 对话 id → 项目 id。 */
     val links = mutableStateMapOf<String, String>()
+    /** 置顶的项目 id（项目页「已置顶」那一组）。 */
+    val pins = mutableStateListOf<String>()
+    /** 项目页的排序：false 按最近改过的，true 按名称。 */
+    var byName by mutableStateOf(false)
+        private set
 
     /** 界面：项目页开着没有、看的是哪个（null = 列表）。 */
     var open by mutableStateOf(false)
@@ -59,6 +64,8 @@ object Projects {
                 )
             }
             o.optJSONObject("l")?.let { l -> l.keys().forEach { k -> links[k] = l.optString(k) } }
+            o.optJSONArray("pin")?.let { a -> for (i in 0 until a.length()) pins += a.optString(i) }
+            byName = o.optBoolean("byName")
         }
     }
 
@@ -71,7 +78,8 @@ object Projects {
             ps.put(JSONObject().put("id", p.id).put("n", p.name).put("i", p.ins).put("e", p.edited).put("f", fs))
         }
         val l = JSONObject(); links.forEach { (k, v) -> l.put(k, v) }
-        val text = JSONObject().put("p", ps).put("l", l).toString()
+        val pin = JSONArray(); pins.forEach { pin.put(it) }
+        val text = JSONObject().put("p", ps).put("l", l).put("pin", pin).put("byName", byName).toString()
         ConvStore.Saver.put(f) { text }
     }
 
@@ -95,12 +103,16 @@ object Projects {
         persist()
         return id
     }
+    fun sortBy(name: Boolean) { if (byName != name) { byName = name; persist() } }
+    /** 置顶 / 取消置顶。 */
+    fun pin(id: String) { if (id in pins) pins.remove(id) else pins.add(0, id); persist() }
     fun rename(id: String, name: String) = update(id) { it.copy(name = name.trim().take(40).ifEmpty { it.name }) }
     fun setIns(id: String, ins: String) = update(id) { it.copy(ins = ins.trim()) }
     fun delete(id: String) {
         get(id)?.files?.forEach { Attach.drop(it.ref) }
         all.removeAll { it.id == id }
         links.keys.filter { links[it] == id }.forEach { links.remove(it) }
+        pins.remove(id)
         if (showing == id) showing = null
         persist()
     }

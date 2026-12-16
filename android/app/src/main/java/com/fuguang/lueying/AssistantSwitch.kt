@@ -75,19 +75,14 @@ private fun NameChip(now: Persona) {
 }
 
 /**
- * 侧栏顶上那一行（原型 ChBsDZwEjEacuvAiE5Crk1）：名字 + 右边搜索。点名字交给 [onName]（开关助理栏）；
- * [k] 是助理栏露出了多少（0..1），露出来时搜索淡掉，免得右移后的这一行挤。
+ * 侧栏顶上那一行（原型 ChBsDZwEjEacuvAiE5Crk1）：只有名字，点它交给 [onName]（开关助理栏）。搜索在侧栏底下那一排（Menu.kt 的 SideFoot）。
  */
 @Composable
-internal fun AssistantTitle(k: Float, onSearch: () -> Unit, onName: () -> Unit) {
+internal fun AssistantTitle(onName: () -> Unit) {
     val now = Memory.active
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Pressable(onName, label = "换助理，现在是 ${now.name}") { p ->
             Box(Modifier.background(if (p) veil(.05f) else Color.Transparent, RoundedCornerShape(14.dp))) { NameChip(now) }
-        }
-        Spacer(Modifier.weight(1f))
-        if (k < 1f) Pressable(onSearch, label = "搜索对话") { p ->
-            SvgIcon(SideIcons.search, if (p) Page.ink else SideInk, 21.dp, stroke = 1.5f, modifier = Modifier.padding(8.dp).graphicsLayer { alpha = 1f - k })
         }
     }
 }

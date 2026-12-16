@@ -6,6 +6,23 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -103,6 +120,14 @@ object Shell {
     fun title(t: String) = when (t) { PROJ -> "项目"; SBX -> "沙箱"; WORK -> "作品"; else -> "对话" }
 
     var tab by mutableStateOf(CHAT)
+    /** 顶栏的搜索开着：内容卡换成搜到的对话和项目，标签栏让开。 */
+    var search by mutableStateOf(false)
+    var query by mutableStateOf("")
+    /** 现在看得见的是不是对话页。 */
+    val chatShown get() = tab == CHAT && !search
+    /** 项目页右上角的排序菜单（ShellSortMenu）。 */
+    var sortOpen by mutableStateOf(false)
+    var sortShutAt = 0L
     /** 标签栏正被按住横滑：输入框、「新建项目」淡到 12%。 */
     var scrub by mutableStateOf(false)
 
@@ -118,6 +143,10 @@ internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).composit
 private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
 
 private val MenuIc = Ic("M6 9.5h12M6 14.5h7")
+private val BackIc = Ic("M19 12H5M11 6l-6 6 6 6")
+internal val FilterIc = Ic("M5 7h14M7.5 12h9M10 17h4")
+private val CheckIc = Ic("M5 12.5l4.5 4.5L19 7.5")
+private val ClockIc = Ic("M12 7.5V12l3 2", circles = listOf(floatArrayOf(12f, 12f, 8.5f)))
 private val CardShape get() = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
 
@@ -126,12 +155,12 @@ private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizonta
 /** 垫在最底下：内容卡，和另外三页的大标题。 */
 @Composable
 internal fun ShellCard() {
-    val chat = Shell.tab == Shell.CHAT
+    val chat = Shell.tab == Shell.CHAT || Shell.search
     val titled by animateFloatAsState(if (chat) 0f else 1f, tween(300, easing = Curves.standard), label = "shellTitled")
     val ta by animateFloatAsState(if (chat) 0f else 1f, tween(180, easing = Curves.standard), label = "shellTitleA")
     val ty by animateFloatAsState(if (chat) 0f else 1f, tween(240, easing = Curves.standard), label = "shellTitleY")
     var last by remember { mutableStateOf(Shell.PROJ) }
-    if (!chat) last = Shell.tab
+    if (Shell.tab != Shell.CHAT) last = Shell.tab
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides))) {
         Box(Modifier.fillMaxSize().padding(top = Shell.BarH).graphicsLayer { translationY = titled * Shell.TitleH.toPx() }.background(Skin.card, CardShape))
         if (ta > 0f) Txt(
@@ -145,30 +174,91 @@ internal fun ShellCard() {
 /* ---------- 顶栏 ---------- */
 
 /**
- * 左：圆形菜单键（开侧栏）。中：对话标题，项目里的对话写「项目 / 标题」，点项目名回到这个项目。
- * 右：一颗胶囊，有话了才出现，里面是新对话和 ⋮（NewChat.kt、ConvMenu.kt 现成的两颗）。
+ * 左：圆形菜单键（开侧栏；搜索时变成返回箭头）。中：对话标题，项目里的对话写「项目 / 标题」，点项目名回到这个项目。
+ * 右：一颗胶囊，按页出现搜索 / 新对话 / ⋮ / 排序（新对话和 ⋮ 是 NewChat.kt、ConvMenu.kt 现成的两颗）。
+ * 点搜索：胶囊原地展开成一条输入框，内容卡换成搜到的对话和项目（ShellSearchPage）。
  */
 @Composable
 internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: String?, menuEnabled: Boolean, onMenu: () -> Unit, onNew: () -> Unit) {
     val chat = Shell.tab == Shell.CHAT
-    Row(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        PressSurface(onMenu, Modifier.size(44.dp), shape = CircleShape, fill = ShellBlock, pressedFill = ShellUp, enabled = menuEnabled, label = "对话和助理") {
-            SvgIcon(MenuIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
+    val searching = Shell.search
+    val talking = chat && !empty
+    val density = LocalDensity.current
+    var duoW by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp)) {
+        val full = maxWidth
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            PressSurface({ if (searching) { Shell.search = false } else onMenu() }, Modifier.size(44.dp), shape = CircleShape, fill = ShellBlock, pressedFill = ShellUp, enabled = menuEnabled, label = if (searching) "返回" else "对话和助理") {
+                val r by animateFloatAsState(if (searching) 1f else 0f, tween(240, easing = Curves.standard), label = "shellMenuIc")
+                SvgIcon(MenuIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = 1f - r; rotationZ = 60f * r })
+                SvgIcon(BackIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = r; rotationZ = -60f * (1f - r) })
+            }
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                BarTitle(chat && !searching, if (empty) null else conv, Projects.get(project))
+            }
+            val duoA by animateFloatAsState(if (searching) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
+            Row(
+                Modifier.onSizeChanged { duoW = it.width }.graphicsLayer { alpha = duoA }
+                    .height(44.dp).background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DuoSlot(!talking) {
+                    Pressable({ Shell.search = true }, Modifier.requiredSize(40.dp), label = "搜索") { p ->
+                        SvgIcon(SideIcons.search, Page.ink.copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
+                    }
+                }
+                DuoSlot(talking) { Box(Modifier.requiredSize(40.dp), contentAlignment = Alignment.Center) { NewChatButton(empty, busy, true, onNew, hole = ShellBlock) } }
+                MoreButton(if (talking) conv else null, true)
+                DuoSlot(Shell.tab == Shell.PROJ) {
+                    Pressable({ if (!Shell.sortOpen && System.currentTimeMillis() - Shell.sortShutAt > 300) Shell.sortOpen = true }, Modifier.requiredSize(40.dp), label = "排序") { p ->
+                        SvgIcon(FilterIc, Page.ink.copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
+                    }
+                }
+            }
         }
-        Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
-            BarTitle(chat, if (empty) null else conv, Projects.get(project))
+        // 搜索框：从胶囊原来的宽度长到顶栏剩下的整条（360ms decel），不从 0 开始
+        val rest = with(density) { duoW.toDp() }
+        val fw by animateDpAsState(if (searching) full - 54.dp else rest, tween(360, easing = Curves.decel), label = "shellField")
+        val fa by animateFloatAsState(if (searching) 1f else 0f, tween(120, easing = Curves.standard), label = "shellFieldA")
+        val focus = remember { FocusRequester() }
+        val focusOwner = LocalFocusManager.current
+        val softKeys = LocalSoftwareKeyboardController.current
+        var was by remember { mutableStateOf(false) }
+        // 只在「开着 → 关上」那一下清焦点、收键盘、清掉搜的字（首次组合不碰焦点）
+        LaunchedEffect(searching) {
+            if (searching) was = true
+            else if (was) { was = false; Shell.query = ""; focusOwner.clearFocus(); softKeys?.hide() }
         }
-        val on = chat && !empty
-        val k by animateFloatAsState(if (on) 1f else 0f, if (on) spring(dampingRatio = .62f, stiffness = 420f) else tween(200, easing = Curves.accel), label = "shellDuo")
-        if (k > .01f) Row(
-            Modifier
-                .graphicsLayer { alpha = k.coerceIn(0f, 1f); val s = .85f + .15f * k; scaleX = s; scaleY = s; transformOrigin = TransformOrigin(1f, .5f) }
-                .height(44.dp).background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 5.dp),
+        if (fa > 0f) Row(
+            Modifier.align(Alignment.CenterEnd).width(fw).height(44.dp).graphicsLayer { alpha = fa }
+                .background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NewChatButton(empty, busy, true, onNew, hole = ShellBlock)
-            MoreButton(if (empty) null else conv, true)
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            SvgIcon(SideIcons.search, Page.muted, 20.dp, stroke = 1.6f)
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                Shell.query, { Shell.query = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
+                textStyle = TextStyle(fontFamily = Sans, color = Page.ink, fontSize = 16.sp), cursorBrush = SolidColor(Skin.accent),
+                decorationBox = { inner -> Box { if (Shell.query.isEmpty()) Txt("搜索对话和项目", Page.muted, 16.sp, maxLines = 1); inner() } },
+            )
         }
+    }
+}
+
+/** 胶囊里的一格：出现时宽度从 0 长到 40dp，淡入。 */
+@Composable
+private fun DuoSlot(show: Boolean, content: @Composable () -> Unit) {
+    val k by animateFloatAsState(if (show) 1f else 0f, tween(240, easing = Curves.standard), label = "shellSlot")
+    if (k <= .01f) return
+    Box(Modifier.width(40.dp * k).height(40.dp).graphicsLayer { alpha = k }, contentAlignment = Alignment.Center) { content() }
+}
+
+/** 44dp 的圆钮（顶栏、侧栏底下、搜索条两头）。 */
+@Composable
+internal fun ShellRound(icon: Ic, label: String, modifier: Modifier = Modifier, ink: Color = Page.ink, lit: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    PressSurface(onClick, modifier.size(44.dp), shape = CircleShape, fill = if (lit) ShellUp else ShellBlock, pressedFill = ShellUp, enabled = enabled, label = label) {
+        SvgIcon(icon, ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
     }
 }
 
@@ -215,7 +305,7 @@ internal fun ShellPages(compact: Boolean, history: ConvStore, onWork: (String) -
 
 @Composable
 private fun ShellPage(t: String, content: @Composable () -> Unit) {
-    val on = Shell.tab == t
+    val on = Shell.tab == t && !Shell.search
     val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(200, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "shellPageA")
     val y by animateFloatAsState(if (on) 0f else 1f, if (on) tween(260, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "shellPageY")
     if (a <= 0f && !on) return
@@ -247,6 +337,135 @@ internal fun Modifier.shellFade(): Modifier {
             blendMode = BlendMode.DstIn,
         )
     }
+}
+
+/* ---------- 顶栏搜索的结果 ---------- */
+
+/** 一条搜到的对话或项目：图标、标题，右边可带一小段灰字（顶栏搜索、侧栏搜索共用）。 */
+@Composable
+internal fun SideHit(icon: Ic, title: String, tail: String = "", live: Boolean = false, onClick: () -> Unit) {
+    Pressable(onClick, Modifier.fillMaxWidth(), label = title) { p ->
+        Row(
+            Modifier.fillMaxWidth().background(veil(if (p) .07f else 0f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SvgIcon(icon, SideConvIco, 18.dp, stroke = 1.4f)
+            Spacer(Modifier.width(12.dp))
+            Txt(title, SideInk, 15.sp, Modifier.weight(1f), maxLines = 1)
+            if (live) Box(Modifier.padding(start = 8.dp).size(6.dp).background(Color(0xFFD97757), CircleShape))
+            if (tail.isNotEmpty()) Txt(tail, SideFaint, 13.sp, Modifier.padding(start = 8.dp), maxLines = 1)
+        }
+    }
+}
+
+/** 顶栏搜索开着时盖在内容卡上：没打字是最近对话，打了字是标题、内容命中的对话和名字命中的项目（只找现在这位助理的）。 */
+@Composable
+internal fun ShellSearchPage(history: ConvStore) {
+    val on = Shell.search
+    val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(220, 80, Curves.standard) else tween(120, easing = Curves.accel), label = "shellFindA")
+    val y by animateFloatAsState(if (on) 0f else 1f, if (on) tween(280, 80, Curves.decel) else tween(120, easing = Curves.accel), label = "shellFindY")
+    if (a <= 0f && !on) return
+    val key = Shell.query.trim()
+    val convs = remember(key, Memory.activeId, history.all.size, history.all.firstOrNull()?.updated) {
+        history.of().sortedByDescending { it.updated }
+            .filter { c -> key.isEmpty() || c.title.contains(key, true) || c.msgs.any { it.text.contains(key, true) } }
+            .let { if (key.isEmpty()) it.take(30) else it }
+    }
+    val projs = if (key.isEmpty()) emptyList() else Projects.all.filter { it.name.contains(key, true) }
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).padding(top = Shell.BarH)
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape).imePadding()) {
+            LazyColumn(Modifier.fillMaxSize().edgeFade(14.dp, 24.dp), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 40.dp + nav)) {
+                item(key = "label") {
+                    Txt(if (key.isEmpty()) "最近对话" else "找到的", Page.muted, 13.5.sp, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 8.dp), weight = FontWeight.SemiBold)
+                }
+                if (convs.isEmpty() && projs.isEmpty()) item(key = "none") {
+                    Txt(if (key.isEmpty()) "还没有对话" else "没有找到「$key」", SideFaint, 13.5.sp, Modifier.padding(horizontal = 12.dp, vertical = 28.dp))
+                }
+                items(convs, key = { "c" + it.id }) { c ->
+                    SideHit(convIcon(c), c.title.ifBlank { "新对话" }, live = Chats.isRunning(c.id)) { Shell.search = false; Chats.open(c) }
+                }
+                items(projs, key = { "p" + it.id }) { p ->
+                    SideHit(ProjIcons.proj, p.name, "项目") { Shell.search = false; Projects.showing = p.id; Projects.open = true }
+                }
+            }
+        }
+    }
+}
+
+/** 会滚动的一块两头淡掉（docs/界面.md：不许一刀切）。 */
+internal fun Modifier.edgeFade(top: Dp, bottom: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val h = size.height
+        val t = top.toPx()
+        val b = bottom.toPx()
+        if (h > t + b + 1f) drawRect(
+            Brush.verticalGradient(
+                0f to (if (t > 0f) Color.Transparent else Color.Black), t / h to Color.Black,
+                (h - b) / h to Color.Black, 1f to (if (b > 0f) Color.Transparent else Color.Black),
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/* ---------- 小菜单 ---------- */
+
+/** 小菜单里的一行；[on] 不是 null 的是能勾选的（勾着的那行蓝底带对勾）。列表里放 null 是一道分隔线。 */
+internal class PopItem(val icon: Ic, val text: String, val on: Boolean? = null, val run: () -> Unit)
+
+/**
+ * 从按钮旁边弹出的小菜单（原型 .pop）：进 180ms decel 从 0.94 长大，出 140ms accel；点一行或点外面就收。
+ * 要放在铺满的容器里用 [modifier] 定位：放在小容器里伸出去的部分点不到。
+ */
+@Composable
+internal fun PopMenu(open: Boolean, onClose: () -> Unit, modifier: Modifier, origin: TransformOrigin, items: List<PopItem?>) {
+    val k by animateFloatAsState(if (open) 1f else 0f, if (open) tween(180, easing = Curves.decel) else tween(140, easing = Curves.accel), label = "pop")
+    val away = outsideTap(open) { onClose() }
+    if (k <= 0f) return
+    Column(
+        modifier.then(away)
+            .graphicsLayer { alpha = k; val s = .94f + .06f * k; scaleX = s; scaleY = s; translationY = (1f - k) * 8.dp.toPx(); transformOrigin = origin }
+            .shadow(18.dp, RoundedCornerShape(22.dp), clip = false)
+            .background(Skin.pop, RoundedCornerShape(22.dp))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .width(190.dp).padding(6.dp),
+    ) {
+        val blue = Color(0xFF6F83EA)
+        items.forEach { item ->
+            if (item == null) Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(veil(.07f)))
+            else Pressable({ item.run(); onClose() }, Modifier.fillMaxWidth(), label = item.text) { p ->
+                val sel = item.on == true
+                val ink = if (sel) lerp(Page.ink, blue, .6f) else SideInk
+                Row(
+                    Modifier.fillMaxWidth().height(46.dp).background(if (sel) blue.copy(alpha = .18f) else veil(if (p) .07f else 0f), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SvgIcon(item.icon, ink, 19.dp, stroke = 1.6f)
+                    Spacer(Modifier.width(12.dp))
+                    Txt(item.text, ink, 15.sp, Modifier.weight(1f), maxLines = 1)
+                    if (sel) SvgIcon(CheckIc, ink, 19.dp, stroke = 1.6f)
+                }
+            }
+        }
+    }
+}
+
+/** 项目页右上角「排序」的菜单：按最近 / 按名称。画在 ChatPage 铺满的那层里，贴在胶囊下面。 */
+@Composable
+internal fun ShellSortMenu() {
+    PopMenu(
+        Shell.sortOpen && Shell.tab == Shell.PROJ && !Shell.search, { Shell.sortOpen = false; Shell.sortShutAt = System.currentTimeMillis() },
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).wrapContentSize(Alignment.TopEnd).padding(top = 58.dp, end = 14.dp),
+        TransformOrigin(1f, 0f),
+        listOf(
+            PopItem(ClockIc, "按最近", !Projects.byName) { Projects.sortBy(false) },
+            PopItem(FilterIc, "按名称", Projects.byName) { Projects.sortBy(true) },
+        ),
+    )
 }
 
 /* ---------- 底部标签栏 ---------- */
@@ -409,7 +628,9 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     val off = TabOff
     val ink = Page.ink
 
-    Box(modifier.fillMaxWidth().navigationBarsPadding().height(Shell.TabsH), contentAlignment = Alignment.TopCenter) {
+    // 搜索时标签栏往下让 16dp 淡掉
+    val gone by animateFloatAsState(if (Shell.search) 1f else 0f, tween(if (Shell.search) 160 else 260, easing = Curves.standard), label = "tabGone")
+    Box(modifier.fillMaxWidth().navigationBarsPadding().height(Shell.TabsH).graphicsLayer { alpha = 1f - gone; translationY = gone * 16.dp.toPx() }, contentAlignment = Alignment.TopCenter) {
         Box(
             Modifier.padding(top = 6.dp).size((CELL * 4).dp, 48.dp)
                 .pointerInput(Unit) {
@@ -418,6 +639,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                     val dpPx = 1.dp.toPx()
                     awaitEachGesture {
                         val d = awaitFirstDown(requireUnconsumed = false)
+                        if (Shell.search) return@awaitEachGesture
                         d.consume()
                         val i0 = (d.position.x / cellPx).toInt().coerceIn(0, 3)
                         val t0 = System.currentTimeMillis()

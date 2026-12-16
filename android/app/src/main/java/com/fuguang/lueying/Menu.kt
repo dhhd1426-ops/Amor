@@ -3,6 +3,9 @@ package com.fuguang.lueying
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -72,9 +75,24 @@ internal fun convIcon(c: Conv): Ic = when {
     else -> SideIcons.chat
 }
 
+/** 侧栏的「全部对话 / 搜索」开着没有：开着时侧栏铺满整屏（ChatPage 跟着它放宽）。focus = 是点「搜索」进来的，一进来就叫键盘。 */
+internal object SideAll {
+    var open by mutableStateOf(false)
+    var focus = false
+}
+
+/** 「已置顶」那一组收起来没有（侧栏关了再开还记得）。 */
+private var pinShut by mutableStateOf(false)
+
+private val gearIc = Ic("M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8", circles = listOf(floatArrayOf(12f, 12f, 3f), floatArrayOf(12f, 12f, 6.5f)))
+private val newIc = Ic("M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4M17.5 3.8a1.6 1.6 0 0 1 2.7 2.7L12.5 14l-3.3.8.8-3.3z")
+private val clockIc = Ic("M12 7.5V12l3 2", circles = listOf(floatArrayOf(12f, 12f, 8.5f)))
+private val foldIc = Ic("M7 14.5l5-5 5 5")
+
 /**
- * 聊天页左侧栏（照 Claude App）：现在这位助理的名字（点开切换）+ 搜索 → 手记 / 下载 → 已置顶 → 她的最近对话 → 查看全部；
- * 底下左边是你的头像（去「我的」），右边「新对话」。长按一条对话：重命名 / 置顶 / 删除（ConvMenu.kt）。
+ * 聊天页左侧栏（原型 LnXTF6Swqfzztfc7AKrE5m）：助理的名字（点开切换）→ 已置顶（可收起）→ 最近对话（不带图标）→ 显示更多 → 更多（手记 / 下载 / 定时任务）；
+ * 底下一排三颗：齿轮（去「我的」）、搜索、新对话。点搜索或「显示更多」：侧栏铺满整屏，换成全部对话（MenuAll.kt）。
+ * 长按一条对话：重命名 / 置顶 / 删除（ConvMenu.kt）。
  */
 @Composable
 fun HistoryMenu(
@@ -84,38 +102,30 @@ fun HistoryMenu(
     onOpen: (Conv) -> Unit,
     onNew: () -> Unit,
     onJournal: () -> Unit,
+    onTasks: () -> Unit,
+    onProject: (String) -> Unit,
     onMine: () -> Unit,
     onAssistants: () -> Unit,
 ) {
-    var all by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(enabled = all) { all = false }
-    Box(Modifier.fillMaxSize()) {
-        AnimatedContent(
-            all,
-            transitionSpec = {
-                if (targetState) (slideInHorizontally(tween(340, easing = Curves.standard)) { it } + fadeIn(tween(240))) togetherWith
-                    (slideOutHorizontally(tween(340, easing = Curves.standard)) { -it / 4 } + fadeOut(tween(200)))
-                else (slideInHorizontally(tween(340, easing = Curves.standard)) { -it / 4 } + fadeIn(tween(240))) togetherWith
-                    (slideOutHorizontally(tween(340, easing = Curves.standard)) { it } + fadeOut(tween(200)))
-            },
-            label = "side",
-        ) { showAll ->
-            if (showAll) AllConvs(history, current, busy, onBack = { all = false }, onOpen = onOpen)
-            else SideMain(history, current, busy, onSearch = { all = true }, onOpen, onNew, onJournal, onAssistants)
+    val all = SideAll.open
+    androidx.activity.compose.BackHandler(enabled = all) { SideAll.open = false }
+    AnimatedContent(all, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(240, 60, Curves.standard)) togetherWith fadeOut(tween(160)) }, label = "side") { showAll ->
+        if (showAll) AllConvs(history, current, busy, onBack = { SideAll.open = false }, onOpen = onOpen, onProject = onProject)
+        else Box(Modifier.fillMaxSize()) {
+            SideMain(history, current, busy, onShowAll = { SideAll.focus = false; SideAll.open = true }, onOpen, onNew, onJournal, onTasks, onAssistants)
+            SideFoot(Modifier.align(Alignment.BottomCenter), onMine, onSearch = { SideAll.focus = true; SideAll.open = true }, onNew)
         }
-        SideFoot(Modifier.align(Alignment.BottomCenter), onMine, onNew)
     }
 }
 
 @Composable
 private fun SideMain(
-    history: ConvStore, current: String?, busy: Boolean, onSearch: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
-    onJournal: () -> Unit, onAssistants: () -> Unit,
+    history: ConvStore, current: String?, busy: Boolean, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
+    onJournal: () -> Unit, onTasks: () -> Unit, onAssistants: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     // 换助理（原型 ChBsDZwEjEacuvAiE5Crk1）：点顶上的名字，左边滑出一列头像，内容右移让位；点空白或再点名字收回
     var rail by remember { mutableStateOf(false) }
-    // 点空白收起时，那一下也可能落在名字上：刚收起的 600ms 内不再打开
     var shutAt by remember { mutableStateOf(0L) }
     val k by androidx.compose.animation.core.animateFloatAsState(if (rail) 1f else 0f, if (rail) tween(420, easing = Curves.decel) else tween(280, easing = Curves.accel), label = "rail")
     val away = outsideTap(rail) { if (rail) { rail = false; shutAt = System.currentTimeMillis() } }
@@ -124,59 +134,79 @@ private fun SideMain(
             AssistantRail(history) { rail = false; onAssistants() }
         }
         Column(Modifier.fillMaxSize().padding(start = 64.dp * k.coerceIn(0f, 1f))) {
-            AssistantTitle(k, onSearch) {
+            AssistantTitle {
                 val t = System.currentTimeMillis()
                 if (rail) { rail = false; shutAt = t } else if (t - shutAt > 600) rail = true
             }
-            SideBody(history, current, busy, editing, { editing = it }, onSearch, onOpen, onNew, onJournal, narrow = false)
+            SideBody(history, current, busy, editing, { editing = it }, onShowAll, onOpen, onNew, onJournal, onTasks)
         }
     }
 }
 
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
-    history: ConvStore, current: String?, busy: Boolean, editing: String?, setEditing: (String?) -> Unit, onSearch: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
-    onJournal: () -> Unit, narrow: Boolean,
+    history: ConvStore, current: String?, busy: Boolean, editing: String?, setEditing: (String?) -> Unit, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
+    onJournal: () -> Unit, onTasks: () -> Unit,
 ) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = if (narrow) 2.dp else 10.dp, end = 10.dp, bottom = 96.dp)) {
-            SideRow(SideIcons.pen, "手记", onJournal, modifier = Modifier.onGloballyPositioned { NoteCard.from = it.boundsInRoot().center })
-            // 下载：右边有在下的进度圈 / 没看过的杏色小点；点了从右边滑进下载页（侧栏留着，返回回到这里）
-            SideRow(Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"), "下载", { Downloads.open = true }) { DlSideTrail() }
-            // 一道不碰边的细线
-            Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(veil(.07f)))
-            // 换了助理：她的对话列表交叉换上来（旧的淡出上移，新的淡入从下浮起）
-            AnimatedContent(
-                Memory.activeId,
-                transitionSpec = { (fadeIn(tween(260, 90)) + androidx.compose.animation.slideInVertically(tween(320, 90, Curves.standard)) { it / 24 }) togetherWith fadeOut(tween(140)) },
-                label = "hers",
-            ) { who ->
-                val hers = history.of(who)
-                val pinnedOf = hers.filter { it.pinned }
-                val recentOf = hers.filter { !it.pinned }.sortedByDescending { it.updated }.take(7)
-                Column {
-                    if (hers.isEmpty()) {
-                        Txt("还没有和${Memory.get(who)?.name.orEmpty()}的对话。点下面「新对话」开始。", SideFaint, 13.sp, Modifier.padding(horizontal = 12.dp, vertical = 16.dp), lineHeight = 22.sp)
-                    }
-                    if (pinnedOf.isNotEmpty()) {
-                        SideLabel("已置顶")
-                        pinnedOf.forEach { c -> ConvLine(c, c.id == current, Chats.isRunning(c.id), editing == c.id, history, onOpen, { setEditing(if (editing == c.id) null else c.id) }) { if (c.id == current) onNew() } }
-                    }
-                    if (recentOf.isNotEmpty()) {
-                        SideLabel("最近对话")
-                        recentOf.forEach { c -> ConvLine(c, c.id == current, Chats.isRunning(c.id), editing == c.id, history, onOpen, { setEditing(if (editing == c.id) null else c.id) }) { if (c.id == current) onNew() } }
-                    }
-                    if (hers.isNotEmpty()) {
-                        Pressable(onSearch, label = "查看全部对话") { p ->
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Txt("查看全部", if (p) Page.ink else Page.muted, 13.5.sp)
-                                Spacer(Modifier.width(4.dp))
-                                SvgIcon(SideIcons.next, Page.muted, 13.dp, stroke = 1.8f)
-                            }
-                        }
+    val scroll = rememberScrollState()
+    // 两头渐隐：顶上滑进名字下面、底下滑进那一排按钮后面，都不被一刀切
+    Column(Modifier.weight(1f).edgeFade(14.dp, 96.dp).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 110.dp)) {
+        // 换了助理：她的对话列表交叉换上来（旧的淡出上移，新的淡入从下浮起）
+        AnimatedContent(
+            Memory.activeId,
+            transitionSpec = { (fadeIn(tween(260, 90)) + androidx.compose.animation.slideInVertically(tween(320, 90, Curves.standard)) { it / 24 }) togetherWith fadeOut(tween(140)) },
+            label = "hers",
+        ) { who ->
+            val hers = history.of(who)
+            val pinnedOf = hers.filter { it.pinned }
+            val recentOf = hers.filter { !it.pinned }.sortedByDescending { it.updated }.take(5)
+            Column {
+                if (hers.isEmpty()) {
+                    Txt("还没有和${Memory.get(who)?.name.orEmpty()}的对话", SideFaint, 13.5.sp, Modifier.padding(horizontal = 12.dp, vertical = 28.dp), lineHeight = 22.sp)
+                }
+                if (pinnedOf.isNotEmpty()) PinnedGroup(pinnedOf, current, editing, history, setEditing, onOpen, onNew)
+                if (recentOf.isNotEmpty()) {
+                    SideLabel("最近对话")
+                    recentOf.forEach { c -> ConvLine(c, c.id == current, Chats.isRunning(c.id), editing == c.id, history, onOpen, { setEditing(if (editing == c.id) null else c.id) }, icon = false) { if (c.id == current) onNew() } }
+                }
+                if (hers.isNotEmpty()) {
+                    Pressable(onShowAll, label = "显示更多") { p ->
+                        Txt("显示更多", if (p) Page.ink else Page.muted, 13.5.sp, Modifier.padding(12.dp))
                     }
                 }
             }
         }
+        SideLabel("更多")
+        SideRow(SideIcons.pen, "手记", onJournal, modifier = Modifier.onGloballyPositioned { NoteCard.from = it.boundsInRoot().center })
+        // 下载：右边有在下的进度圈 / 没看过的杏色小点；点了从右边滑进下载页（侧栏留着，返回回到这里）
+        SideRow(Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"), "下载", { Downloads.open = true }) { DlSideTrail() }
+        SideRow(clockIc, "定时任务", onTasks)
+    }
+}
+
+/** 「已置顶」：标题右边一个小箭头，点一下收起 / 展开这一组。 */
+@Composable
+private fun PinnedGroup(
+    list: List<Conv>, current: String?, editing: String?, history: ConvStore, setEditing: (String?) -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
+) {
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (pinShut) 180f else 0f, tween(240, easing = Curves.standard), label = "pinTurn")
+    Column {
+        Pressable({ pinShut = !pinShut }, Modifier.fillMaxWidth(), label = if (pinShut) "展开已置顶" else "收起已置顶") { _ ->
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Txt("已置顶", if (Skin.id == Skin.DARK) Skin.muted else SideFaint, 13.5.sp, Modifier.weight(1f), weight = FontWeight.SemiBold)
+                SvgIcon(foldIc, if (Skin.id == Skin.DARK) Skin.muted else SideFaint, 18.dp, stroke = 1.6f, modifier = Modifier.graphicsLayer { rotationZ = turn })
+            }
+        }
+        AnimatedVisibility(
+            !pinShut,
+            enter = expandVertically(tween(300, easing = Curves.standard)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(300, easing = Curves.standard)) + fadeOut(tween(220)),
+        ) {
+            Column {
+                list.forEach { c -> ConvLine(c, c.id == current, Chats.isRunning(c.id), editing == c.id, history, onOpen, { setEditing(if (editing == c.id) null else c.id) }) { if (c.id == current) onNew() } }
+            }
+        }
+    }
 }
 
 @Composable
@@ -209,7 +239,7 @@ internal fun SideRow(icon: Ic, label: String, onClick: () -> Unit, selected: Boo
 @Composable
 internal fun ConvLine(
     c: Conv, on: Boolean, live: Boolean, editing: Boolean, history: ConvStore,
-    onOpen: (Conv) -> Unit, onLong: () -> Unit, onDeletedCurrent: () -> Unit,
+    onOpen: (Conv) -> Unit, onLong: () -> Unit, icon: Boolean = true, onDeletedCurrent: () -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -232,35 +262,36 @@ internal fun ConvLine(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SvgIcon(convIcon(c), if (on && !held) SideWarm else if (held) Page.ink else SideConvIco, 17.dp, stroke = 1.4f)
-        Spacer(Modifier.width(12.dp))
+        if (icon) {
+            SvgIcon(convIcon(c), if (on && !held) SideWarm else if (held) Page.ink else SideConvIco, 17.dp, stroke = 1.4f)
+            Spacer(Modifier.width(12.dp))
+        }
         Txt(c.title.ifBlank { "新对话" }, if (on || held) Page.ink else SideInk, 14.5.sp, Modifier.weight(1f), maxLines = 1)
         if (live) Box(Modifier.padding(start = 8.dp).size(6.dp).background(Color(0xFFD97757), CircleShape))
     }
 }
 
-/** 底部：左边你的头像（去「我的」），右边「新对话」；后面一层渐暗托着，列表从它下面滑过。 */
+/** 底部一排：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话；后面一层渐暗托着，列表从它下面滑过。 */
 @Composable
-private fun SideFoot(modifier: Modifier, onMine: () -> Unit, onNew: () -> Unit) {
+private fun SideFoot(modifier: Modifier, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
     Row(
         modifier.fillMaxWidth()
             .drawBehind { drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to SidePanel, 1f to SidePanel)) }
-            .padding(start = 16.dp, end = 14.dp, top = 30.dp, bottom = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val me = Memory.userName.trim().let { if (it.isEmpty()) "你" else it.takeLast(1) }
-        Pressable(onMine, Modifier.onGloballyPositioned { MineCard.from = it.boundsInRoot().center }, label = "我的") { p ->
-            Box(
-                Modifier.size(42.dp)
-                    .drawBehind {
-                        if (MineCard.open) drawCircle(SideWarm.copy(alpha = .55f), size.minDimension / 2 + 4.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-                    }
-                    .graphicsLayer { alpha = if (p) .7f else 1f },
-                contentAlignment = Alignment.Center,
-            ) { AvatarFace(Avatars.ME, me, Brush.linearGradient(listOf(SideWarm, Color(0xFFB97F62))), 42.dp) }
+        ShellRound(
+            gearIc, "我的",
+            Modifier.onGloballyPositioned { MineCard.from = it.boundsInRoot().center }
+                .drawBehind { if (MineCard.open) drawCircle(SideWarm, size.minDimension / 2 + 1.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) },
+            onClick = onMine,
+        )
+        PressSurface(onSearch, Modifier.weight(1f).height(46.dp), fill = ShellBlock, pressedFill = ShellUp, pressScale = .98f, label = "搜索") {
+            Txt("搜索", Page.muted, 15.sp, Modifier.align(Alignment.CenterStart).padding(start = 18.dp), maxLines = 1)
         }
-        Spacer(Modifier.weight(1f))
-        LiquidPill("新对话", SideIcons.plus, onNew)
+        PressSurface(onNew, Modifier.size(44.dp), shape = CircleShape, fill = Page.ink, pressedFill = Page.ink.copy(alpha = .82f), label = "新对话") {
+            SvgIcon(newIc, Skin.onInk, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
+        }
     }
 }
 

@@ -13,7 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -56,7 +60,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -205,6 +211,8 @@ fun ProjectsLayer(history: ConvStore) {
         // 项目 ⋮
         Sheet(projMenu, onDismiss = { projMenu = false }) {
             var sure by remember(projMenu) { mutableStateOf(false) }
+            SheetButton(if (id != null && id in Projects.pins) "取消置顶" else "置顶", false, Modifier.fillMaxWidth()) { id?.let { Projects.pin(it) }; projMenu = false }
+            Spacer(Modifier.height(8.dp))
             SheetButton("重命名", false, Modifier.fillMaxWidth()) { projMenu = false; naming = id }
             Spacer(Modifier.height(8.dp))
             // 删除点两下：第一下按钮变红
@@ -294,13 +302,15 @@ private fun ago(t: Long): String {
 
 /* ---------- 列表 ---------- */
 
-/** 底部标签「项目」里的列表（Shell.kt）。点一个项目，ProjectsLayer 从右边推进来；新建项目的小卡画在标签栏上面（ProjNewSheet）。 */
+/** 底部标签「项目」里的列表（Shell.kt）。点一个项目，ProjectsLayer 从右边推进来；新建项目、置顶的小卡画在标签栏上面（ProjNewSheet）。 */
 @Composable
 internal fun ProjectsTab(history: ConvStore) {
     ProjList(history, onNew = { tabNaming = true })
 }
 
 private var tabNaming by mutableStateOf(false)
+/** 列表里长按了哪个项目（出「置顶 / 取消置顶」）。 */
+private var tabPinFor by mutableStateOf<String?>(null)
 
 @Composable
 internal fun ProjNewSheet() {
@@ -317,53 +327,72 @@ internal fun ProjNewSheet() {
             }
         }
     }
+    val pid = tabPinFor
+    Sheet(pid != null, onDismiss = { tabPinFor = null }) {
+        var name by remember { mutableStateOf("") }
+        var pinned by remember { mutableStateOf(false) }
+        // 收起的那一小会儿 pid 已经空了：留着上一次的名字和状态，字不闪
+        if (pid != null) { name = Projects.get(pid)?.name.orEmpty(); pinned = pid in Projects.pins }
+        Txt(name, Page.ink, 16.sp, Modifier.padding(bottom = 14.dp), maxLines = 1)
+        SheetButton(if (pinned) "取消置顶" else "置顶", false, Modifier.fillMaxWidth()) { pid?.let { Projects.pin(it) }; tabPinFor = null }
+    }
 }
 
 @Composable
 private fun ProjList(history: ConvStore, onNew: () -> Unit) {
-    var q by remember { mutableStateOf("") }
     val tabs = shellBottom()
     val dim by animateFloatAsState(if (Shell.scrub) .12f else 1f, tween(200, easing = Curves.standard), label = "projDim")
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().align(Alignment.CenterHorizontally).padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
-                if (Projects.all.isNotEmpty()) BasicTextField(
-                    q, { q = it }, singleLine = true,
-                    textStyle = TextStyle(color = Page.ink, fontSize = 15.sp, fontFamily = Sans),
-                    cursorBrush = SolidColor(Skin.accent),
-                    decorationBox = { inner ->
-                        Row(Modifier.fillMaxWidth().height(46.dp).background(Card, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SvgIcon(SideIcons.search, Page.muted, 18.dp, stroke = 1.6f)
-                            Spacer(Modifier.width(10.dp))
-                            Box(Modifier.weight(1f)) { if (q.isEmpty()) Txt("搜索", Page.muted.copy(alpha = .6f), 15.sp); inner() }
-                        }
-                    },
-                )
-                Spacer(Modifier.height(8.dp))
+        if (Projects.all.isEmpty()) Box(Modifier.fillMaxSize().padding(bottom = tabs), contentAlignment = Alignment.Center) {
+            SvgIcon(ProjIcons.proj, Page.muted.copy(alpha = .45f), 64.dp, stroke = 1.1f)
+        } else Column(Modifier.fillMaxSize().shellFade().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = tabs + 110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // 排序在顶栏右上角（Shell.kt 的 ShellSortMenu）；置顶的单独一组，长按一个项目置顶 / 取消
+            val sorted = if (Projects.byName) { val zh = java.text.Collator.getInstance(java.util.Locale.CHINA); Projects.all.sortedWith(Comparator { x, y -> zh.compare(x.name, y.name) }) } else Projects.all.toList()
+            val pinned = sorted.filter { it.id in Projects.pins }
+            val rest = sorted.filter { it.id !in Projects.pins }
+            ProjLabel("已置顶")
+            if (pinned.isEmpty()) Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp).height(92.dp).background(Skin.tint(.5f), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+                Txt("长按一个项目把它置顶", Page.muted, 13.5.sp, maxLines = 1)
             }
-            val list = Projects.all.filter { q.isBlank() || it.name.contains(q.trim(), true) }
-            if (Projects.all.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                SvgIcon(ProjIcons.proj, Page.muted.copy(alpha = .45f), 64.dp, stroke = 1.1f)
-            } else Column(Modifier.weight(1f).fillMaxWidth().shellFade().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = tabs + 110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                list.forEachIndexed { i, p ->
-                    key(p.id) {
-                        val n = Projects.convs(p.id, history).size
-                        PressSurface({ Projects.showing = p.id; Projects.open = true }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 10.dp).rise(i, p.id), shape = RoundedCornerShape(16.dp), fill = Color.Transparent, pressedFill = CardPress, pressScale = .98f, label = p.name) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(40.dp).background(Skin.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { SvgIcon(ProjIcons.proj, Skin.accent, 20.dp, stroke = 1.5f) }
-                                Spacer(Modifier.width(14.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Txt(p.name, Page.ink, 16.sp, maxLines = 1)
-                                    Spacer(Modifier.height(3.dp))
-                                    Txt((if (n > 0) "$n 个对话 · " else "") + ago(p.edited), Page.muted, 12.5.sp, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            pinned.forEachIndexed { i, p -> key(p.id) { ProjRow(p, Projects.convs(p.id, history).size, i) } }
+            ProjLabel("全部")
+            if (rest.isEmpty()) Txt("都在上面了", Page.muted.copy(alpha = .6f), 13.5.sp, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp))
+            rest.forEachIndexed { i, p -> key(p.id) { ProjRow(p, Projects.convs(p.id, history).size, pinned.size + i) } }
         }
         Pill("新建项目", Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = tabs + 56.dp).graphicsLayer { alpha = dim }, onClick = onNew)
+    }
+}
+
+@Composable
+private fun ProjLabel(text: String) {
+    Txt(text, Page.muted, 13.5.sp, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp), weight = FontWeight.SemiBold, maxLines = 1)
+}
+
+/** 列表里的一个项目：点开；长按出「置顶 / 取消置顶」。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ProjRow(p: Project, n: Int, i: Int) {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    Row(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 10.dp).rise(i, p.id)
+            .background(if (pressed) CardPress else Color.Transparent, RoundedCornerShape(16.dp))
+            .combinedClickable(
+                src, null, onClickLabel = p.name,
+                onClick = { Projects.showing = p.id; Projects.open = true },
+                onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); tabPinFor = p.id },
+            )
+            .padding(horizontal = 12.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).background(Skin.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { SvgIcon(ProjIcons.proj, Skin.accent, 20.dp, stroke = 1.5f) }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(p.name, Page.ink, 16.sp, maxLines = 1)
+            Spacer(Modifier.height(3.dp))
+            Txt((if (n > 0) "$n 个对话 · " else "") + ago(p.edited), Page.muted, 12.5.sp, maxLines = 1)
+        }
     }
 }
 
