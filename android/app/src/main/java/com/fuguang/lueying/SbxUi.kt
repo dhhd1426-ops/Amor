@@ -110,14 +110,16 @@ private fun sizeZh(b: Long): String = if (b >= 1024L * 1024 * 1024) String.forma
 
 /* ---------- 沙箱页 ---------- */
 
+/** nav = null：嵌在底部标签的「沙箱」页里（Shell.kt），不带页头，底下给标签栏让出位置。 */
 @Composable
-internal fun ColumnScope.SandboxScreen(compact: Boolean, nav: MineNav) {
-    Title("沙箱", compact, onBack = { nav.back() })
+internal fun ColumnScope.SandboxScreen(compact: Boolean, nav: MineNav?) {
+    if (nav != null) Title("沙箱", compact, onBack = { nav.back() })
+    val tabs = if (nav == null) shellBottom() else 0.dp
     val st = Sbx.state
     val ready = st.phase == "ready"
     LaunchedEffect(ready) { if (ready) { Sbx.measure(); Sbx.refreshDeps() } }
     Box(Modifier.weight(1f).fillMaxWidth()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp)) {
+        Column(Modifier.fillMaxSize().then(if (nav == null) Modifier.shellFade() else Modifier).verticalScroll(rememberScrollState()).padding(top = if (nav == null) 10.dp else 0.dp, bottom = 96.dp + tabs)) {
             MkLabel("环境")
             MkCard(pad = 0) {
                 SbxRow(SbxI.container, "Ubuntu 24.04 (PRoot)", phaseZh(st.phase))
@@ -223,7 +225,7 @@ internal fun ColumnScope.SandboxScreen(compact: Boolean, nav: MineNav) {
             }
             if (Sbx.depError.isNotEmpty()) { Spacer(Modifier.height(4.dp)); DiagBox(Sbx.depError) }
         }
-        MkUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        MkUndoBar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp + tabs))
     }
 }
 

@@ -73,7 +73,7 @@ internal fun convIcon(c: Conv): Ic = when {
 }
 
 /**
- * 聊天页左侧栏（照 Claude App）：现在这位助理的名字（点开切换）+ 搜索 → 作品 / 手记 / 下载 → 已置顶 → 她的最近对话 → 查看全部；
+ * 聊天页左侧栏（照 Claude App）：现在这位助理的名字（点开切换）+ 搜索 → 手记 / 下载 → 已置顶 → 她的最近对话 → 查看全部；
  * 底下左边是你的头像（去「我的」），右边「新对话」。长按一条对话：重命名 / 置顶 / 删除（ConvMenu.kt）。
  */
 @Composable
@@ -83,7 +83,6 @@ fun HistoryMenu(
     busy: Boolean,
     onOpen: (Conv) -> Unit,
     onNew: () -> Unit,
-    onWorks: () -> Unit,
     onJournal: () -> Unit,
     onMine: () -> Unit,
     onAssistants: () -> Unit,
@@ -102,7 +101,7 @@ fun HistoryMenu(
             label = "side",
         ) { showAll ->
             if (showAll) AllConvs(history, current, busy, onBack = { all = false }, onOpen = onOpen)
-            else SideMain(history, current, busy, onSearch = { all = true }, onOpen, onNew, onWorks, onJournal, onAssistants)
+            else SideMain(history, current, busy, onSearch = { all = true }, onOpen, onNew, onJournal, onAssistants)
         }
         SideFoot(Modifier.align(Alignment.BottomCenter), onMine, onNew)
     }
@@ -111,7 +110,7 @@ fun HistoryMenu(
 @Composable
 private fun SideMain(
     history: ConvStore, current: String?, busy: Boolean, onSearch: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
-    onWorks: () -> Unit, onJournal: () -> Unit, onAssistants: () -> Unit,
+    onJournal: () -> Unit, onAssistants: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     // 换助理（原型 ChBsDZwEjEacuvAiE5Crk1）：点顶上的名字，左边滑出一列头像，内容右移让位；点空白或再点名字收回
@@ -129,7 +128,7 @@ private fun SideMain(
                 val t = System.currentTimeMillis()
                 if (rail) { rail = false; shutAt = t } else if (t - shutAt > 600) rail = true
             }
-            SideBody(history, current, busy, editing, { editing = it }, onSearch, onOpen, onNew, onWorks, onJournal, narrow = false)
+            SideBody(history, current, busy, editing, { editing = it }, onSearch, onOpen, onNew, onJournal, narrow = false)
         }
     }
 }
@@ -137,17 +136,12 @@ private fun SideMain(
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
     history: ConvStore, current: String?, busy: Boolean, editing: String?, setEditing: (String?) -> Unit, onSearch: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
-    onWorks: () -> Unit, onJournal: () -> Unit, narrow: Boolean,
+    onJournal: () -> Unit, narrow: Boolean,
 ) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = if (narrow) 2.dp else 10.dp, end = 10.dp, bottom = 96.dp)) {
-            SideRow(SideIcons.artifacts, "作品", onWorks)
             SideRow(SideIcons.pen, "手记", onJournal, modifier = Modifier.onGloballyPositioned { NoteCard.from = it.boundsInRoot().center })
             // 下载：右边有在下的进度圈 / 没看过的杏色小点；点了从右边滑进下载页（侧栏留着，返回回到这里）
             SideRow(Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"), "下载", { Downloads.open = true }) { DlSideTrail() }
-            // 项目（ProjectsUi.kt）：盖在聊天页上面，跟下载页一样
-            SideRow(ProjIcons.proj, "项目", { Projects.showing = null; Projects.open = true }) {
-                if (Projects.all.isNotEmpty()) Txt("${Projects.all.size}", SideFaint, 13.sp)
-            }
             // 一道不碰边的细线
             Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(veil(.07f)))
             // 换了助理：她的对话列表交叉换上来（旧的淡出上移，新的淡入从下浮起）

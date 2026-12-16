@@ -1,0 +1,602 @@
+package com.fuguang.lueying
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/*
+ * 新版外壳（原型 LnXTF6Swqfzztfc7AKrE5m，条目在 docs/界面.md「新版外壳」）：
+ * 顶栏（左边圆形菜单键、中间标题、右边一颗胶囊）→ 上圆角 28dp 的内容卡 → 底部四格标签栏（对话 / 项目 / 沙箱 / 作品）。
+ * 对话页的内容还在 Chat.kt 里；另外三页盖在卡上（ShellPages），各自的内容分别在 ProjectsUi.kt、SbxUi.kt、WorksShelf.kt。
+ * 标签栏：点一下切换；按住横着滑，圆块跟着手指走，松手落在哪格去哪页。数值照原型的 iconPop / pillIn / pillOut / scFrame。
+ */
+object Shell {
+    const val CHAT = "chat"
+    const val PROJ = "proj"
+    const val SBX = "sbx"
+    const val WORK = "work"
+    val order = listOf(CHAT, PROJ, SBX, WORK)
+    fun title(t: String) = when (t) { PROJ -> "项目"; SBX -> "沙箱"; WORK -> "作品"; else -> "对话" }
+
+    var tab by mutableStateOf(CHAT)
+    /** 标签栏正被按住横滑：输入框、「新建项目」淡到 12%。 */
+    var scrub by mutableStateOf(false)
+
+    val BarH = 64.dp
+    /** 项目 / 沙箱 / 作品：顶栏下面多一行大标题，卡往下让 44dp。 */
+    val TitleH = 44.dp
+    val TabsH = 72.dp
+}
+
+/** 比卡亮一档的块（原型 --block）、再亮一档（--up）。 */
+internal val ShellBlock: Color get() = Skin.tint(.5f)
+internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
+private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
+
+private val MenuIc = Ic("M6 9.5h12M6 14.5h7")
+private val CardShape get() = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+
+/* ---------- 内容卡、大标题 ---------- */
+
+/** 垫在最底下：内容卡，和另外三页的大标题。 */
+@Composable
+internal fun ShellCard() {
+    val chat = Shell.tab == Shell.CHAT
+    val titled by animateFloatAsState(if (chat) 0f else 1f, tween(300, easing = Curves.standard), label = "shellTitled")
+    val ta by animateFloatAsState(if (chat) 0f else 1f, tween(180, easing = Curves.standard), label = "shellTitleA")
+    val ty by animateFloatAsState(if (chat) 0f else 1f, tween(240, easing = Curves.standard), label = "shellTitleY")
+    var last by remember { mutableStateOf(Shell.PROJ) }
+    if (!chat) last = Shell.tab
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides))) {
+        Box(Modifier.fillMaxSize().padding(top = Shell.BarH).graphicsLayer { translationY = titled * Shell.TitleH.toPx() }.background(Skin.card, CardShape))
+        if (ta > 0f) Txt(
+            Shell.title(last), Page.ink, 26.sp,
+            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta; translationY = -(1f - ty) * 6.dp.toPx() },
+            spacing = ls(.5f, 26f), weight = FontWeight.Bold, maxLines = 1,
+        )
+    }
+}
+
+/* ---------- 顶栏 ---------- */
+
+/**
+ * 左：圆形菜单键（开侧栏）。中：对话标题，项目里的对话写「项目 / 标题」，点项目名回到这个项目。
+ * 右：一颗胶囊，有话了才出现，里面是新对话和 ⋮（NewChat.kt、ConvMenu.kt 现成的两颗）。
+ */
+@Composable
+internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: String?, menuEnabled: Boolean, onMenu: () -> Unit, onNew: () -> Unit) {
+    val chat = Shell.tab == Shell.CHAT
+    Row(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        PressSurface(onMenu, Modifier.size(44.dp), shape = CircleShape, fill = ShellBlock, pressedFill = ShellUp, enabled = menuEnabled, label = "对话和助理") {
+            SvgIcon(MenuIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
+        }
+        Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+            BarTitle(chat, if (empty) null else conv, Projects.get(project))
+        }
+        val on = chat && !empty
+        val k by animateFloatAsState(if (on) 1f else 0f, if (on) spring(dampingRatio = .62f, stiffness = 420f) else tween(200, easing = Curves.accel), label = "shellDuo")
+        if (k > .01f) Row(
+            Modifier
+                .graphicsLayer { alpha = k.coerceIn(0f, 1f); val s = .85f + .15f * k; scaleX = s; scaleY = s; transformOrigin = TransformOrigin(1f, .5f) }
+                .height(44.dp).background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NewChatButton(empty, busy, true, onNew, hole = ShellBlock)
+            MoreButton(if (empty) null else conv, true)
+        }
+    }
+}
+
+@Composable
+private fun BarTitle(chat: Boolean, conv: Conv?, pj: Project?) {
+    val show = chat && (conv != null || pj != null)
+    val a by animateFloatAsState(if (show) 1f else 0f, tween(180, easing = Curves.standard), label = "shellBarTitle")
+    if (a <= 0f) return
+    Row(Modifier.graphicsLayer { alpha = a; translationY = (1f - a) * 4.dp.toPx() }, verticalAlignment = Alignment.CenterVertically) {
+        if (pj != null) {
+            Pressable({ Projects.showing = pj.id; Projects.open = true }, Modifier.weight(1f, fill = false), label = pj.name) { pr ->
+                Row(
+                    Modifier.height(36.dp).background(veil(if (pr) .1f else 0f), RoundedCornerShape(50)).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SvgIcon(ProjIcons.proj, Page.muted, 17.dp, stroke = 1.5f)
+                    Spacer(Modifier.width(6.dp))
+                    Txt(pj.name, Page.muted, 15.sp, maxLines = 1)
+                }
+            }
+            if (conv != null) Txt("/", Page.muted.copy(alpha = .5f), 15.5.sp, Modifier.padding(horizontal = 6.dp), maxLines = 1)
+        }
+        if (conv != null) Txt(conv.title, Page.ink, 15.5.sp, Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/* ---------- 另外三页 ---------- */
+
+/** 项目、沙箱、作品：盖在内容卡上。换页：旧的 120ms 淡出，新的晚 40ms 从下面 8dp 浮上来。 */
+@Composable
+internal fun ShellPages(compact: Boolean, history: ConvStore, onWork: (String) -> Unit, onBoard: () -> Unit) {
+    Shell.order.drop(1).forEach { t ->
+        key(t) {
+            ShellPage(t) {
+                when (t) {
+                    Shell.PROJ -> ProjectsTab(history)
+                    Shell.SBX -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) { SandboxScreen(compact, null) }
+                    else -> WorksTab(onWork, onBoard)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShellPage(t: String, content: @Composable () -> Unit) {
+    val on = Shell.tab == t
+    val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(200, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "shellPageA")
+    val y by animateFloatAsState(if (on) 0f else 1f, if (on) tween(260, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "shellPageY")
+    if (a <= 0f && !on) return
+    // 从顶栏下面起整块接住触摸：底下的对话页看不见了，也不能被点到、滚到
+    Box(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).padding(top = Shell.BarH)
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        Box(Modifier.fillMaxSize().padding(top = Shell.TitleH).graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape)) { content() }
+    }
+}
+
+/** 标签栏在最底下占的高度（含系统导航条）：各页的滚动内容垫出这么多再加自己的余量。 */
+@Composable
+internal fun shellBottom() = Shell.TabsH + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+/** 三页里会滚动的那一块：顶上 22dp 淡入，底下在标签栏上方淡掉，不被一刀切（docs/界面.md）。 */
+@Composable
+internal fun Modifier.shellFade(): Modifier {
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val h = size.height
+        val top = 22.dp.toPx()
+        val b0 = h - (112.dp + nav).toPx()
+        val b1 = h - (64.dp + nav).toPx()
+        if (b0 > top) drawRect(
+            Brush.verticalGradient(0f to Color.Transparent, top / h to Color.Black, b0 / h to Color.Black, b1 / h to Color.Transparent, 1f to Color.Transparent),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+}
+
+/* ---------- 底部标签栏 ---------- */
+
+private const val CELL = 78f
+private val POP_MS = intArrayOf(360, 340, 320, 360)
+
+/** 原型里的 Sp：一根有阻尼的弹簧，单位 dp。 */
+private class Sp(var x: Float, private val zeta: Float, var k: Float) {
+    var v = 0f
+    var to = x
+    fun step(dt: Float): Boolean {
+        if (x == to && v == 0f) return false
+        val n = max(1, ceil(dt / .004f).toInt())
+        val h = dt / n
+        val c = 2f * zeta * sqrt(k)
+        repeat(n) { v += (k * (to - x) - c * v) * h; x += v * h }
+        if (abs(to - x) < .01f && abs(v) < .05f) { x = to; v = 0f }
+        return true
+    }
+    fun snap(t: Float) { x = t; to = t; v = 0f }
+}
+
+private class TabCell(selected: Boolean) {
+    val pillA = Animatable(if (selected) 1f else 0f)
+    val pillS = Animatable(1f)
+    val pressA = Animatable(0f)
+    val pressS = Animatable(1.1f)
+    val fill = Animatable(if (selected) 1f else 0f)
+    val all = Animatable(if (selected) 1.05f else 1f)
+    /** 图标自己的那个动作：0 → 1 走一遍，1 = 停着。 */
+    val pop = Animatable(1f)
+    var popPressed = false
+}
+
+private class Kf(val at: Float, val v: Float, val e: Easing = LinearEasing)
+
+/** 关键帧取值：每一帧的曲线管它到下一帧这一段（同 Web Animations）。 */
+private fun keys(t: Float, vararg k: Kf): Float {
+    if (t >= 1f) return k.last().v
+    for (i in 0 until k.size - 1) {
+        val a = k[i]
+        val b = k[i + 1]
+        if (t <= b.at) {
+            val u = if (b.at > a.at) ((t - a.at) / (b.at - a.at)).coerceIn(0f, 1f) else 1f
+            return a.v + (b.v - a.v) * a.e.transform(u)
+        }
+    }
+    return k.last().v
+}
+
+private fun tabPath(d: String): Path = PathParser().parsePathString(d).toPath()
+
+/** 四个图标的路径，画在 60×60 的格子里（原型 #tabs 里的 svg）。 */
+private class TabPaths {
+    val chat1o = tabPath("M41.2 20.6A17 17 0 1 0 10.6 34.8L13 37 8.2 43H22.5")
+    val chat1f = tabPath("M41.2 20.6A17 17 0 1 0 10.6 34.8L13 37 8.2 43H22.5A18.4 18.4 0 0 1 41.2 20.6z")
+    val chat2 = tabPath("M52.4 50.2H40.6A11.4 11.4 0 1 1 50.4 44.8L49.2 47z")
+    val projL1 = tabPath("M21 8.7h18.4")
+    val projL2 = tabPath("M14.8 17.3h30.4")
+    val projBox = tabPath("M15.5 26.1H44.5a4 4 0 0 1 4 4.4L47 45.6a5.5 5.5 0 0 1-5.5 5.2H18.5a5.5 5.5 0 0 1-5.5-5.2L11.5 30.5a4 4 0 0 1 4-4.4z")
+    val chevL = tabPath("M25 24.3L19 30l6 5.7")
+    val chevR = tabPath("M35 24.3L41 30l-6 5.7")
+}
+
+@Composable
+internal fun ShellTabs(modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val sel = Shell.order.indexOf(Shell.tab).coerceAtLeast(0)
+    val scrub = Shell.scrub
+    val cells = remember { List(4) { TabCell(it == sel) } }
+    val paths = remember { TabPaths() }
+    var down by remember { mutableIntStateOf(-1) }
+    var hov by remember { mutableIntStateOf(-1) }
+    // 横滑松手落下的那一次：新圆块直接在位，旧的从 55% 淡掉
+    var quiet by remember { mutableStateOf(false) }
+
+    // 跟手的圆块：左右两条边各一根弹簧，朝手指那边硬（k900）、另一边软（k260），所以会被拉长；上方小标签另一根（k170）
+    val sL = remember { Sp(0f, 1f, 900f) }
+    val sR = remember { Sp(CELL, 1f, 900f) }
+    val sT = remember { Sp(CELL / 2, 1f, 170f) }
+    var spillL by remember { mutableFloatStateOf(0f) }
+    var spillR by remember { mutableFloatStateOf(CELL) }
+    var tipX by remember { mutableFloatStateOf(CELL / 2) }
+    var kick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(kick) {
+        if (kick == 0) return@LaunchedEffect
+        var last = 0L
+        while (true) {
+            var moving = false
+            withFrameNanos { t ->
+                val dt = if (last == 0L) 1f / 60 else ((t - last) / 1e9f).coerceIn(.001f, .064f)
+                last = t
+                sL.k = if (sL.to < sL.x) 900f else 260f
+                sR.k = if (sR.to > sR.x) 900f else 260f
+                val a = sL.step(dt)
+                val b = sR.step(dt)
+                val c = sT.step(dt)
+                moving = a || b || c
+                spillL = sL.x; spillR = sR.x; tipX = sT.x
+            }
+            if (!moving && !Shell.scrub) break
+        }
+    }
+
+    fun pop(i: Int, pressed: Boolean) {
+        val c = cells[i]
+        c.popPressed = pressed
+        scope.launch { c.pop.snapTo(0f); c.pop.animateTo(1f, tween(POP_MS[i], easing = LinearEasing)) }
+    }
+
+    cells.forEachIndexed { i, c ->
+        val lit = if (scrub) hov == i else sel == i
+        val isDown = down == i
+        val isSel = sel == i
+        // 线框 → 实心 80ms，实心 → 线框 150ms
+        LaunchedEffect(lit) { c.fill.animateTo(if (lit) 1f else 0f, tween(if (lit) 80 else 150, easing = LinearEasing)) }
+        // 按下缩到 0.94，选中弹到 1.05
+        LaunchedEffect(lit, isDown) {
+            when {
+                isDown -> c.all.animateTo(.94f, tween(80, easing = LinearEasing))
+                lit -> c.all.animateTo(1.05f, spring(dampingRatio = .5f, stiffness = 900f))
+                else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
+            }
+        }
+        // 按下那格亮一颗 54×34 的小圆块
+        LaunchedEffect(isDown) {
+            if (isDown) { c.pressS.snapTo(1f); c.pressA.animateTo(1f, tween(80, easing = LinearEasing)) }
+            else { launch { c.pressS.animateTo(1.1f, tween(250, easing = Curves.decel)) }; c.pressA.animateTo(0f, tween(250, easing = LinearEasing)) }
+        }
+        // 选中的圆块：旧的 80ms 缩到 0.78 淡掉，新的晚 30ms 从 0.85 长到原大
+        LaunchedEffect(isSel, scrub) {
+            if (isSel) {
+                if (scrub) { c.pillS.snapTo(1f); c.pillA.snapTo(.55f) }
+                else if (quiet || c.pillA.value > 0f) { c.pillS.snapTo(1f); c.pillA.snapTo(1f) }
+                else {
+                    c.pillS.snapTo(.85f)
+                    delay(30)
+                    launch { c.pillS.animateTo(1f, tween(100, easing = Curves.decel)) }
+                    c.pillA.animateTo(1f, tween(100, easing = Curves.decel))
+                }
+            } else if (c.pillA.value > 0f) {
+                val d = if (quiet) 100 else 80
+                launch { c.pillS.animateTo(.78f, tween(d, easing = LinearEasing)) }
+                c.pillA.animateTo(0f, tween(d, easing = LinearEasing))
+            }
+        }
+    }
+
+    val spillA by animateFloatAsState(if (scrub) 1f else 0f, tween(140, easing = LinearEasing), label = "tabSpill")
+    val tipA by animateFloatAsState(if (scrub) 1f else 0f, if (scrub) tween(160, easing = Curves.decel) else tween(140, easing = Curves.accel), label = "tabTip")
+    var tipW by remember { mutableIntStateOf(0) }
+    var tipText by remember { mutableStateOf("") }
+    if (hov >= 0) tipText = Shell.title(Shell.order[hov])
+
+    val block = ShellBlock
+    val up = ShellUp
+    val press = veil(.095f)
+    val off = TabOff
+    val ink = Page.ink
+
+    Box(modifier.fillMaxWidth().navigationBarsPadding().height(Shell.TabsH), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.padding(top = 6.dp).size((CELL * 4).dp, 48.dp)
+                .pointerInput(Unit) {
+                    val cellPx = CELL.dp.toPx()
+                    val slop = 8.dp.toPx()
+                    val dpPx = 1.dp.toPx()
+                    awaitEachGesture {
+                        val d = awaitFirstDown(requireUnconsumed = false)
+                        d.consume()
+                        val i0 = (d.position.x / cellPx).toInt().coerceIn(0, 3)
+                        val t0 = System.currentTimeMillis()
+                        quiet = false
+                        down = i0
+                        var on = false
+                        var commit = false
+                        try {
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                val ch = e.changes.firstOrNull { it.id == d.id } ?: break
+                                if (!ch.pressed) { ch.consume(); commit = true; break }
+                                if (!on && abs(ch.position.x - d.position.x) >= slop) {
+                                    on = true
+                                    down = -1
+                                    sL.snap(i0 * CELL); sR.snap(i0 * CELL + CELL); sT.snap(i0 * CELL + CELL / 2)
+                                    spillL = sL.x; spillR = sR.x; tipX = sT.x
+                                    hov = i0
+                                    Shell.scrub = true
+                                    kick++
+                                }
+                                if (on) {
+                                    val fx = (ch.position.x / dpPx).coerceIn(CELL / 2, CELL * 4 - CELL / 2)
+                                    val i = ((fx - CELL / 2) / CELL).roundToInt().coerceIn(0, 3)
+                                    sL.to = fx - CELL / 2; sR.to = fx + CELL / 2; sT.to = fx
+                                    if (i != hov) {
+                                        hov = i
+                                        pop(i, false)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                                ch.consume()
+                            }
+                        } finally {
+                            if (on) {
+                                // 松手：圆块回到落下的那格；没松在标签栏上（手势被打断）就回原来那格
+                                val i = if (commit && hov >= 0) hov else Shell.order.indexOf(Shell.tab).coerceAtLeast(0)
+                                sL.to = i * CELL; sR.to = i * CELL + CELL; sT.to = i * CELL + CELL / 2
+                                quiet = true
+                                hov = -1
+                                Shell.scrub = false
+                                if (commit) Shell.tab = Shell.order[i]
+                            } else {
+                                // 普通点按：小圆块至少亮够 90ms
+                                val left = (90 - (System.currentTimeMillis() - t0)).coerceAtLeast(0)
+                                scope.launch { delay(left); if (down == i0) down = -1 }
+                                if (commit && Shell.order[i0] != Shell.tab) { Shell.tab = Shell.order[i0]; pop(i0, true) }
+                            }
+                        }
+                    }
+                },
+        ) {
+            if (spillA > 0f) Canvas(Modifier.matchParentSize()) {
+                val w = max(48f, spillR - spillL).dp.toPx()
+                drawRoundRect(up.copy(alpha = up.alpha * spillA), Offset(spillL.dp.toPx(), 0f), Size(w, size.height), CornerRadius(size.height / 2))
+            }
+            Row {
+                cells.forEachIndexed { i, c ->
+                    val name = Shell.title(Shell.order[i])
+                    Canvas(
+                        Modifier.size(CELL.dp, 48.dp).semantics {
+                            contentDescription = name
+                            onClick(name) { Shell.tab = Shell.order[i]; true }
+                        },
+                    ) {
+                        val mid = Offset(size.width / 2, size.height / 2)
+                        if (c.pillA.value > 0f) scale(c.pillS.value, c.pillS.value, mid) {
+                            drawRoundRect(block.copy(alpha = block.alpha * c.pillA.value), cornerRadius = CornerRadius(size.height / 2))
+                        }
+                        if (c.pressA.value > 0f) scale(c.pressS.value, c.pressS.value, mid) {
+                            val w = 54.dp.toPx()
+                            val h = 34.dp.toPx()
+                            drawRoundRect(press.copy(alpha = press.alpha * c.pressA.value), Offset(mid.x - w / 2, mid.y - h / 2), Size(w, h), CornerRadius(h / 2))
+                        }
+                        val k = 24.dp.toPx() / 60f
+                        translate(mid.x - 12.dp.toPx(), mid.y - 12.dp.toPx()) {
+                            scale(k, k, Offset.Zero) {
+                                scale(c.all.value, c.all.value, Offset(30f, 30f)) {
+                                    val hover = Shell.scrub && hov == i
+                                    tabIcon(i, paths, c.fill.value, c.pop.value, c.popPressed, c.pressA.value, off, ink, if (hover) up else block)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (tipA > 0f) Box(
+                Modifier
+                    .offset { IntOffset((tipX.dp.toPx() - tipW / 2f).roundToInt(), (-34).dp.roundToPx()) }
+                    .onSizeChanged { tipW = it.width }
+                    .graphicsLayer { alpha = tipA }
+                    .shadow(6.dp, RoundedCornerShape(12.dp), clip = false)
+                    .background(Color(0xFFEEEEEE), RoundedCornerShape(12.dp))
+                    .height(24.dp).padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) { Txt(tipText, Color(0xFF131313), 13.sp, weight = FontWeight.Medium, maxLines = 1) }
+        }
+    }
+}
+
+private val TabStroke = Stroke(3.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+private fun Color.a(k: Float) = copy(alpha = alpha * k)
+
+private inline fun DrawScope.tabLayer(block: DrawScope.() -> Unit) {
+    val c = drawContext.canvas
+    c.saveLayer(Rect(-10f, -10f, 70f, 70f), Paint())
+    block()
+    c.restore()
+}
+
+/**
+ * 一个图标：f = 0 线框、1 实心；t = 它自己那个动作走到哪了（1 = 停着）。
+ * 对话歪 8°、项目两条横线压到盒盖再弹回、沙箱括号撑开、作品两张卡多张开 6°。
+ */
+private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: Boolean, held: Float, off: Color, ink: Color, hole: Color) {
+    val o = 1f - f
+    val std = Curves.standard
+    val dec = Curves.decel
+    when (i) {
+        0 -> rotate(keys(t, Kf(0f, 0f, dec), Kf(.3f, -8f, std), Kf(.72f, 1.5f, std), Kf(1f, 0f)), Offset(30f, 30f)) {
+            if (o > 0f) { drawPath(p.chat1o, off.a(o), style = TabStroke); drawPath(p.chat2, off.a(o), style = TabStroke) }
+            if (f > 0f) {
+                drawPath(p.chat1f, ink.a(f)); drawPath(p.chat1f, ink.a(f), style = TabStroke)
+                drawPath(p.chat2, ink.a(f)); drawPath(p.chat2, ink.a(f), style = TabStroke)
+            }
+        }
+        1 -> {
+            fun dy(d: Float) = keys(t, Kf(0f, 0f, dec), Kf(.3f, d), Kf(.5f, d, std), Kf(.82f, -d * .14f, std), Kf(1f, 0f))
+            val line = lerp(off, ink, f)
+            translate(0f, dy(8f)) { drawPath(p.projL1, line, style = TabStroke) }
+            translate(0f, dy(3.6f)) { drawPath(p.projL2, line, style = TabStroke) }
+            val s = keys(t, Kf(0f, 1f, dec), Kf(.4f, 1.06f, std), Kf(1f, 1f))
+            scale(s, s, Offset(30f, 30f)) {
+                if (o > 0f) drawPath(p.projBox, off.a(o), style = TabStroke)
+                if (f > 0f) { drawPath(p.projBox, ink.a(f)); drawPath(p.projBox, ink.a(f), style = TabStroke) }
+            }
+        }
+        2 -> {
+            val at = Offset(11.5f, 11.5f)
+            val sz = Size(37f, 37f)
+            val r = CornerRadius(6.5f)
+            if (o > 0f) drawRoundRect(off.a(o), at, sz, r, style = TabStroke)
+            if (f > 0f) { drawRoundRect(ink.a(f), at, sz, r); drawRoundRect(ink.a(f), at, sz, r, style = TabStroke) }
+            // 按着时两个括号各往里靠 1.4，松手往外撑到 1.8 再回来
+            fun dx(sg: Float) = if (t < 1f) keys(t, Kf(0f, if (pressed) 1.4f * sg else 0f, dec), Kf(.4f, -1.8f * sg, std), Kf(1f, 0f)) else 1.4f * sg * held
+            val st = Stroke(3.4f + f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val c = lerp(off, hole, f)
+            translate(dx(1f), 0f) { drawPath(p.chevL, c, style = st) }
+            translate(dx(-1f), 0f) { drawPath(p.chevR, c, style = st) }
+        }
+        else -> {
+            fun fan(d: Float) = keys(t, Kf(0f, 0f, dec), Kf(.32f, d, std), Kf(.74f, -d * .18f, std), Kf(1f, 0f))
+            val fp = Offset(21.3f, 34.5f)
+            val bp = Offset(39.5f, 25.2f)
+            val fAt = Offset(10.05f, 19f)
+            val fSz = Size(22.5f, 31f)
+            val bAt = Offset(28f, 9.2f)
+            val bSz = Size(23f, 32f)
+            val r = CornerRadius(5f)
+            val fr = -5.5f + fan(-6f)
+            val br = 5.5f + fan(6f)
+            // 后面那张被前面那张挡住的部分挖掉：线框时贴着挖，实心时四周多留一圈缝
+            fun cut(w: Float) = rotate(fr, fp) {
+                drawRoundRect(Color.Black, fAt, fSz, r, blendMode = BlendMode.Clear)
+                drawRoundRect(Color.Black, fAt, fSz, r, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round), blendMode = BlendMode.Clear)
+            }
+            if (o > 0f) tabLayer {
+                rotate(br, bp) { drawRoundRect(off.a(o), bAt, bSz, r, style = TabStroke) }
+                cut(3.4f)
+            }
+            if (f > 0f) tabLayer {
+                rotate(br, bp) { drawRoundRect(ink.a(f), bAt, bSz, r); drawRoundRect(ink.a(f), bAt, bSz, r, style = TabStroke) }
+                cut(9.6f)
+            }
+            rotate(fr, fp) {
+                if (o > 0f) drawRoundRect(off.a(o), fAt, fSz, r, style = TabStroke)
+                if (f > 0f) { drawRoundRect(ink.a(f), fAt, fSz, r); drawRoundRect(ink.a(f), fAt, fSz, r, style = TabStroke) }
+            }
+        }
+    }
+}

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -26,7 +27,7 @@ import androidx.compose.ui.unit.dp
 private const val BUBBLE = "M12.24 25.34A11 11 0 1 0 5.37 17.85C5.9 20.6 5.7 23.3 5.1 26.2C7.8 26.2 10.2 25.9 12.24 25.34Z"
 
 @Composable
-fun NewChatButton(empty: Boolean, busy: Boolean, compact: Boolean, onNew: () -> Unit) {
+fun NewChatButton(empty: Boolean, busy: Boolean, compact: Boolean, onNew: () -> Unit, hole: Color = Page.ground) {
     val shown by animateFloatAsState(
         if (empty) 0f else 1f,
         if (empty) tween(200, easing = Curves.accel) else spring(dampingRatio = .62f, stiffness = 420f), label = "newChat",
@@ -42,7 +43,6 @@ fun NewChatButton(empty: Boolean, busy: Boolean, compact: Boolean, onNew: () -> 
         val p by animateFloatAsState(if (pressed) 1f else 0f, if (pressed) tween(90) else spring(dampingRatio = .5f, stiffness = 600f), label = "newChatPress")
         Box(Modifier.size(round).graphicsLayer { alpha = p; val s = .6f + .4f * p; scaleX = s; scaleY = s }.background(veil(.08f), CircleShape))
         val fill = Page.ink.copy(alpha = .86f - .14f * p)
-        val hole = Page.ground
         Canvas(Modifier.size(if (compact) 26.dp else 29.dp).graphicsLayer { val s = 1f - .08f * p; scaleX = s; scaleY = s }) {
             val k = size.minDimension / 32f
             scale(k, k, pivot = Offset.Zero) {

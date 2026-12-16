@@ -97,10 +97,11 @@ fun ProjectsLayer(history: ConvStore) {
     var insOpen by remember { mutableStateOf(false) }
     var projMenu by remember { mutableStateOf(false) }
     var fileMenu by remember { mutableStateOf<ProjFile?>(null) }
-    LaunchedEffect(open) { if (!open) { sub = ""; Projects.showing = null } }
+    // 列表在底部标签「项目」里（ProjectsTab）；这一层只管一个项目和它里面的页。收起的动画走完再忘掉是哪个项目，免得滑出去的路上变空
+    LaunchedEffect(open) { if (!open) { kotlinx.coroutines.delay(260); sub = ""; Projects.showing = null } }
     val id = Projects.showing
     val page = when { id == null -> "list"; sub.isNotEmpty() -> sub; else -> "proj" }
-    if (open) BackHandler { if (sub.isNotEmpty()) sub = "" else if (id != null) Projects.showing = null else Projects.open = false }
+    if (open) BackHandler { if (sub.isNotEmpty()) sub = "" else Projects.open = false }
     if (k <= 0f) return
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -140,7 +141,8 @@ fun ProjectsLayer(history: ConvStore) {
             ) { pg ->
                 val p = Projects.get(id)
                 when {
-                    pg == "list" || p == null -> ProjList(history, onClose = { Projects.open = false }, onNew = { naming = "" })
+                    // 没有要看的项目（刚删掉）：收起，回到标签页里的列表
+                    pg == "list" || p == null -> { LaunchedEffect(Unit) { Projects.open = false }; Box(Modifier.fillMaxSize()) }
                     pg == "doc" -> DocPage(onBack = { sub = "" }) { t, b -> Projects.addDoc(p.id, t, b); sub = "" }
                     pg == "ctx" -> Column(Modifier.fillMaxSize()) {
                         Head("上下文", onBack = { sub = "" })
@@ -149,7 +151,7 @@ fun ProjectsLayer(history: ConvStore) {
                     else -> Row(Modifier.fillMaxSize()) {
                         ProjDetail(
                             p, history, Modifier.weight(1f),
-                            onBack = { Projects.showing = null },
+                            onBack = { Projects.open = false },
                             onMore = { projMenu = true },
                             onCtx = { if (two) ctxSide = !ctxSide else sub = "ctx" },
                             onIns = { insOpen = true },
@@ -292,13 +294,39 @@ private fun ago(t: Long): String {
 
 /* ---------- 列表 ---------- */
 
+/** 底部标签「项目」里的列表（Shell.kt）。点一个项目，ProjectsLayer 从右边推进来；新建项目的小卡画在标签栏上面（ProjNewSheet）。 */
 @Composable
-private fun ProjList(history: ConvStore, onClose: () -> Unit, onNew: () -> Unit) {
+internal fun ProjectsTab(history: ConvStore) {
+    ProjList(history, onNew = { tabNaming = true })
+}
+
+private var tabNaming by mutableStateOf(false)
+
+@Composable
+internal fun ProjNewSheet() {
+    val open = tabNaming
+    Sheet(open, onDismiss = { tabNaming = false }) {
+        var v by remember(open) { mutableStateOf("") }
+        Field(v, "项目名", single = true) { v = it.take(40) }
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SheetButton("取消", false, Modifier.weight(1f)) { tabNaming = false }
+            SheetButton("创建", true, Modifier.weight(1f), enabled = v.isNotBlank()) {
+                val nid = Projects.create(v)
+                tabNaming = false
+                Projects.showing = nid; Projects.open = true
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjList(history: ConvStore, onNew: () -> Unit) {
     var q by remember { mutableStateOf("") }
+    val tabs = shellBottom()
+    val dim by animateFloatAsState(if (Shell.scrub) .12f else 1f, tween(200, easing = Curves.standard), label = "projDim")
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Head("项目", onBack = onClose)
-            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().align(Alignment.CenterHorizontally).padding(horizontal = 18.dp)) {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().align(Alignment.CenterHorizontally).padding(start = 18.dp, end = 18.dp, top = 14.dp)) {
                 if (Projects.all.isNotEmpty()) BasicTextField(
                     q, { q = it }, singleLine = true,
                     textStyle = TextStyle(color = Page.ink, fontSize = 15.sp, fontFamily = Sans),
@@ -316,11 +344,11 @@ private fun ProjList(history: ConvStore, onClose: () -> Unit, onNew: () -> Unit)
             val list = Projects.all.filter { q.isBlank() || it.name.contains(q.trim(), true) }
             if (Projects.all.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 SvgIcon(ProjIcons.proj, Page.muted.copy(alpha = .45f), 64.dp, stroke = 1.1f)
-            } else Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            } else Column(Modifier.weight(1f).fillMaxWidth().shellFade().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = tabs + 110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 list.forEachIndexed { i, p ->
                     key(p.id) {
                         val n = Projects.convs(p.id, history).size
-                        PressSurface({ Projects.showing = p.id }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 10.dp).rise(i, p.id), shape = RoundedCornerShape(16.dp), fill = Color.Transparent, pressedFill = CardPress, pressScale = .98f, label = p.name) {
+                        PressSurface({ Projects.showing = p.id; Projects.open = true }, Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 10.dp).rise(i, p.id), shape = RoundedCornerShape(16.dp), fill = Color.Transparent, pressedFill = CardPress, pressScale = .98f, label = p.name) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(40.dp).background(Skin.accent.copy(alpha = .13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { SvgIcon(ProjIcons.proj, Skin.accent, 20.dp, stroke = 1.5f) }
                                 Spacer(Modifier.width(14.dp))
@@ -335,7 +363,7 @@ private fun ProjList(history: ConvStore, onClose: () -> Unit, onNew: () -> Unit)
                 }
             }
         }
-        Pill("新建项目", Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp), onClick = onNew)
+        Pill("新建项目", Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = tabs + 56.dp).graphicsLayer { alpha = dim }, onClick = onNew)
     }
 }
 

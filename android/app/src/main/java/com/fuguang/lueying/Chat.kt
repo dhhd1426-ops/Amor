@@ -60,6 +60,8 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.Alignment
@@ -879,7 +881,8 @@ fun ChatPage(
     /** 侧栏「管理助理」：去「我的 → 助理」。 */
     onAssistants: () -> Unit = onMine,
 ) {
-    val side = if (compact) (if (tiny) 18.dp else 24.dp) else (width * .052f)
+    // 新版外壳（Shell.kt）：对话在内容卡里，离卡边 16dp
+    val side = if (compact) 16.dp else (width * .052f)
     val scope = rememberCoroutineScope()
     val title = Memory.active.name
     LaunchedEffect(Memory.activeId) { chat.followPersona() }
@@ -917,9 +920,6 @@ fun ChatPage(
     var viewing by remember { mutableStateOf<String?>(null) }
     // 正在全屏看的作品
     var workOpen by remember { mutableStateOf<String?>(null) }
-    // 侧栏「作品」：所有做过的作品
-    var shelf by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(enabled = shelf) { shelf = false }
     // 侧栏「画板」：计划、安排、日程
     // 长按菜单、选择文字、小提示
     var press by remember { mutableStateOf<MsgPress?>(null) }
@@ -934,6 +934,13 @@ fun ChatPage(
     val dressing = Whale.dressing
     var editFly by remember { mutableStateOf<Pair<String, androidx.compose.ui.geometry.Rect>?>(null) }
     var flyHost by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    // 底部标签（Shell.kt）：在项目 / 沙箱 / 作品页按返回，回到对话；换到别的页时收键盘
+    androidx.activity.compose.BackHandler(enabled = Shell.tab != Shell.CHAT) { Shell.tab = Shell.CHAT }
+    val focusOwner = androidx.compose.ui.platform.LocalFocusManager.current
+    val softKeys = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Shell.tab) { if (Shell.tab != Shell.CHAT) { focusOwner.clearFocus(); softKeys?.hide() } }
+    val tabA by animateFloatAsState(if (Shell.tab == Shell.CHAT) 1f else 0f, if (Shell.tab == Shell.CHAT) tween(200, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "tabA")
+    val scrubA by animateFloatAsState(if (Shell.scrub) .12f else 1f, tween(200, easing = Curves.standard), label = "scrubA")
     androidx.activity.compose.BackHandler(enabled = menu && !dressing) { menu = false }
     LaunchedEffect(Projects.chatTick) { if (Projects.chatTick > 0) menu = false }
     LaunchedEffect(dressing) { if (dressing) menu = false }
@@ -966,23 +973,21 @@ fun ChatPage(
     }
     // 以前在 SideEffect 里读 chat.draft：每打一个字整页重组。现在在后台跟着这些值，变了才写
     LaunchedEffect(chat) {
-        snapshotFlow { Whale.dressing || menu || shelf || workOpen != null || thinkOpen || picker || press != null || viewing != null || selectText != null || chat.draft.isNotBlank() || imeOpen || ChatTools.open || chat.atts.isNotEmpty() }
+        snapshotFlow { Whale.dressing || menu || workOpen != null || thinkOpen || picker || press != null || viewing != null || selectText != null || chat.draft.isNotBlank() || imeOpen || ChatTools.open || chat.atts.isNotEmpty() }
             .collect { Zen.held = it }
     }
     // 鲸鱼娘让路：助理在回复、键盘开着、输入框里有字时不说自己的话；侧栏完全拉开、整页卡片打开时停帧
     LaunchedEffect(chat) { snapshotFlow { chat.busy || imeOpen || chat.draft.isNotBlank() }.collect { Whale.hold("chat", it) } }
-    LaunchedEffect(Unit) { snapshotFlow { (!Whale.dressing && menuP() > .98f) || MineCard.open }.collect { Whale.cover(it) } }
+    LaunchedEffect(Unit) { snapshotFlow { (!Whale.dressing && menuP() > .98f) || MineCard.open || Shell.tab != Shell.CHAT }.collect { Whale.cover(it) } }
     // 换装时输入框和对话退下去，主页标志收起
     val dressA by animateFloatAsState(if (Whale.dressing && Whale.active) 1f else 0f, tween(if (Whale.dressing) 320 else 200, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "dress")
     val hello = chat.messages.isEmpty() && !chat.busy
-    var headerHeight by remember { mutableIntStateOf(0) }
-    val topGap = if (compact) 26.dp else 38.dp
     val bottomGap = if (compact) 22.dp else 30.dp
     val menuW = min(width.value * .86f, 340f).dp
     val menuPx = with(density) { menuW.toPx() }
     val flingPx = with(density) { 350.dp.toPx() }
     // 横着拖整页：关着往右拉开、开着往左收回；竖着划还是滚对话，横向滚动的块（代码等）自己先吃掉手势。别的弹层开着时不接
-    val menuDraggable = !dressing && !picker && !thinkOpen && !shelf && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
+    val menuDraggable = !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
     Box(
         Modifier.fillMaxSize().background(Skin.shade(.38f))
             .draggable(
@@ -1001,20 +1006,21 @@ fun ChatPage(
       Box(Modifier.fillMaxSize()) {
         WhaleHooks(chat)
         SpeechHooks(chat)
+        // 新版外壳（Shell.kt）：最底下是内容卡，顶栏在卡外，对话和输入框在卡里
+        ShellCard()
         Column(
             Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding()
-                .padding(start = side, end = side, top = topGap, bottom = bottomGap),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                // 键盘收着：输入框停在标签栏上方；键盘升起：跟着键盘走，标签栏留在键盘后面
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = Shell.TabsH + 6.dp - bottomGap))))
+                .padding(bottom = bottomGap),
         ) {
-            Box(Modifier.onSizeChanged { headerHeight = it.height }) {
-                ChatHeader(compact, hello, false, chat.convId?.let { chat.history.get(it) }, chat.project, menuEnabled = !dressing, onMenu = { menu = true }) { Chats.fresh() }
-            }
+            ShellBar(hello, false, chat.convId?.let { chat.history.get(it) }, chat.project, menuEnabled = !dressing, onMenu = { menu = true }) { Chats.fresh() }
             Box(
-                Modifier.weight(1f).fillMaxWidth()
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = side)
                     .onGloballyPositioned { val r = it.boundsInWindow(); Whale.room(r.top, r.bottom - if (hello) 0f else with(density) { InputUnder.toPx() }) }
-                    .graphicsLayer { alpha = 1f - dressA * (if (hello) 1f else .75f) },
+                    .graphicsLayer { alpha = (1f - dressA * (if (hello) 1f else .75f)) * tabA },
                 contentAlignment = Alignment.Center,
             ) {
                 // 问候放在标题和输入框之间这一块：键盘升起、输入框变两行时，这块跟着变矮，问候始终在剩下空间的正中间（逐帧跟键盘走）
@@ -1023,7 +1029,7 @@ fun ChatPage(
                     pressed = press?.index ?: -1, onLong = { if (!chat.busy || it.index < chat.messages.size) press = it })
                 WhaleTouch()
             }
-            Box(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - dressA; translationY = dressA * 24.dp.toPx() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = if (compact) 12.dp else side).graphicsLayer { alpha = (1f - dressA) * tabA * scrubA; translationY = dressA * 24.dp.toPx() }, contentAlignment = Alignment.Center) {
                 ChatInput(
                     compact, blur, toTitle, store.activeModel, store.activeProvider, store.effort(), chat, attach, flight,
                     pickerOpen = picker,
@@ -1046,10 +1052,16 @@ fun ChatPage(
             onBarge = { Speech.stopMessages(); if (chat.busy) chat.stop() },
         )
         if (Talk.open || Talk.shown > 0f) VoiceBackdrop(chat)
-        Whale.Stage(Modifier.fillMaxSize().then(if (Whale.editing) Modifier.zIndex(5f) else Modifier.passTouches()))
+        Whale.Stage(Modifier.fillMaxSize().graphicsLayer { alpha = tabA }.then(if (Whale.editing) Modifier.zIndex(5f) else Modifier.passTouches()))
         if (Talk.open || Talk.shown > 0f) VoiceControls(chat, title)
         SendFlightLayer(flight)
         WhaleDressSheet()
+        // 项目 / 沙箱 / 作品三页盖在内容卡上，标签栏在最底下；语音页、换装、摆她的位置时标签栏让开
+        ShellPages(compact, chat.history, onWork = { workOpen = it }) {
+            Chats.fresh()
+            Chats.current?.let { it.draft = "帮我搭一块画板："; it.focusTick++ }
+        }
+        if (!dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
         if (menuOn) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = menuP() }.background(Skin.scrim(.68f))
@@ -1070,7 +1082,6 @@ fun ChatPage(
                     chat.history, chat.convId, chat.busy,
                     onOpen = { Chats.open(it); menu = false },
                     onNew = { Chats.fresh(); menu = false },
-                    onWorks = { menu = false; shelf = true },
                     onJournal = { menu = false; NoteCard.open = true },
                     onMine = { onMine() },
                     onAssistants = { menu = false; onAssistants() },
@@ -1087,11 +1098,6 @@ fun ChatPage(
         }
         // 思考原文、正文每来一个字都在变：放进自己的小范围里读，不让整个聊天页跟着重组
         LiveThinkDrawer(chat, store, thinkOpen, thinkOf) { thinkOpen = false }
-        WorksShelf(shelf, onClose = { shelf = false }, onOpen = { shelf = false; workOpen = it }) {
-            shelf = false
-            Chats.fresh()
-            Chats.current?.let { it.draft = "帮我搭一块画板："; it.focusTick++ }
-        }
         NoteImageViewer(viewing) { viewing = null }
         WorkViewer(workOpen, onClose = { workOpen = null }, onFix = { msg ->
             // 关掉作品页，把问题当作一条消息发给她，她自己读原稿改
@@ -1147,43 +1153,10 @@ fun ChatPage(
                 ) { UserBubble(text, compact, Modifier) }
             }
         }
+        ProjNewSheet()
         SelectTextPage(selectText) { selectText = null }
         ConvMenuLayer(chat.history)
         BoxToast(toast, Modifier.align(Alignment.BottomCenter).padding(bottom = 150.dp)) { toast = null }
-    }
-}
-
-@Composable
-private fun ChatHeader(compact: Boolean, empty: Boolean, busy: Boolean, conv: Conv?, project: String?, menuEnabled: Boolean, onMenu: () -> Unit, onNew: () -> Unit) {
-    // 左：侧栏（对话、作品、手记、切换助理、新对话）；右：新对话（照 Claude App），有话了再加一个 ⋮（ConvMenu.kt）
-    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Pressable(onMenu, Modifier.align(Alignment.CenterStart), enabled = menuEnabled, label = "对话和助理") { pressed ->
-            SvgIcon(Ic("M4 6.5h15M4 12h10M4 17.5h13"), if (pressed) Page.ink else Page.ink.copy(alpha = .85f), 22.dp, modifier = Modifier.padding(6.dp))
-        }
-        // 项目里的对话：正中一枚「项目名」，点了回到这个项目（ProjectsUi.kt）
-        val pj = Projects.get(project)
-        androidx.compose.animation.AnimatedVisibility(
-            pj != null, Modifier.align(Alignment.Center),
-            enter = androidx.compose.animation.fadeIn(tween(240)) + androidx.compose.animation.slideInVertically(tween(240, easing = Curves.standard)) { -it / 4 },
-            exit = androidx.compose.animation.fadeOut(tween(160)),
-        ) {
-            var last by remember { mutableStateOf("") }
-            if (pj != null) last = pj.name
-            Pressable({ if (pj != null) { Projects.showing = pj.id; Projects.open = true } }, label = last) { pr ->
-                Row(
-                    Modifier.widthIn(max = 220.dp).background(veil(if (pr) .1f else 0f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SvgIcon(ProjIcons.proj, Page.muted, 16.dp, stroke = 1.5f)
-                    Spacer(Modifier.width(6.dp))
-                    Txt(last, Page.muted, 14.sp, maxLines = 1)
-                }
-            }
-        }
-        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-            NewChatButton(empty, busy, compact, onNew)
-            MoreButton(if (empty) null else conv, compact)
-        }
     }
 }
 
