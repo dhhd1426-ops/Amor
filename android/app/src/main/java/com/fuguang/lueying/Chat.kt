@@ -948,6 +948,7 @@ fun ChatPage(
     LaunchedEffect(Projects.chatTick) { if (Projects.chatTick > 0) menu = false }
     // 侧栏收起：铺满整屏的「全部对话 / 搜索」跟着收回；它开着时侧栏放宽到整屏（soft 弹簧，和侧栏开合同一条）
     LaunchedEffect(menu) { if (!menu) SideAll.open = false }
+    LaunchedEffect(Shell.menuTick) { if (Shell.menuTick > 0) menu = true }
     val sideWide by animateFloatAsState(if (menu && SideAll.open) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = .894f, stiffness = 180f), label = "sideWide")
     LaunchedEffect(dressing) { if (dressing) menu = false }
     // 侧栏跟手拖（原型 18wFrtuDFDTLLPcaZ6eVHz）：拖动中的位置放 menuDrag，松手交回 menuA，用 soft 弹簧（k180 c24）接着手指的速度走完。

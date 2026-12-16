@@ -99,7 +99,7 @@ private sealed interface Phase {
  * 第三格「恢复」（第 561 版，原型 Sd6NmbsWgxfupqEukqnAet）：选一份 .fgly 或打包的 .zip → 读出是哪天的、多大 →「恢复并重启」（Backup.stage / commit）。
  */
 @Composable
-internal fun BackupRow(i: Int, t: Float) {
+internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -156,7 +156,7 @@ internal fun BackupRow(i: Int, t: Float) {
         MineRow(i, t, "备份", "", {
             if (shown.targetState) close()
             else { shown.targetState = true; scope.launch { sizes = Backup.sizes(ctx) } }
-        }, glyph = { SvgIcon(down, warm, 19.dp) }, subSlot = {
+        }, glyph = { if (flat) SvgIcon(down, SideIco, 21.dp, stroke = 1.6f) else SvgIcon(down, warm, 19.dp) }, flat = flat, subSlot = {
             // 副标题换字时交叉过渡（收回以后才换成「刚刚备份」）
             AnimatedContent(
                 line,
@@ -164,7 +164,7 @@ internal fun BackupRow(i: Int, t: Float) {
                 label = "line",
             ) { Txt(it, if (it.startsWith("刚刚")) warm else Page.muted, 12.sp, maxLines = 1) }
         }) {
-            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+            if (!flat) SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
         }
 
         if (shown.currentState || shown.targetState) {

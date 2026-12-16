@@ -74,7 +74,7 @@ object MineCard : FloatCard()
 
 private val person = Ic("M5.5 19.5c.9-3.4 3.4-5.3 6.5-5.3s5.6 1.9 6.5 5.3", circles = listOf(floatArrayOf(12f, 8.5f, 3.4f)))
 private val chevron = Ic("M9.5 6l6 6-6 6")
-private val taskIc = Ic("M12 20a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM12 8.5v4l2.6 1.8M9.5 2.5h5")
+private val plug = Ic("M5.5 13h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 4 18.5v-4A1.5 1.5 0 0 1 5.5 13zM14.5 4h4A1.5 1.5 0 0 1 20 5.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 9.5v-4A1.5 1.5 0 0 1 14.5 4zM7.5 13V9.5a2 2 0 0 1 2-2H13M16.5 11v3.5a2 2 0 0 1-2 2H11")
 private val tune = Ic("M6 4v5M6 14v6M12 4v2M12 11v9M18 4v9M18 18v2", circles = listOf(floatArrayOf(6f, 11.5f, 2.3f), floatArrayOf(12f, 8.5f, 2.3f), floatArrayOf(18f, 15.5f, 2.3f)))
 private val warm: Color get() = Skin.accent
 private val warmInk: Color get() = Skin.onAccent
@@ -106,15 +106,16 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
         },
         onClosed = { nav.screen = "mine"; nav.persona = ""; nav.entry = "" },
         above = { MemoryCardHost(); AvatarCropHost(); IconCropHost() },
+        // 第 1 级和用量页：页面是更深的底，上面一张张卡（毛玻璃主题没有实心的底，照旧）
+        ground = { s -> if ((s == "mine" || s == "usage") && !Skin.frost) Page.ground else null },
+        bareRoot = true,
     ) { screen, rise ->
         when (screen) {
-            "mine" -> Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
-                MineCardBody(store, rise, { nav.screen = it }) { x ->
-                    SpotFlash.set(x.key)
-                    when {
-                        x.tab >= 0 -> nav.open(Memory.activeId, x.tab)
-                        x.screen != "mine" -> { nav.screen = x.screen }
-                    }
+            "mine" -> MineCardBody(store, rise, { nav.screen = it }, onWho = { SpotFlash.set("name"); nav.open(Memory.activeId, 0) }) { x ->
+                SpotFlash.set(x.key)
+                when {
+                    x.tab >= 0 -> nav.open(Memory.activeId, x.tab)
+                    x.screen != "mine" -> { nav.screen = x.screen }
                 }
             }
             "about" -> AboutPage { nav.screen = "mine" }
@@ -139,128 +140,112 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
     }
 }
 
+/**
+ * 「我的」第 1 级（原型 LnXTF6Swqfzztfc7AKrE5m）：顶上一行是菜单键（回侧栏）和搜索设置的放大镜，往上滚时菜单键旁边淡出小字「我的」；
+ * 下面大标题「我的」，再一组一张连体卡：你 → 助理 / 用量 → 功能 / 世界书 → MCP 服务 / 语音 → 主题 / Wallpaper 引擎 / 鲸鱼娘 → 备份 / 关于。
+ * 定时任务在侧栏「更多」里，这里不再放。
+ */
 @Composable
-private fun MineCardBody(store: AssistantStore, t: Float, onGo: (String) -> Unit, onSpot: (SettingSpot) -> Unit) {
-    val me = Memory.userName.trim()
+private fun MineCardBody(store: AssistantStore, t: Float, onGo: (String) -> Unit, onWho: () -> Unit, onSpot: (SettingSpot) -> Unit) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxWidth().padding(start = 6.dp, end = if (Skin.wholeCards) 0.dp else 40.dp, bottom = 14.dp).mineRise(0, t)) {
-        SearchHead(searching, query, { query = it }, { searching = true }, { searching = false; query = "" }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AvatarFace(Avatars.ME, me.takeLast(1).ifEmpty { "你" }, Brush.linearGradient(listOf(warm, Color(0xFFB97F62))), 38.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Txt("我的", Page.ink, 19.sp, spacing = ls(2.6f, 19f), family = Serif)
+    val scroll = rememberScrollState()
+    Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().offset(y = if (Skin.wholeCards) (-12).dp else 0.dp).padding(end = if (Skin.wholeCards) 0.dp else 40.dp).mineRise(0, t)) {
+            SearchHead(searching, query, { query = it }, { searching = true }, { searching = false; query = "" }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ShellRound(ShellMenuIc, "对话和助理") { MineCard.open = false; Shell.menuTick++ }
+                    Txt(
+                        "我的", Page.ink, 16.sp,
+                        Modifier.padding(start = 14.dp).graphicsLayer { alpha = ((scroll.value - 18.dp.toPx()) / 26.dp.toPx()).coerceIn(0f, 1f) },
+                        weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1,
+                    )
                 }
             }
         }
-    }
-    androidx.compose.animation.AnimatedContent(
-        searching,
-        transitionSpec = { androidx.compose.animation.fadeIn(tween(220, 80)) togetherWith androidx.compose.animation.fadeOut(tween(150)) },
-        label = "mineSearch",
-    ) { on ->
-        if (on) SearchResults(query, { query = it }) { x ->
-            searching = false; query = ""
-            if (x.screen == "mine") SpotFlash.set(x.key) else onSpot(x)
-        } else Column { MineCardList(store, t, onGo) }
+        androidx.compose.animation.AnimatedContent(
+            searching, Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = { androidx.compose.animation.fadeIn(tween(220, 80)) togetherWith androidx.compose.animation.fadeOut(tween(150)) },
+            label = "mineSearch",
+        ) { on ->
+            if (on) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                SearchResults(query, { query = it }) { x ->
+                    searching = false; query = ""
+                    if (x.screen == "mine") SpotFlash.set(x.key) else onSpot(x)
+                }
+            } else Column(Modifier.fillMaxSize().edgeFade(14.dp, 0.dp).verticalScroll(scroll).padding(bottom = 40.dp)) {
+                Txt(
+                    "我的", Page.ink, 26.sp,
+                    Modifier.padding(start = 4.dp, top = 2.dp, bottom = 16.dp).mineRise(0, t).graphicsLayer { alpha = 1f - ((scroll.value - 18.dp.toPx()) / 26.dp.toPx()).coerceIn(0f, 1f) },
+                    spacing = ls(.5f, 26f), weight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1,
+                )
+                MineCardList(store, t, onGo, onWho)
+            }
+        }
     }
 }
 
 @Composable
-private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit) {
-    MineRow(1, t, "助理", "", { onGo("assistant") }, glyph = { SvgIcon(person, warm, 19.dp) }) {
-        PersonaDot(Memory.active, 20.dp)
-        Spacer(Modifier.width(6.dp))
-        Txt(Memory.active.name, Page.muted, 13.5.sp, Modifier.widthIn(max = 96.dp), maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
-    MineRow(2, t, "功能", "", { onGo("features") }, glyph = { SvgIcon(tune, warm, 19.dp, stroke = 1.6f) }) {
-        Txt(if (WebSearch.enabledCount > 0) "${WebSearch.enabledCount} 项" else "关", Page.muted, 13.5.sp, maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
-    MineRow(2, t, "世界书", "", { onGo("worldbook") }, glyph = { SvgIcon(KI.worldBook, warm, 19.dp, stroke = 1.6f) }) {
-        Txt(if (WorldBooks.books.isEmpty()) "" else "${WorldBooks.books.size} 本", Page.muted, 13.5.sp, maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
-    // 定时任务：常驻后台开关 + 到点她来找你的那些（约定也在里面）
-    MineRow(2, t, "定时任务", "", { onGo("tasks") }, glyph = { SvgIcon(taskIc, warm, 19.dp, stroke = 1.6f) }) {
-        val on = Pacts.all.count { it.on }
-        Txt(if (on == 0) "" else "$on 个", Page.muted, 13.5.sp, maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
-    MineUsageRow(store, t) { onGo("usage") }
-    Txt("连接器", Page.muted, 11.sp, Modifier.padding(start = 8.dp, top = 14.dp, bottom = 8.dp).mineRise(2, t), spacing = ls(2.75f, 11f))
-    val n = Mcp.servers.size
-    val on = Mcp.enabled().size
-    MineRow(
-        4, t, "MCP 服务",
-        if (n == 0) "" else Mcp.servers.filter { it.enabled }.joinToString("、") { it.name }.ifEmpty { "都关着" },
-        { onGo("mcp") },
-        glyph = { Txt("M", warm, 16.sp, family = Serif) },
-    ) {
-        if (n > 0) {
-            Box(Modifier.size(6.dp).background(if (on > 0) warm else Page.muted.copy(alpha = .4f), CircleShape))
-            Spacer(Modifier.width(7.dp))
-            Txt("$on 个", Page.muted, 13.sp)
-            Spacer(Modifier.width(4.dp))
-        }
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
-    // 语音（Speech.kt）：朗读她的回答
-    Column(Modifier.spot("voice")) {
+private fun MineTail(text: String) {
+    if (text.isNotEmpty()) Txt(text, Page.muted, 13.5.sp, Modifier.widthIn(max = 150.dp), maxLines = 1)
+}
+
+@Composable
+private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit, onWho: () -> Unit) {
+    val ico = SideIco
+    val her = Memory.active
+    MineGroup(1, t) {
+        val me = Memory.userName.trim()
         MineRow(
-            4, t, "语音",
-            if (Speech.ready) "${Speech.prov.name} · ${Speech.voiceName()}" else "让她把回答读给你听",
-            { onGo("voice") },
-            glyph = { SvgIcon(Speech.wave, warm, 19.dp, stroke = 1.6f) },
-        ) {
-            if (Speech.ready && Speech.auto) {
-                Box(Modifier.size(6.dp).background(warm, CircleShape))
-                Spacer(Modifier.width(7.dp))
-                Txt("自动朗读", Page.muted, 13.sp, maxLines = 1)
-                Spacer(Modifier.width(4.dp))
+            0, 1f, me.ifEmpty { "你" },
+            if (her.firstAt > 0L) "和 ${her.name} 认识 ${((System.currentTimeMillis() - her.firstAt) / 86_400_000L).toInt() + 1} 天" else "",
+            onWho,
+            glyph = { Box(Modifier.padding(vertical = 6.dp)) { AvatarFace(Avatars.ME, me.takeLast(1).ifEmpty { "你" }, Brush.linearGradient(listOf(warm, Color(0xFFB97F62))), 40.dp) } },
+            flat = true,
+        ) {}
+    }
+    MineGroup(2, t) {
+        MineRow(0, 1f, "助理", "", { onGo("assistant") }, glyph = { SvgIcon(person, ico, 21.dp, stroke = 1.6f) }, flat = true) {
+            PersonaDot(her, 20.dp)
+            Spacer(Modifier.width(6.dp))
+            Txt(her.name, Page.muted, 13.5.sp, Modifier.widthIn(max = 110.dp), maxLines = 1)
+        }
+        MineUsageRow(store) { onGo("usage") }
+    }
+    MineGroup(3, t) {
+        MineRow(0, 1f, "功能", "", { onGo("features") }, glyph = { SvgIcon(tune, ico, 21.dp, stroke = 1.6f) }, flat = true) {
+            MineTail(if (WebSearch.enabledCount > 0) "${WebSearch.enabledCount} 项" else "关")
+        }
+        MineRow(0, 1f, "世界书", "", { onGo("worldbook") }, glyph = { SvgIcon(KI.worldBook, ico, 21.dp, stroke = 1.6f) }, flat = true) {
+            MineTail(if (WorldBooks.books.isEmpty()) "" else "${WorldBooks.books.size} 本")
+        }
+    }
+    MineGroup(4, t) {
+        val n = Mcp.servers.size
+        val on = Mcp.enabled().size
+        MineRow(0, 1f, "MCP 服务", "", { onGo("mcp") }, glyph = { SvgIcon(plug, ico, 21.dp, stroke = 1.6f) }, flat = true) {
+            MineTail(if (n == 0) "" else if (on > 0) "$on 个" else "都关着")
+        }
+        // 语音（Speech.kt）：朗读她的回答
+        Column(Modifier.spot("voice")) {
+            MineRow(0, 1f, "语音", "", { onGo("voice") }, glyph = { SvgIcon(Speech.wave, ico, 21.dp, stroke = 1.6f) }, flat = true) {
+                MineTail(if (!Speech.ready) "" else if (Speech.auto) "自动朗读" else Speech.voiceName())
             }
-            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
         }
     }
-    // 分组靠间距，不再给只有一两行的组写标题
-    Spacer(Modifier.height(18.dp))
-    MineRow(5, t, "主题", "", { onGo("theme") }, glyph = { ThemeGlyph(warm) }) {
-        Txt(Skin.name(), Page.muted, 13.5.sp, maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(6.dp))
-    Column(Modifier.spot("wall")) {
-        MineRow(5, t, "Wallpaper 引擎", "", { onGo("wallpaper") }, glyph = { SvgIcon(WallGlyph, warm, 19.dp, stroke = 1.5f) }) {
-            Txt(Walls.name(), Page.muted, 13.5.sp, Modifier.widthIn(max = 150.dp), maxLines = 1)
-            Spacer(Modifier.width(4.dp))
-            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+    MineGroup(5, t) {
+        MineRow(0, 1f, "主题", "", { onGo("theme") }, glyph = { ThemeGlyph(ico) }, flat = true) { MineTail(Skin.name()) }
+        Column(Modifier.spot("wall")) {
+            MineRow(0, 1f, "Wallpaper 引擎", "", { onGo("wallpaper") }, glyph = { SvgIcon(WallGlyph, ico, 21.dp, stroke = 1.6f) }, flat = true) { MineTail(Walls.name()) }
+        }
+        MineRow(0, 1f, "鲸鱼娘", "", { onGo("whale") }, glyph = { SvgIcon(WhaleTail, ico, 21.dp, stroke = 1.5f) }, flat = true) {
+            MineTail(if (!Whale.hasModel) "未导入" else if (Whale.error.isNotEmpty()) "出错" else if (Whale.prepping) "整理中" else if (Whale.show) "开" else "关")
         }
     }
-    Spacer(Modifier.height(6.dp))
-    Column(Modifier.spot("backup")) { BackupRow(6, t) }
-    Spacer(Modifier.height(6.dp))
-    MineRow(7, t, "鲸鱼娘", "", { onGo("whale") }, glyph = { SvgIcon(WhaleTail, warm, 19.dp, stroke = 1.4f) }) {
-        Txt(if (!Whale.hasModel) "未导入" else if (Whale.error.isNotEmpty()) "出错" else if (Whale.prepping) "整理中" else if (Whale.show) "开" else "关", Page.muted, 13.5.sp, maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+    MineGroup(6, t) {
+        Column(Modifier.spot("backup")) { BackupRow(0, 1f, flat = true) }
+        MineRow(0, 1f, "关于 Vignette", "", { onGo("about") }, glyph = { SvgIcon(Icons.spark, ico, 21.dp, stroke = 1.2f) }, flat = true) {}
     }
-    Spacer(Modifier.height(6.dp))
-    MineRow(8, t, "关于 Vignette", "", { onGo("about") }, glyph = { SvgIcon(Icons.spark, warm, 18.dp, stroke = 1.1f) }) {
-        SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
-    }
-    Spacer(Modifier.height(8.dp))
 }
 
 /** 关于：原来主页「关于」弹窗里的话。 */

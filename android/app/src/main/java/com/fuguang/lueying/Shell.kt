@@ -128,6 +128,8 @@ object Shell {
     /** 项目页右上角的排序菜单（ShellSortMenu）。 */
     var sortOpen by mutableStateOf(false)
     var sortShutAt = 0L
+    /** 别处（「我的」左上角的菜单键）要开侧栏：加一，ChatPage 跟着它开。 */
+    var menuTick by mutableIntStateOf(0)
     /** 标签栏正被按住横滑：输入框、「新建项目」淡到 12%。 */
     var scrub by mutableStateOf(false)
 
@@ -142,7 +144,7 @@ internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
 private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
 
-private val MenuIc = Ic("M6 9.5h12M6 14.5h7")
+internal val ShellMenuIc = Ic("M6 9.5h12M6 14.5h7")
 private val BackIc = Ic("M19 12H5M11 6l-6 6 6 6")
 internal val FilterIc = Ic("M5 7h14M7.5 12h9M10 17h4")
 private val CheckIc = Ic("M5 12.5l4.5 4.5L19 7.5")
@@ -190,7 +192,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             PressSurface({ if (searching) { Shell.search = false } else onMenu() }, Modifier.size(44.dp), shape = CircleShape, fill = ShellBlock, pressedFill = ShellUp, enabled = menuEnabled, label = if (searching) "返回" else "对话和助理") {
                 val r by animateFloatAsState(if (searching) 1f else 0f, tween(240, easing = Curves.standard), label = "shellMenuIc")
-                SvgIcon(MenuIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = 1f - r; rotationZ = 60f * r })
+                SvgIcon(ShellMenuIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = 1f - r; rotationZ = 60f * r })
                 SvgIcon(BackIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = r; rotationZ = -60f * (1f - r) })
             }
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {

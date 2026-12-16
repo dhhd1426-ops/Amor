@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
@@ -79,11 +80,38 @@ internal fun MineRow(
     i: Int, t: Float, title: String, sub: String, onClick: () -> Unit,
     glyph: @Composable () -> Unit,
     subSlot: (@Composable () -> Unit)? = null,
+    /** 「我的」第 1 级的样子（放在 [MineGroup] 里）：没有图标底块，行是直角的，由组来裁圆角；浮出的动画也交给组。 */
+    flat: Boolean = false,
     trailing: @Composable () -> Unit,
 ) {
-    PressSurface(onClick, Modifier.fillMaxWidth().mineRise(i, t), shape = RoundedCornerShape(16.dp), pressScale = .985f, label = title) {
+    if (flat) PressSurface(onClick, Modifier.fillMaxWidth(), shape = androidx.compose.ui.graphics.RectangleShape, fill = MineFill, pressedFill = if (MineFill == Skin.card) ShellBlock else ShellUp, pressScale = 1f, label = title) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.widthIn(min = 21.dp), contentAlignment = Alignment.Center) { glyph() }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Txt(title, Page.ink, 15.sp, maxLines = 1)
+                if (subSlot != null) { Spacer(Modifier.height(1.dp)); subSlot() }
+                else if (sub.isNotEmpty()) { Spacer(Modifier.height(1.dp)); Txt(sub, Page.muted, 12.5.sp, maxLines = 1) }
+            }
+            Spacer(Modifier.width(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) { trailing() }
+        }
+    }
+    else PressSurface(onClick, Modifier.fillMaxWidth().mineRise(i, t), shape = RoundedCornerShape(16.dp), pressScale = .985f, label = title) {
         RowBody(title, sub, glyph, subSlot, trailing)
     }
+}
+
+/** 「我的」第 1 级里一行的底色：整页样式是卡色（页面是更深的底），悬浮卡片里是再亮一档的块。 */
+internal val MineFill: Color get() = if (Skin.wholeCards && !Skin.frost) Skin.card else ShellBlock
+
+/** 「我的」第 1 级的一组：一张连体卡，圆角 20dp，行与行之间留 2dp 的缝，组与组隔 22dp（原型 LnXTF6Swqfzztfc7AKrE5m）。 */
+@Composable
+internal fun MineGroup(i: Int, t: Float, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(
+        Modifier.padding(bottom = 22.dp).fillMaxWidth().mineRise(i, t).clip(RoundedCornerShape(20.dp)),
+        verticalArrangement = Arrangement.spacedBy(2.dp), content = content,
+    )
 }
 
 @Composable

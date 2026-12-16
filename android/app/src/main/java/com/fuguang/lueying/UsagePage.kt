@@ -82,8 +82,9 @@ private fun rememberUsage(p: Provider, config: ProviderConfig, model: String, no
     return remember(route, key, now, revision) { ModelUsage.snapshot(route, key, now) }
 }
 
+/** 「我的」里「用量」那一行：右边一个小圈，写还剩百分之几（查得到余额或有上限时）；查不到就写近 7 天用了多少。 */
 @Composable
-internal fun MineUsageRow(store: AssistantStore, t: Float, onOpen: () -> Unit) {
+internal fun MineUsageRow(store: AssistantStore, onOpen: () -> Unit) {
     val p = provider(store.activeProvider)
     val config = store.config(p.id)
     val model = store.activeModel
@@ -96,25 +97,35 @@ internal fun MineUsageRow(store: AssistantStore, t: Float, onOpen: () -> Unit) {
             ModelUsage.refresh(p, config)
         }
     }
-    val tokenRate = snapshot.entryTokenRate
     val totals = snapshot.totals
-    val detail = when {
-        !config.configured -> "尚未配置模型"
-        tokenRate != null -> "${tokenRate.name} · ${percent(tokenRate.fraction)}"
-        totals.input + totals.output > 0 -> "近 7 天 · ${count(totals.input + totals.output)} Token"
-        else -> "暂无 Token 记录"
-    }
+    // 还剩多少（0..1）：先看余额，再看有上限的 Token 额度
+    val left = snapshot.account?.fraction?.let { 1f - it } ?: snapshot.entryTokenRate?.let { 1f - it.fraction }
     Box(Modifier.spot("usage")) {
-        MineRow(3, t, "用量", "", onOpen, glyph = { SvgIcon(gauge, Skin.accent, 19.dp) }, subSlot = {
-            val meterPadding = Modifier.padding(top = 3.dp, bottom = 5.dp)
-            if (tokenRate != null) UsageMeter(tokenRate.fraction, meterPadding)
-            else TokenMix(totals, meterPadding)
-            Txt(detail, Page.muted, 12.sp, maxLines = 1)
-        }) {
-            if (config.configured) ProviderLogo(p.id, p.letter, 24.dp)
-            Spacer(Modifier.width(4.dp))
-            SvgIcon(arrow, Page.muted, 15.dp)
+        MineRow(0, 1f, "用量", "", onOpen, glyph = { SvgIcon(gauge, SideIco, 21.dp, stroke = 1.6f) }, flat = true) {
+            when {
+                !config.configured -> Txt("未配置", Page.muted, 13.5.sp, maxLines = 1)
+                left != null -> UsageRing(left)
+                totals.input + totals.output > 0 -> Txt("近 7 天 · ${short(totals.input + totals.output)}", Page.muted, 13.5.sp, maxLines = 1)
+            }
         }
+    }
+}
+
+/** 28dp 的小圈：一圈底、一段蓝弧是还剩的，中间写百分数。 */
+@Composable
+private fun UsageRing(left: Float) {
+    val shown by animateFloatAsState(left.coerceIn(0f, 1f), tween(460, easing = Curves.standard), label = "usageRing")
+    val track = ShellUp
+    Box(Modifier.size(28.dp).semantics { progressBarRangeInfo = ProgressBarRangeInfo(left.coerceIn(0f, 1f), 0f..1f) }, contentAlignment = Alignment.Center) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val w = 2.2.dp.toPx()
+            val st = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            val at = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
+            val sz = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+            drawArc(track, 0f, 360f, false, at, sz, style = st)
+            if (shown > 0f) drawArc(mixCached, -90f, 360f * shown, false, at, sz, style = st)
+        }
+        Txt("${(left.coerceIn(0f, 1f) * 100).roundToInt()}", Page.ink.copy(alpha = .8f), 10.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -201,10 +212,10 @@ private fun BalanceCard(
     store: AssistantStore, p: Provider, config: ProviderConfig, model: String,
     account: ModelUsage.Account?, arrived: String?, onPick: (String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().background(veil(.06f), RoundedCornerShape(18.dp))) {
+    Column(Modifier.fillMaxWidth().background(MineFill, RoundedCornerShape(20.dp))) {
         Pressable({ AppSheet.open { ProviderBalances(store, p.id) { id -> onPick(id); AppSheet.close() } } }, Modifier.fillMaxWidth(), label = "切换供应商") { pressed ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)).background(if (pressed) veil(.04f) else Color.Transparent)
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(if (pressed) veil(.04f) else Color.Transparent)
                     .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -329,7 +340,7 @@ private fun StatsCard(activeModel: String, revision: Long) {
     }
     var picked by remember(range) { mutableIntStateOf(-1) }
     val priced = stats.currency != null
-    Column(Modifier.fillMaxWidth().background(veil(.06f), RoundedCornerShape(18.dp)).padding(14.dp)) {
+    Column(Modifier.fillMaxWidth().background(MineFill, RoundedCornerShape(20.dp)).padding(14.dp)) {
         RangeSeg(range) { range = it }
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.Bottom) {

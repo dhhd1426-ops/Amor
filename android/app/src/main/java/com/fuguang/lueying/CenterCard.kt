@@ -90,6 +90,10 @@ fun CenterCardLayer(
     onBack: () -> Boolean,
     onClosed: () -> Unit,
     above: @Composable BoxScope.() -> Unit = {},
+    /** 整页样式下某一页自己的底色（null = 跟卡片一个底）。 */
+    ground: (String) -> Color? = { null },
+    /** 整页样式下第 1 级自己画页头（没有左上角的 ‹），并且在第 1 级开关时原地淡入淡出（上浮 8dp），不从右边推。 */
+    bareRoot: Boolean = false,
     page: @Composable (screen: String, rise: Float) -> Unit,
 ) {
     val p = remember { Animatable(0f) }
@@ -143,8 +147,9 @@ fun CenterCardLayer(
             Modifier.offset(x, y).size(lerp(cardW, maxWidth, fv), lerp(cardH, maxHeight, fv))
                 .graphicsLayer {
                     if (whole) {
-                        // 整页：从右推进来，往右退出去
-                        translationX = (1f - pv) * size.width
+                        // 整页：从右推进来，往右退出去；自己画页头的第 1 级原地淡入
+                        if (bareRoot && depth(screen) == 0) { alpha = pv.coerceIn(0f, 1f); translationY = (1f - pv) * 8.dp.toPx() }
+                        else translationX = (1f - pv) * size.width
                     } else {
                     val s = .16f + .84f * pv
                     scaleX = s; scaleY = s
@@ -178,8 +183,9 @@ fun CenterCardLayer(
                 contentAlignment = Alignment.TopCenter,
                 label = "cardPage",
             ) { s ->
-                Box(pad, contentAlignment = Alignment.TopCenter) {
-                    if (whole && depth(s) == 0) {
+                val g = if (whole) ground(s) else null
+                Box(if (g != null) Modifier.fillMaxSize().background(g).then(pad) else pad, contentAlignment = Alignment.TopCenter) {
+                    if (whole && depth(s) == 0 && !bareRoot) {
                         // 整页的第 1 级：左上角 ‹ 关上，内容往下让出这一行
                         Column(Modifier.fillMaxSize()) {
                             PressSurface({ card.open = false }, Modifier.size(44.dp).offset(x = (-8).dp), shape = CircleShape, fill = Color.Transparent, pressScale = .9f, label = "返回") {
