@@ -25,6 +25,6 @@ jobs:
           test -s fuguang-lueying-606.apk
           unzip -tq fuguang-lueying-606.apk
           gh release create app-build-606 fuguang-lueying-606.apk \
-            --target 5a60634e0cec2ee3f6aa2be468d7b8d8d1d549e4 --prerelease \
+            --target 443ac5f9806918458fc44147c1e72cd75ceefd52 --prerelease \
             --title "浮光掠影 App 第 606 版" \
             --notes "沿用 check 分支通过编译的 APK。侧栏：「更多」一组钉在底部不跟着列表滚。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50080334734"
