@@ -41,6 +41,7 @@ object Skin {
         prefs = p; id = p.string(KEY)?.takeIf { s -> options.any { it.id == s } } ?: FROST
         pal = (p.string(PAL)?.toIntOrNull() ?: 0).coerceIn(0, Grad.all.lastIndex).toFloat()
         wholeCards = p.string(CARDS) != "float"
+        side = p.string(SIDE)?.takeIf { it == "cube" || it == "fold" } ?: "flat"
     }
 
     /** 渐变的配色位置：0..7，滑动时在两套中间连续变；停稳才存（[savePal]）。 */
@@ -52,6 +53,10 @@ object Skin {
     var wholeCards by mutableStateOf(true)
     private const val CARDS = "card-mode"
     fun useWhole(v: Boolean) { wholeCards = v; prefs?.putString(CARDS, if (v) "full" else "float") }
+    /** 侧栏拉开的样子（「主题 → 侧边栏」，原型 LnXTF6Swqfzztfc7AKrE5m）：flat 原版（盖上来，聊天页不动只压暗）、cube 方块（两面像方块一样转）、fold 内折（两张悬浮卡片朝里斜着，中间留缝）。怎么转在 Chat.kt 的 ChatPage。 */
+    var side by mutableStateOf("flat")
+    private const val SIDE = "side-style"
+    fun useSide(v: String) { side = v; prefs?.putString(SIDE, v) }
     fun set(v: String) { id = v; prefs?.putString(KEY, v) }
     fun name(v: String = id) = options.firstOrNull { it.id == v }?.name.orEmpty() +
         (if (v == GRAD) " · " + Grad.all[Math.round(pal).coerceIn(0, Grad.all.lastIndex)].title else "")

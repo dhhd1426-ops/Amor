@@ -139,6 +139,13 @@ object Shell {
     val TabsH = 72.dp
 }
 
+/**
+ * 侧栏用「方块」「内折」拉开时两面共用的缩放（Chat.kt 的两处 graphicsLayer）：q 是拉开了多少，f 是悬浮的程度（只有内折有）。
+ * 内折：中间那条棱往里退（转到一半最深），拉到底两张卡片各缩 7%、再退一点，四周露出底。
+ */
+internal fun sideScale(fold: Boolean, q: Float, f: Float): Float =
+    if (!fold) 1f else (1f - .07f * f) * 1100f / (1100f + 150f * kotlin.math.sin(Math.PI.toFloat() * q) + 40f * f)
+
 /** 比卡亮一档的块（原型 --block）、再亮一档（--up）。 */
 internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))

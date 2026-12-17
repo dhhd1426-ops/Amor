@@ -990,7 +990,9 @@ fun ChatPage(
     val dressA by animateFloatAsState(if (Whale.dressing && Whale.active) 1f else 0f, tween(if (Whale.dressing) 320 else 200, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "dress")
     val hello = chat.messages.isEmpty() && !chat.busy
     val bottomGap = if (compact) 22.dp else 30.dp
-    val menuW = min(width.value * .86f, 340f).dp
+    // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版、cube 方块、fold 内折。内折时侧栏窄一些（52%），聊天页那张卡片露得多
+    val sideStyle = Skin.side
+    val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
     val menuPx = with(density) { menuW.toPx() }
     val flingPx = with(density) { 350.dp.toPx() }
     // 横着拖整页：关着往右拉开、开着往左收回；竖着划还是滚对话，横向滚动的块（代码等）自己先吃掉手势。别的弹层开着时不接
@@ -1010,7 +1012,28 @@ fun ChatPage(
                 },
             ),
     ) {
-      Box(Modifier.fillMaxSize()) {
+      // 方块 / 内折：两面后面垫一层暗底，卡片的边才看得出来
+      if (menuOn && sideStyle != "flat") Box(Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(Skin.scrim(.68f)))
+      Box(
+          Modifier.fillMaxSize().then(
+              if (sideStyle == "flat") Modifier
+              // 聊天页这一面：绕着和侧栏共用的那条棱（自己的左边）转。方块往后转 64°；内折朝前斜 40°，缩成一张圆角卡片，和侧栏隔一道 14dp 的缝。搜索铺满整屏时转到看不见
+              else Modifier.graphicsLayer {
+                  val p = menuP()
+                  if (p <= .002f) return@graphicsLayer
+                  val q = p.coerceIn(0f, 1f)
+                  val fold = sideStyle == "fold"
+                  val f = if (fold) q * (1f - sideWide) else 0f
+                  transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
+                  cameraDistance = 7f
+                  translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * f / 2
+                  rotationY = if (fold) -q * (40f + 49f * sideWide) else q * (64f + 25f * sideWide)
+                  val sc = sideScale(fold, q, f)
+                  scaleX = sc; scaleY = sc
+                  if (f > 0f) { shape = RoundedCornerShape(28.dp * f); clip = true }
+              }.then(if (menuOn && (Skin.id == Skin.DARK || Skin.id == Skin.LIGHT)) Modifier.background(Page.ground) else Modifier),
+          ),
+      ) {
         WhaleHooks(chat)
         SpeechHooks(chat)
         // 新版外壳（Shell.kt）：最底下是内容卡，顶栏在卡外，对话和输入框在卡里
@@ -1072,7 +1095,7 @@ fun ChatPage(
         if (!dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
         if (menuOn) {
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() }.background(Skin.scrim(.68f))
+                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() * (if (sideStyle == "flat") 1f else .6f) }.background(Skin.scrim(.68f))
                     .pointerInput(Unit) { detectTapGestures { menu = false } },
             )
         }
@@ -1087,7 +1110,22 @@ fun ChatPage(
                         val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
                         layout(w, p.height) { p.place(0, 0) }
                     }
-                    .graphicsLayer { translationX = (menuP() - 1f) * size.width }
+                    // 侧栏这一面：绕着自己的右边转。方块从侧面（88°）转到正面；内折从另一侧翻过来，拉到底还朝里斜 12°、缩成圆角卡片
+                    .graphicsLayer {
+                        val p = menuP()
+                        if (sideStyle == "flat") { translationX = (p - 1f) * size.width; return@graphicsLayer }
+                        val q = p.coerceIn(0f, 1f)
+                        val fold = sideStyle == "fold"
+                        val f = if (fold) q * (1f - sideWide) else 0f
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f)
+                        cameraDistance = 7f
+                        translationX = (p - 1f) * size.width - 14.dp.toPx() * f / 2
+                        rotationY = if (fold) (1f - q) * 88f + 12f * f else -(1f - q) * 88f
+                        alpha = .5f + .5f * q
+                        val sc = sideScale(fold, q, f)
+                        scaleX = sc; scaleY = sc
+                        if (f > 0f) { shape = RoundedCornerShape(28.dp * f); clip = true }
+                    }
                     .then(if (Skin.glass) Modifier.frost(RectangleShape, Skin.panel) else Modifier.background(Skin.panel))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .windowInsetsPadding(WindowInsets.safeDrawing),

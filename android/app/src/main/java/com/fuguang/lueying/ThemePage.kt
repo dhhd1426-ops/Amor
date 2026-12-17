@@ -69,8 +69,62 @@ internal fun ThemePage(onBack: () -> Unit) {
         }
         Txt("侧栏、悬浮卡片和聊天页跟着换。暗黑优雅、白色、渐变不放背景画面；看视频、浏览网页的地方一直是深色。", Page.muted.copy(alpha = .8f), 11.5.sp, Modifier.padding(horizontal = 8.dp, vertical = 8.dp), lineHeight = 19.sp)
         Column(Modifier.spot("card")) { CardSection() }
+        SideSection()
         Column(Modifier.spot("icon")) { IconSection() }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** 侧边栏拉开的样子（第 600 版）：原版 / 方块 / 内折，一行一张小样，点了下次拉开侧栏就是新的。 */
+@Composable
+private fun SideSection() {
+    val haptic = LocalHapticFeedback.current
+    Txt("侧边栏", Page.muted, 12.sp, Modifier.padding(start = 8.dp, top = 14.dp, bottom = 10.dp), spacing = ls(1f, 12f))
+    listOf("flat" to ("原版" to "盖上来，聊天页压暗"), "cube" to ("方块" to "两面像方块一样转过来"), "fold" to ("内折" to "两张悬浮卡片朝里斜着")).forEach { (id, t) ->
+        val on = Skin.side == id
+        PressSurface(
+            { if (!on) { Skin.useSide(id); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } },
+            Modifier.fillMaxWidth().padding(bottom = 7.dp), shape = RoundedCornerShape(16.dp), pressScale = .985f, label = t.first,
+        ) {
+            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                SideMini(id, on)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Txt(t.first, Page.ink, 15.sp, maxLines = 1)
+                    Spacer(Modifier.height(3.dp))
+                    Txt(t.second, Page.muted, 12.sp, maxLines = 1)
+                }
+                val k by animateFloatAsState(if (on) 1f else 0f, spring(.5f, 500f), label = "sck")
+                if (k > .01f) Box(Modifier.scale(k)) { DrawnCheck(SideWarm, 18.dp) }
+                Spacer(Modifier.width(6.dp))
+            }
+        }
+    }
+}
+
+/** 小样：左边是侧栏那一面，右边是聊天页那一面。 */
+@Composable
+private fun SideMini(id: String, on: Boolean) {
+    val ring by animateFloatAsState(if (on) 1f else 0f, label = "sring")
+    Canvas(Modifier.size(60.dp).clip(RoundedCornerShape(13.dp))) {
+        val u = size.width / 60f
+        fun quad(c: Color, vararg xy: Float) {
+            val path = androidx.compose.ui.graphics.Path()
+            path.moveTo(xy[0] * u, xy[1] * u)
+            var i = 2
+            while (i < xy.size) { path.lineTo(xy[i] * u, xy[i + 1] * u); i += 2 }
+            path.close()
+            drawPath(path, c)
+        }
+        drawRect(Color(0xFF1C1D22))
+        val near = Color(0xFF4A4D57)
+        val far = Color(0xFF2E3037)
+        when (id) {
+            "cube" -> { quad(near, 5f, 15f, 32f, 8f, 32f, 52f, 5f, 45f); quad(far, 32f, 8f, 55f, 16f, 55f, 44f, 32f, 52f) }
+            "fold" -> { quad(near, 5f, 8f, 28f, 15f, 28f, 45f, 5f, 52f); quad(far, 33f, 15f, 55f, 9f, 55f, 51f, 33f, 45f) }
+            else -> { drawRect(far); quad(near, 0f, 0f, 36f, 0f, 36f, 60f, 0f, 60f) }
+        }
+        if (ring > 0f) drawRoundRect(SideWarm.copy(alpha = ring), size = size, cornerRadius = CornerRadius(13.dp.toPx()), style = Stroke(2.5.dp.toPx()))
     }
 }
 
