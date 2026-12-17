@@ -1,0 +1,30 @@
+name: Publish check APK 607
+
+on:
+  push:
+    branches: [release/check-apk-607]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17136131252/zip" > artifact.zip
+          echo "30f487338706388924fa7a04e015162a7e52b8eb7dda9f5090742a3273764171  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-607.apk > fuguang-lueying-607.apk
+          test -s fuguang-lueying-607.apk
+          unzip -tq fuguang-lueying-607.apk
+          gh release create app-build-607 fuguang-lueying-607.apk \
+            --target ce156da3f02f61f1ed620923ac4593d56ca13052 --prerelease \
+            --title "浮光掠影 App 第 607 版" \
+            --notes "沿用 check 分支通过编译的 APK。沙箱页右上角加两格开关：沙箱 ⇄ 浏览器主页。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50093778192"
