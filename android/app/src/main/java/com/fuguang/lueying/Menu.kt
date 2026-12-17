@@ -131,7 +131,8 @@ fun HistoryMenu(
             // 列表是磨砂的来源，底下那颗搜索胶囊把滑到它身后的字磨糊了透上来
             val haze = rememberHazeState()
             SideMain(history, current, busy, haze, onShowAll = { SideAll.focus = false; SideAll.open = true }, onOpen, onNew, onJournal, onTasks, onAssistants)
-            SideFoot(Modifier.align(Alignment.BottomCenter), haze, onMine, onSearch = { SideAll.focus = true; SideAll.open = true }, onNew)
+            // 宽屏：新对话、搜索、齿轮在最左边那一列（Shell.kt 的 ShellRail），这里不再放一遍
+            if (!Shell.wide) SideFoot(Modifier.align(Alignment.BottomCenter), haze, onMine, onSearch = { SideAll.focus = true; SideAll.open = true }, onNew)
         }
     }
 }
@@ -296,22 +297,15 @@ internal fun ConvLine(
 @Composable
 private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
     val panel = SidePanel
-    val hi = if (Skin.light) .3f else 1f
+    // 磨砂主题的侧栏是透着背景的一整张卡片（内折时四角都是圆的）：底下不压这层暗，否则卡片下半截发黑，底边和下面两个圆角看不出来
+    val frost = Skin.frost
     Row(
         modifier.fillMaxWidth()
-            .drawBehind { drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to panel.copy(alpha = panel.alpha * .45f), 1f to panel.copy(alpha = panel.alpha * .7f))) }
+            .drawBehind { if (!frost) drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to panel.copy(alpha = panel.alpha * .45f), 1f to panel.copy(alpha = panel.alpha * .7f))) }
             .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        FootKey(
-            onMine, "我的",
-            Modifier.size(44.dp).onGloballyPositioned { MineCard.from = it.boundsInRoot().center }
-                .drawBehind { if (MineCard.open) drawCircle(SideWarm, size.minDimension / 2 + 1.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) },
-            CircleShape, lift = 6.dp,
-            face = Modifier
-                .background(Brush.verticalGradient(if (Skin.light) listOf(ShellBlock, ShellUp) else listOf(Color(0xFF313748), Color(0xFF262B39))))
-                .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .14f * hi), .5f to Color.White.copy(alpha = .07f * hi), 1f to Color.White.copy(alpha = .04f * hi)), CircleShape),
-        ) { SvgIcon(gearIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+        SideGear(onMine)
         val pill: Shape = RoundedCornerShape(50)
         FootKey(
             onSearch, "搜索", Modifier.weight(1f).height(46.dp), pill, lift = 0.dp,
@@ -319,14 +313,36 @@ private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, on
                 .hazeEffect(haze, HazeStyle(backgroundColor = panel, tints = listOf(HazeTint(veil(.1f))), blurRadius = 14.dp, noiseFactor = 0f, fallbackTint = HazeTint(ShellBlock)))
                 .border(1.dp, veil(.08f), pill),
         ) { Txt("搜索", Page.muted, 15.sp, Modifier.align(Alignment.CenterStart).padding(start = 18.dp), maxLines = 1) }
-        val ink = Page.ink
-        FootKey(
-            onNew, "新对话", Modifier.size(44.dp), CircleShape, lift = 10.dp,
-            face = Modifier
-                .background(Brush.verticalGradient(listOf(lerp(ink, Color.White, .5f), ink, lerp(ink, Color.Black, .08f))))
-                .border(1.5.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .9f * hi), .45f to Color.Transparent), CircleShape),
-        ) { SvgIcon(newIc, Skin.onInk, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+        SideNew(onNew)
     }
+}
+
+/** 齿轮（去「我的」，开着时外面一圈杏色）：深蓝灰实心钮。侧栏底下和宽屏左边一列共用。 */
+@Composable
+internal fun SideGear(onMine: () -> Unit) {
+    val hi = if (Skin.light) .3f else 1f
+    FootKey(
+        onMine, "我的",
+        Modifier.size(44.dp).onGloballyPositioned { MineCard.from = it.boundsInRoot().center }
+            .drawBehind { if (MineCard.open) drawCircle(SideWarm, size.minDimension / 2 + 1.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) },
+        CircleShape, lift = 6.dp,
+        face = Modifier
+            .background(Brush.verticalGradient(if (Skin.light) listOf(ShellBlock, ShellUp) else listOf(Color(0xFF313748), Color(0xFF262B39))))
+            .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .14f * hi), .5f to Color.White.copy(alpha = .07f * hi), 1f to Color.White.copy(alpha = .04f * hi)), CircleShape),
+    ) { SvgIcon(gearIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+}
+
+/** 新对话：带弧面的实心钮。侧栏底下和宽屏左边一列共用。 */
+@Composable
+internal fun SideNew(onNew: () -> Unit) {
+    val hi = if (Skin.light) .3f else 1f
+    val ink = Page.ink
+    FootKey(
+        onNew, "新对话", Modifier.size(44.dp), CircleShape, lift = 10.dp,
+        face = Modifier
+            .background(Brush.verticalGradient(listOf(lerp(ink, Color.White, .5f), ink, lerp(ink, Color.Black, .08f))))
+            .border(1.5.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .9f * hi), .45f to Color.Transparent), CircleShape),
+    ) { SvgIcon(newIc, Skin.onInk, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
 }
 
 /** 底栏的一颗：按下 100ms 缩到 .88、投影收紧；松手弹过头（1.10 → .96 → 1.02）再落定，共 550ms。[face] 画它的底，[lift] 是平时浮起的高度。 */

@@ -25,6 +25,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -137,6 +139,10 @@ object Shell {
     /** 项目 / 沙箱 / 作品：顶栏下面多一行大标题，卡往下让 44dp。 */
     val TitleH = 44.dp
     val TabsH = 72.dp
+    /** 宽屏（Fold 展开、平板，原型 7hF24DDdD8Mze5Q5kD2mYn 的 E）：标签栏换成左边一列（ShellRail），内容卡四角都圆、右边和底下留边。ChatPage 按屏宽写它。 */
+    var wide by mutableStateOf(false)
+    val RailW = 76.dp
+    val CardGap = 12.dp
 }
 
 /**
@@ -156,7 +162,12 @@ private val BackIc = Ic("M19 12H5M11 6l-6 6 6 6")
 internal val FilterIc = Ic("M5 7h14M7.5 12h9M10 17h4")
 private val CheckIc = Ic("M5 12.5l4.5 4.5L19 7.5")
 private val ClockIc = Ic("M12 7.5V12l3 2", circles = listOf(floatArrayOf(12f, 12f, 8.5f)))
-private val CardShape get() = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val CardShape get() = if (Shell.wide) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+/** 宽屏时内容卡右边、底下留的边（底下含系统导航条）；手机上不留。 */
+@Composable
+private fun Modifier.cardInset(): Modifier =
+    if (!Shell.wide) this else padding(end = Shell.CardGap, bottom = Shell.CardGap + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
 private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
 
 /* ---------- 内容卡、大标题 ---------- */
@@ -170,8 +181,13 @@ internal fun ShellCard() {
     val ty by animateFloatAsState(if (chat) 0f else 1f, tween(240, easing = Curves.standard), label = "shellTitleY")
     var last by remember { mutableStateOf(Shell.PROJ) }
     if (Shell.tab != Shell.CHAT) last = Shell.tab
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides))) {
-        Box(Modifier.fillMaxSize().padding(top = Shell.BarH).graphicsLayer { translationY = titled * Shell.TitleH.toPx() }.background(Skin.card, CardShape))
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset()) {
+        // 宽屏的卡底下也是圆角：让位给大标题时只把顶边往下收，不整张往下挪
+        Box(
+            Modifier.fillMaxSize().padding(top = Shell.BarH)
+                .then(if (Shell.wide) Modifier.padding(top = Shell.TitleH * titled) else Modifier.graphicsLayer { translationY = titled * Shell.TitleH.toPx() })
+                .background(Skin.card, CardShape),
+        )
         if (ta > 0f) Txt(
             Shell.title(last), Page.ink, 26.sp,
             Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta; translationY = -(1f - ty) * 6.dp.toPx() },
@@ -192,6 +208,9 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
     val chat = Shell.tab == Shell.CHAT
     val searching = Shell.search
     val talking = chat && !empty
+    // 宽屏：搜索、新对话在左边一列，胶囊里只剩 ⋮ 和排序；一颗都没有时整颗胶囊不画
+    val wide = Shell.wide
+    val duoEmpty = wide && !talking && Shell.tab != Shell.PROJ
     val density = LocalDensity.current
     var duoW by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp)) {
@@ -205,18 +224,18 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BarTitle(chat && !searching, if (empty) null else conv, Projects.get(project))
             }
-            val duoA by animateFloatAsState(if (searching) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
+            val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
             Row(
                 Modifier.onSizeChanged { duoW = it.width }.graphicsLayer { alpha = duoA }
                     .height(44.dp).background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DuoSlot(!talking) {
+                DuoSlot(!talking && !wide) {
                     Pressable({ Shell.search = true }, Modifier.requiredSize(40.dp), label = "搜索") { p ->
                         SvgIcon(SideIcons.search, Page.ink.copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
                     }
                 }
-                DuoSlot(talking) { Box(Modifier.requiredSize(40.dp), contentAlignment = Alignment.Center) { NewChatButton(empty, busy, true, onNew, hole = ShellBlock) } }
+                DuoSlot(talking && !wide) { Box(Modifier.requiredSize(40.dp), contentAlignment = Alignment.Center) { NewChatButton(empty, busy, true, onNew, hole = ShellBlock) } }
                 MoreButton(if (talking) conv else null, true)
                 DuoSlot(Shell.tab == Shell.PROJ) {
                     Pressable({ if (!Shell.sortOpen && System.currentTimeMillis() - Shell.sortShutAt > 300) Shell.sortOpen = true }, Modifier.requiredSize(40.dp), label = "排序") { p ->
@@ -320,7 +339,7 @@ private fun ShellPage(t: String, content: @Composable () -> Unit) {
     if (a <= 0f && !on) return
     // 从顶栏下面起整块接住触摸：底下的对话页看不见了，也不能被点到、滚到
     Box(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).padding(top = Shell.BarH)
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset().padding(top = Shell.BarH)
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
         Box(Modifier.fillMaxSize().padding(top = Shell.TitleH).graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape)) { content() }
@@ -329,18 +348,20 @@ private fun ShellPage(t: String, content: @Composable () -> Unit) {
 
 /** 标签栏在最底下占的高度（含系统导航条）：各页的滚动内容垫出这么多再加自己的余量。 */
 @Composable
-internal fun shellBottom() = Shell.TabsH + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+internal fun shellBottom() = if (Shell.wide) 0.dp else Shell.TabsH + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 /** 三页里会滚动的那一块：顶上 22dp 淡入，底下在标签栏上方淡掉，不被一刀切（docs/界面.md）。 */
 @Composable
 internal fun Modifier.shellFade(): Modifier {
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 宽屏没有底下的标签栏，页面本身已经收在内容卡里：只淡掉卡底最后一小段
+    val wide = Shell.wide
     return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         val h = size.height
         val top = 22.dp.toPx()
-        val b0 = h - (112.dp + nav).toPx()
-        val b1 = h - (64.dp + nav).toPx()
+        val b0 = h - (if (wide) 28.dp else 112.dp + nav).toPx()
+        val b1 = h - (if (wide) 0.dp else 64.dp + nav).toPx()
         if (b0 > top) drawRect(
             Brush.verticalGradient(0f to Color.Transparent, top / h to Color.Black, b0 / h to Color.Black, b1 / h to Color.Transparent, 1f to Color.Transparent),
             blendMode = BlendMode.DstIn,
@@ -383,7 +404,7 @@ internal fun ShellSearchPage(history: ConvStore) {
     val projs = if (key.isEmpty()) emptyList() else Projects.all.filter { it.name.contains(key, true) }
     val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).padding(top = Shell.BarH)
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset().padding(top = Shell.BarH)
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape).imePadding()) {
@@ -746,6 +767,84 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.Center,
             ) { Txt(tipText, Color(0xFF131313), 13.sp, weight = FontWeight.Medium, maxLines = 1) }
         }
+    }
+}
+
+/* ---------- 宽屏的左边一列 ---------- */
+
+/**
+ * 宽屏（原型 7hF24DDdD8Mze5Q5kD2mYn 的 E）：新对话、搜索、四格标签竖着排，最底下是「我的」。钉在最左边，侧栏拉开时不跟着折。
+ * 标签只认点按（没有按住滑）；图标、圆块的进出和图标自己的动作同底部标签栏。新对话、齿轮和侧栏底下那两颗是同一个（Menu.kt）。
+ */
+@Composable
+internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Unit, onMine: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val sel = Shell.order.indexOf(Shell.tab).coerceAtLeast(0)
+    val cells = remember { List(4) { TabCell(it == sel) } }
+    val paths = remember { TabPaths() }
+    val block = ShellBlock
+    val off = TabOff
+    val ink = Page.ink
+    Column(
+        modifier.width(Shell.RailW).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).padding(top = 10.dp, bottom = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        SideNew(onNew)
+        Spacer(Modifier.height(10.dp))
+        ShellRound(SideIcons.search, "搜索", onClick = onSearch)
+        Spacer(Modifier.height(14.dp))
+        cells.forEachIndexed { i, c ->
+            val on = sel == i
+            val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val down by src.collectIsPressedAsState()
+            LaunchedEffect(on) { c.fill.animateTo(if (on) 1f else 0f, tween(if (on) 80 else 150, easing = LinearEasing)) }
+            LaunchedEffect(on, down) {
+                when {
+                    down -> c.all.animateTo(.94f, tween(80, easing = LinearEasing))
+                    on -> c.all.animateTo(1.05f, spring(dampingRatio = .5f, stiffness = 900f))
+                    else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
+                }
+            }
+            LaunchedEffect(on) {
+                if (on) {
+                    if (c.pillA.value <= 0f) {
+                        c.pillS.snapTo(.85f)
+                        delay(30)
+                        launch { c.pillS.animateTo(1f, tween(100, easing = Curves.decel)) }
+                        c.pillA.animateTo(1f, tween(100, easing = Curves.decel))
+                    }
+                } else if (c.pillA.value > 0f) {
+                    launch { c.pillS.animateTo(.78f, tween(80, easing = LinearEasing)) }
+                    c.pillA.animateTo(0f, tween(80, easing = LinearEasing))
+                }
+            }
+            val name = Shell.title(Shell.order[i])
+            Canvas(
+                Modifier.size(64.dp, 52.dp).clickable(src, null, onClickLabel = name, role = androidx.compose.ui.semantics.Role.Tab) {
+                    Shell.search = false
+                    if (Shell.order[i] != Shell.tab) {
+                        Shell.tab = Shell.order[i]
+                        c.popPressed = true
+                        scope.launch { c.pop.snapTo(0f); c.pop.animateTo(1f, tween(POP_MS[i], easing = LinearEasing)) }
+                    }
+                },
+            ) {
+                val mid = Offset(size.width / 2, size.height / 2)
+                if (c.pillA.value > 0f) scale(c.pillS.value, c.pillS.value, mid) {
+                    val w = 60.dp.toPx()
+                    val h = 44.dp.toPx()
+                    drawRoundRect(block.copy(alpha = block.alpha * c.pillA.value), Offset(mid.x - w / 2, mid.y - h / 2), Size(w, h), CornerRadius(h / 2))
+                }
+                val k = 24.dp.toPx() / 60f
+                translate(mid.x - 12.dp.toPx(), mid.y - 12.dp.toPx()) {
+                    scale(k, k, Offset.Zero) {
+                        scale(c.all.value, c.all.value, Offset(30f, 30f)) { tabIcon(i, paths, c.fill.value, c.pop.value, c.popPressed, 0f, off, ink, block) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        SideGear(onMine)
     }
 }
 

@@ -884,6 +884,10 @@ fun ChatPage(
 ) {
     // 新版外壳（Shell.kt）：对话在内容卡里，离卡边 16dp
     val side = if (compact) 16.dp else (width * .052f)
+    // 宽屏（Fold 展开、平板）：标签栏换成最左边一列，整页和侧栏都从它右边开始
+    val wide = width >= 600.dp
+    if (Shell.wide != wide) Shell.wide = wide
+    val rail = if (wide) Shell.RailW else 0.dp
     val scope = rememberCoroutineScope()
     val title = Memory.active.name
     LaunchedEffect(Memory.activeId) { chat.followPersona() }
@@ -1017,7 +1021,7 @@ fun ChatPage(
       // 方块 / 内折：两面后面垫一层暗底，卡片的边才看得出来
       if (menuOn && sideStyle != "flat") Box(Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(Skin.scrim(.68f)))
       Box(
-          Modifier.fillMaxSize().then(
+          Modifier.fillMaxSize().padding(start = rail).then(
               if (sideStyle == "flat") Modifier
               // 聊天页这一面：绕着和侧栏共用的那条棱（自己的左边）转。方块也留 14dp 的缝，侧栏贴着屏幕左边不动，缝全让给这一面。方块往后转 64°；内折朝前斜 40°，缩成一张圆角卡片，和侧栏隔一道 14dp 的缝。搜索铺满整屏时转到看不见
               else Modifier.graphicsLayer {
@@ -1045,8 +1049,8 @@ fun ChatPage(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 // 键盘收着：输入框停在标签栏上方；键盘升起：跟着键盘走，标签栏留在键盘后面
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = Shell.TabsH + 6.dp - bottomGap))))
-                .padding(bottom = bottomGap),
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars.add(WindowInsets(bottom = if (wide) Shell.CardGap else Shell.TabsH + 6.dp - bottomGap))))
+                .padding(bottom = bottomGap, end = if (wide) Shell.CardGap else 0.dp),
         ) {
             ShellBar(hello, false, chat.convId?.let { chat.history.get(it) }, chat.project, menuEnabled = !dressing, onMenu = { menu = true }) { Chats.fresh() }
             Box(
@@ -1094,7 +1098,7 @@ fun ChatPage(
             Chats.current?.let { it.draft = "帮我搭一块画板："; it.focusTick++ }
         }
         ShellSearchPage(chat.history)
-        if (!dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
+        if (!wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
         if (menuOn) {
             Box(
                 Modifier.fillMaxSize().graphicsLayer { alpha = menuP() * (if (sideStyle == "flat") 1f else .6f) }.background(Skin.scrim(.68f))
@@ -1105,7 +1109,7 @@ fun ChatPage(
         if (menuOn) {
             // 菜单本体：对话记录
             Box(
-                Modifier.fillMaxHeight()
+                Modifier.fillMaxHeight().padding(start = rail)
                     // 平时 86% 宽（最多 340dp）；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
                     .layout { m, c ->
                         val w = (menuPx + (c.maxWidth - menuPx) * sideWide).toInt().coerceIn(0, c.maxWidth)
@@ -1144,6 +1148,11 @@ fun ChatPage(
                 )
             }
         }
+        // 宽屏最左边那一列：钉着不动，侧栏拉开时不跟着折
+        if (wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellRail(
+            Modifier.align(Alignment.CenterStart).fillMaxHeight(),
+            onNew = { Chats.fresh(); menu = false }, onSearch = { menu = false; Shell.search = true }, onMine = onMine,
+        )
         ModelDrawer(picker, store, compact, onClose = { picker = false })
         // 正在看这一轮的思考时她想完了：接着看收进去的那条；什么都没留下就收起抽屉
         LaunchedEffect(chat.busy) {
