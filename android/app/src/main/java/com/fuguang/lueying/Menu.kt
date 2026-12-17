@@ -6,6 +6,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,11 +17,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,10 +47,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 internal val SidePanel get() = if (Skin.frost) rgba(18, 21, 27, .72f) else Skin.panel
 internal val SideWarm: Color get() = Skin.accent
@@ -112,15 +128,17 @@ fun HistoryMenu(
     AnimatedContent(all, Modifier.fillMaxSize(), transitionSpec = { fadeIn(tween(240, 60, Curves.standard)) togetherWith fadeOut(tween(160)) }, label = "side") { showAll ->
         if (showAll) AllConvs(history, current, busy, onBack = { SideAll.open = false }, onOpen = onOpen, onProject = onProject)
         else Box(Modifier.fillMaxSize()) {
-            SideMain(history, current, busy, onShowAll = { SideAll.focus = false; SideAll.open = true }, onOpen, onNew, onJournal, onTasks, onAssistants)
-            SideFoot(Modifier.align(Alignment.BottomCenter), onMine, onSearch = { SideAll.focus = true; SideAll.open = true }, onNew)
+            // 列表是磨砂的来源，底下那颗搜索胶囊把滑到它身后的字磨糊了透上来
+            val haze = rememberHazeState()
+            SideMain(history, current, busy, haze, onShowAll = { SideAll.focus = false; SideAll.open = true }, onOpen, onNew, onJournal, onTasks, onAssistants)
+            SideFoot(Modifier.align(Alignment.BottomCenter), haze, onMine, onSearch = { SideAll.focus = true; SideAll.open = true }, onNew)
         }
     }
 }
 
 @Composable
 private fun SideMain(
-    history: ConvStore, current: String?, busy: Boolean, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
+    history: ConvStore, current: String?, busy: Boolean, haze: HazeState, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
     onJournal: () -> Unit, onTasks: () -> Unit, onAssistants: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
@@ -138,19 +156,19 @@ private fun SideMain(
                 val t = System.currentTimeMillis()
                 if (rail) { rail = false; shutAt = t } else if (t - shutAt > 600) rail = true
             }
-            SideBody(history, current, busy, editing, { editing = it }, onShowAll, onOpen, onNew, onJournal, onTasks)
+            SideBody(history, current, busy, haze, editing, { editing = it }, onShowAll, onOpen, onNew, onJournal, onTasks)
         }
     }
 }
 
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
-    history: ConvStore, current: String?, busy: Boolean, editing: String?, setEditing: (String?) -> Unit, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
+    history: ConvStore, current: String?, busy: Boolean, haze: HazeState, editing: String?, setEditing: (String?) -> Unit, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
     onJournal: () -> Unit, onTasks: () -> Unit,
 ) {
     val scroll = rememberScrollState()
-    // 两头渐隐：顶上滑进名字下面、底下滑进那一排按钮后面，都不被一刀切
-    Column(Modifier.weight(1f).edgeFade(14.dp, 96.dp).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 110.dp)) {
+    // 两头渐隐：顶上滑进名字下面；底下只淡最末一小段，字要留在那一排按钮身后给搜索胶囊磨砂
+    Column(Modifier.weight(1f).edgeFade(14.dp, 20.dp).hazeSource(haze).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 110.dp)) {
         // 换了助理：她的对话列表交叉换上来（旧的淡出上移，新的淡入从下浮起）
         AnimatedContent(
             Memory.activeId,
@@ -271,28 +289,68 @@ internal fun ConvLine(
     }
 }
 
-/** 底部一排：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话；后面一层渐暗托着，列表从它下面滑过。 */
+/**
+ * 底部一排（原型 YTMqZa8Qmre2mT8EdoxNzm）：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话；后面一层淡淡的渐暗，列表从它下面滑过。
+ * 齿轮是深蓝灰的实心钮、新对话是带弧面的实心钮，都有高光和投影；搜索是透明磨砂胶囊，只磨身后的列表。
+ */
 @Composable
-private fun SideFoot(modifier: Modifier, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
+private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
+    val panel = SidePanel
+    val hi = if (Skin.light) .3f else 1f
     Row(
         modifier.fillMaxWidth()
-            .drawBehind { drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to SidePanel, 1f to SidePanel)) }
+            .drawBehind { drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to panel.copy(alpha = panel.alpha * .45f), 1f to panel.copy(alpha = panel.alpha * .7f))) }
             .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ShellRound(
-            gearIc, "我的",
-            Modifier.onGloballyPositioned { MineCard.from = it.boundsInRoot().center }
+        FootKey(
+            onMine, "我的",
+            Modifier.size(44.dp).onGloballyPositioned { MineCard.from = it.boundsInRoot().center }
                 .drawBehind { if (MineCard.open) drawCircle(SideWarm, size.minDimension / 2 + 1.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) },
-            onClick = onMine,
-        )
-        PressSurface(onSearch, Modifier.weight(1f).height(46.dp), fill = ShellBlock, pressedFill = ShellUp, pressScale = .98f, label = "搜索") {
-            Txt("搜索", Page.muted, 15.sp, Modifier.align(Alignment.CenterStart).padding(start = 18.dp), maxLines = 1)
-        }
-        PressSurface(onNew, Modifier.size(44.dp), shape = CircleShape, fill = Page.ink, pressedFill = Page.ink.copy(alpha = .82f), label = "新对话") {
-            SvgIcon(newIc, Skin.onInk, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
-        }
+            CircleShape, lift = 6.dp,
+            face = Modifier
+                .background(Brush.verticalGradient(if (Skin.light) listOf(ShellBlock, ShellUp) else listOf(Color(0xFF313748), Color(0xFF262B39))))
+                .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .14f * hi), .5f to Color.White.copy(alpha = .07f * hi), 1f to Color.White.copy(alpha = .04f * hi)), CircleShape),
+        ) { SvgIcon(gearIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+        val pill: Shape = RoundedCornerShape(50)
+        FootKey(
+            onSearch, "搜索", Modifier.weight(1f).height(46.dp), pill, lift = 0.dp,
+            face = Modifier
+                .hazeEffect(haze, HazeStyle(backgroundColor = panel, tints = listOf(HazeTint(veil(.1f))), blurRadius = 14.dp, noiseFactor = 0f, fallbackTint = HazeTint(ShellBlock)))
+                .border(1.dp, veil(.08f), pill),
+        ) { Txt("搜索", Page.muted, 15.sp, Modifier.align(Alignment.CenterStart).padding(start = 18.dp), maxLines = 1) }
+        val ink = Page.ink
+        FootKey(
+            onNew, "新对话", Modifier.size(44.dp), CircleShape, lift = 10.dp,
+            face = Modifier
+                .background(Brush.verticalGradient(listOf(lerp(ink, Color.White, .5f), ink, lerp(ink, Color.Black, .08f))))
+                .border(1.5.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .9f * hi), .45f to Color.Transparent), CircleShape),
+        ) { SvgIcon(newIc, Skin.onInk, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
     }
+}
+
+/** 底栏的一颗：按下 100ms 缩到 .88、投影收紧；松手弹过头（1.10 → .96 → 1.02）再落定，共 550ms。[face] 画它的底，[lift] 是平时浮起的高度。 */
+@Composable
+private fun FootKey(onClick: () -> Unit, label: String, modifier: Modifier, shape: Shape, lift: Dp, face: Modifier, content: @Composable BoxScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) .88f else 1f,
+        if (pressed) tween(100, easing = Curves.decel) else keyframes { durationMillis = 550; 1.1f at 192; .96f at 330; 1.02f at 440 },
+        label = "footKey",
+    )
+    val up by animateDpAsState(if (pressed) lift * .3f else lift, tween(if (pressed) 100 else 220), label = "footLift")
+    Box(
+        modifier
+            .graphicsLayer {
+                scaleX = scale; scaleY = scale
+                shadowElevation = up.toPx(); this.shape = shape; clip = true
+                ambientShadowColor = Color.Black; spotShadowColor = Color.Black
+            }
+            .then(face)
+            .clickable(source, null, onClickLabel = label, role = Role.Button, onClick = onClick),
+        content = content,
+    )
 }
 
 @Composable
