@@ -106,7 +106,7 @@ private val clockIc = Ic("M12 7.5V12l3 2", circles = listOf(floatArrayOf(12f, 12
 private val foldIc = Ic("M7 14.5l5-5 5 5")
 
 /**
- * 聊天页左侧栏（原型 LnXTF6Swqfzztfc7AKrE5m）：助理的名字（点开切换）→ 已置顶（可收起）→ 最近对话（不带图标）→ 显示更多 → 更多（手记 / 下载 / 定时任务）；
+ * 聊天页左侧栏（原型 LnXTF6Swqfzztfc7AKrE5m）：助理的名字（点开切换）→ 已置顶（可收起）→ 最近对话（不带图标）→ 显示更多；「更多」（手记 / 下载 / 定时任务）钉在底下不跟着滚；
  * 底下一排三颗：齿轮（去「我的」）、搜索、新对话。点搜索或「显示更多」：侧栏铺满整屏，换成全部对话（MenuAll.kt）。
  * 长按一条对话：重命名 / 置顶 / 删除（ConvMenu.kt）。
  */
@@ -168,8 +168,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
     onJournal: () -> Unit, onTasks: () -> Unit,
 ) {
     val scroll = rememberScrollState()
-    // 两头渐隐：顶上滑进名字下面；底下只淡最末一小段，字要留在那一排按钮身后给搜索胶囊磨砂
-    Column(Modifier.weight(1f).edgeFade(14.dp, 20.dp).hazeSource(haze).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 110.dp)) {
+    // 上半截自己滚：置顶和最近对话。两头渐隐：顶上滑进名字下面，底下在「更多」上方淡掉
+    Column(Modifier.weight(1f).edgeFade(14.dp, 36.dp).hazeSource(haze).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 28.dp)) {
         // 换了助理：她的对话列表交叉换上来（旧的淡出上移，新的淡入从下浮起）
         AnimatedContent(
             Memory.activeId,
@@ -195,7 +195,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
                 }
             }
         }
-        SideLabel("更多")
+    }
+    // 「更多」这一组钉在底下不跟着滚（原型 2csw13LXJa37JVjHiQnuKP），紧贴在那一排按钮上面；宽屏没有那一排，只留一点底边
+    Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = if (Shell.wide) 12.dp else 68.dp)) {
+        Txt("更多", if (Skin.id == Skin.DARK) Skin.muted else SideFaint, 13.5.sp, Modifier.padding(start = 12.dp, bottom = 8.dp), weight = FontWeight.SemiBold)
         SideRow(SideIcons.pen, "手记", onJournal, modifier = Modifier.onGloballyPositioned { NoteCard.from = it.boundsInRoot().center })
         // 下载：右边有在下的进度圈 / 没看过的杏色小点；点了从右边滑进下载页（侧栏留着，返回回到这里）
         SideRow(Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"), "下载", { Downloads.open = true }) { DlSideTrail() }
@@ -291,17 +294,15 @@ internal fun ConvLine(
 }
 
 /**
- * 底部一排（原型 YTMqZa8Qmre2mT8EdoxNzm）：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话；后面一层淡淡的渐暗，列表从它下面滑过。
+ * 底部一排（原型 YTMqZa8Qmre2mT8EdoxNzm）：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话。
  * 齿轮是深蓝灰的实心钮、新对话是带弧面的实心钮，都有高光和投影；搜索是透明磨砂胶囊，只磨身后的列表。
  */
 @Composable
 private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
     val panel = SidePanel
-    // 磨砂主题的侧栏是透着背景的一整张卡片（内折时四角都是圆的）：底下不压这层暗，否则卡片下半截发黑，底边和下面两个圆角看不出来
-    val frost = Skin.frost
+    // 后面不再压渐暗：「更多」钉在它上面，没有东西从这一排底下滑过了
     Row(
         modifier.fillMaxWidth()
-            .drawBehind { if (!frost) drawRect(Brush.verticalGradient(0f to Color.Transparent, .45f to panel.copy(alpha = panel.alpha * .45f), 1f to panel.copy(alpha = panel.alpha * .7f))) }
             .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
