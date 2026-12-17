@@ -1019,7 +1019,7 @@ fun ChatPage(
       Box(
           Modifier.fillMaxSize().then(
               if (sideStyle == "flat") Modifier
-              // 聊天页这一面：绕着和侧栏共用的那条棱（自己的左边）转。方块往后转 64°；内折朝前斜 40°，缩成一张圆角卡片，和侧栏隔一道 14dp 的缝。搜索铺满整屏时转到看不见
+              // 聊天页这一面：绕着和侧栏共用的那条棱（自己的左边）转。方块也留 14dp 的缝，侧栏贴着屏幕左边不动，缝全让给这一面。方块往后转 64°；内折朝前斜 40°，缩成一张圆角卡片，和侧栏隔一道 14dp 的缝。搜索铺满整屏时转到看不见
               else Modifier.graphicsLayer {
                   val p = menuP()
                   if (p <= .002f) return@graphicsLayer
@@ -1028,7 +1028,7 @@ fun ChatPage(
                   val f = if (fold) q * (1f - sideWide) else 0f
                   transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
                   cameraDistance = sideCam
-                  translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * f / 2
+                  translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
                   rotationY = if (fold) -q * (40f + 49f * sideWide) else q * (64f + 25f * sideWide)
                   val sc = sideScale(fold, q, f)
                   scaleX = sc; scaleY = sc
