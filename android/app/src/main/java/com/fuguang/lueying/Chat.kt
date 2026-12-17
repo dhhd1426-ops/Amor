@@ -994,6 +994,8 @@ fun ChatPage(
     val sideStyle = Skin.side
     val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
     val menuPx = with(density) { menuW.toPx() }
+    // 镜头离多远：安卓的 cameraDistance 一个单位是 72 个真实像素、不跟屏幕密度走（默认 8 才 576px，在手机上近得离谱，画面会被扯歪）。这里按屏宽的 2.75 倍算，等于原型 400 宽配 perspective 1100
+    val sideCam = with(density) { width.toPx() } * 2.75f / 72f
     val flingPx = with(density) { 350.dp.toPx() }
     // 横着拖整页：关着往右拉开、开着往左收回；竖着划还是滚对话，横向滚动的块（代码等）自己先吃掉手势。别的弹层开着时不接
     val menuDraggable = !Shell.search && !SideAll.open && !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
@@ -1025,7 +1027,7 @@ fun ChatPage(
                   val fold = sideStyle == "fold"
                   val f = if (fold) q * (1f - sideWide) else 0f
                   transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
-                  cameraDistance = 7f
+                  cameraDistance = sideCam
                   translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * f / 2
                   rotationY = if (fold) -q * (40f + 49f * sideWide) else q * (64f + 25f * sideWide)
                   val sc = sideScale(fold, q, f)
@@ -1118,7 +1120,7 @@ fun ChatPage(
                         val fold = sideStyle == "fold"
                         val f = if (fold) q * (1f - sideWide) else 0f
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f)
-                        cameraDistance = 7f
+                        cameraDistance = sideCam
                         translationX = (p - 1f) * size.width - 14.dp.toPx() * f / 2
                         rotationY = if (fold) (1f - q) * 88f + 12f * f else -(1f - q) * 88f
                         alpha = .5f + .5f * q
