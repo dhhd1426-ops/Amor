@@ -134,6 +134,9 @@ object Shell {
     var menuTick by mutableIntStateOf(0)
     /** 标签栏正被按住横滑：输入框、「新建项目」淡到 12%。 */
     var scrub by mutableStateOf(false)
+    /** 沙箱页右上角的两格开关拨到了右边：看的是浏览器主页（SbxWeb.kt）。webP 是推过去了多少，大标题跟着它换。 */
+    var web by mutableStateOf(false)
+    var webP by mutableFloatStateOf(0f)
 
     val BarH = 64.dp
     /** 项目 / 沙箱 / 作品：顶栏下面多一行大标题，卡往下让 44dp。 */
@@ -188,9 +191,18 @@ internal fun ShellCard() {
                 .then(if (Shell.wide) Modifier.padding(top = Shell.TitleH * titled) else Modifier.graphicsLayer { translationY = titled * Shell.TitleH.toPx() })
                 .background(Skin.card, CardShape),
         )
-        if (ta > 0f) Txt(
+        // 沙箱页推到浏览器主页：前一半「沙箱」往上淡出，后一半「浏览器」从下面浮上来
+        val w = if (last == Shell.SBX) Shell.webP else 0f
+        val wOut = (w * 2f).coerceIn(0f, 1f)
+        val wIn = (w * 2f - 1f).coerceIn(0f, 1f)
+        if (ta > 0f && wOut < 1f) Txt(
             Shell.title(last), Page.ink, 26.sp,
-            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta; translationY = -(1f - ty) * 6.dp.toPx() },
+            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta * (1f - wOut); translationY = -(1f - ty) * 6.dp.toPx() - wOut * 6.dp.toPx() },
+            spacing = ls(.5f, 26f), weight = FontWeight.Bold, maxLines = 1,
+        )
+        if (ta > 0f && wIn > 0f) Txt(
+            "浏览器", Page.ink, 26.sp,
+            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta * wIn; translationY = -(1f - ty) * 6.dp.toPx() + (1f - wIn) * 6.dp.toPx() },
             spacing = ls(.5f, 26f), weight = FontWeight.Bold, maxLines = 1,
         )
     }
@@ -323,7 +335,7 @@ internal fun ShellPages(compact: Boolean, history: ConvStore, onWork: (String) -
             ShellPage(t) {
                 when (t) {
                     Shell.PROJ -> ProjectsTab(history)
-                    Shell.SBX -> Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) { SandboxScreen(compact, null) }
+                    Shell.SBX -> SbxWebPager(compact)
                     else -> WorksTab(onWork, onBoard)
                 }
             }

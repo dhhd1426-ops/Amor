@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -52,7 +55,12 @@ import java.net.URLEncoder
  * 输入网址直接打开，别的字用 Bing 搜；有字时右边长出杏色前往钮，下面给「打开 …」「搜索「…」」。聚焦时底下划出一道杏色细线。
  */
 @Composable
-internal fun BrowserHome(play: Int, focus: Int, onGo: (String) -> Unit) {
+internal fun BrowserHome(play: Int, focus: Int, shell: Boolean = false, onGo: (String) -> Unit) {
+    // shell = 嵌在底部标签「沙箱」页的右半边（SbxWeb.kt）：底下就是内容卡，颜色跟外壳走，底部给标签栏让位，键盘升起时整块往上让
+    val ink = if (shell) Page.ink else Page.INK
+    val mutedC = if (shell) Page.muted else Page.MUTED
+    val low = if (shell) shellBottom() else 0.dp
+    val ime = if (shell) WindowInsets.ime.getBottom(LocalDensity.current) else 0
     var q by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
@@ -68,29 +76,30 @@ internal fun BrowserHome(play: Int, focus: Int, onGo: (String) -> Unit) {
     fun submit(v: String) { val t = v.trim(); if (t.isEmpty()) return; q = ""; fm.clearFocus(); onGo(target(t)) }
 
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF121418)).padding(horizontal = 22.dp).padding(bottom = 70.dp),
+        Modifier.fillMaxSize().background(if (shell) Color.Transparent else Color(0xFF121418)).padding(horizontal = 22.dp).padding(bottom = 70.dp + low)
+            .graphicsLayer { translationY = -ime * .4f },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Row(Modifier.padding(bottom = 28.dp)) {
             "Amor".forEachIndexed { i, c ->
                 val a = letters[i].value
                 androidx.compose.foundation.text.BasicText(c.toString(), Modifier.graphicsLayer { alpha = a; translationY = (1f - a) * 8.dp.toPx() },
-                    style = TextStyle(color = Page.INK, fontSize = 58.sp, fontFamily = Serif, fontStyle = FontStyle.Italic, letterSpacing = .02.em))
+                    style = TextStyle(color = ink, fontSize = 58.sp, fontFamily = Serif, fontStyle = FontStyle.Italic, letterSpacing = .02.em))
             }
         }
         val g = grow.value
         Box(
             Modifier.fillMaxWidth().height(50.dp).graphicsLayer { alpha = g; scaleX = .6f + .4f * g; transformOrigin = TransformOrigin.Center }
-                .background(if (focused) Color(0xFF262B33) else Color(0xFF22262D), RoundedCornerShape(25.dp)),
+                .background(if (shell) (if (focused) ShellUp else ShellBlock) else if (focused) Color(0xFF262B33) else Color(0xFF22262D), RoundedCornerShape(25.dp)),
         ) {
             Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SvgIcon(Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f))), Page.INK.copy(alpha = .5f), 17.dp, stroke = 1.9f)
+                SvgIcon(Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f))), ink.copy(alpha = .5f), 17.dp, stroke = 1.9f)
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (q.isEmpty()) Txt("搜索，或输入网址", Page.INK.copy(alpha = .38f), 15.sp, maxLines = 1)
+                    if (q.isEmpty()) Txt("搜索，或输入网址", ink.copy(alpha = .38f), 15.sp, maxLines = 1)
                     BasicTextField(
                         q, { q = it }, Modifier.fillMaxWidth().focusRequester(fr).onFocusChanged { focused = it.isFocused },
-                        singleLine = true, textStyle = TextStyle(fontFamily = Sans, color = Page.INK, fontSize = 15.sp), cursorBrush = SolidColor(FpWarm),
+                        singleLine = true, textStyle = TextStyle(fontFamily = Sans, color = ink, fontSize = 15.sp), cursorBrush = SolidColor(FpWarm),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { submit(q) }),
                     )
                 }
@@ -107,22 +116,22 @@ internal fun BrowserHome(play: Int, focus: Int, onGo: (String) -> Unit) {
         val sa by animateFloatAsState(if (t.isNotEmpty()) 1f else 0f, tween(200, easing = Curves.decel), label = "sug")
         Column(Modifier.fillMaxWidth().padding(top = 8.dp).height(100.dp).graphicsLayer { alpha = sa; translationY = (1f - sa) * -4.dp.toPx() }) {
             if (sa > 0f && t.isNotEmpty()) {
-                if (looksUrl(t)) Suggest(Ic("M4 12h16M12 4c2.4 2.5 2.4 13.5 0 16M12 4c-2.4 2.5-2.4 13.5 0 16", circles = listOf(floatArrayOf(12f, 12f, 8f))), "打开 " + t.removePrefix("https://").removePrefix("http://"), null) { submit(t) }
-                Suggest(Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f))), "搜索「$t」", "Bing") { fm.clearFocus(); q = ""; onGo(bing(t)) }
+                if (looksUrl(t)) Suggest(Ic("M4 12h16M12 4c2.4 2.5 2.4 13.5 0 16M12 4c-2.4 2.5-2.4 13.5 0 16", circles = listOf(floatArrayOf(12f, 12f, 8f))), "打开 " + t.removePrefix("https://").removePrefix("http://"), null, ink, mutedC) { submit(t) }
+                Suggest(Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f))), "搜索「$t」", "Bing", ink, mutedC) { fm.clearFocus(); q = ""; onGo(bing(t)) }
             }
         }
-        Txt("用 Bing 搜索", Page.INK.copy(alpha = .32f), 11.5.sp, Modifier.graphicsLayer { alpha = g })
+        Txt("用 Bing 搜索", ink.copy(alpha = .32f), 11.5.sp, Modifier.graphicsLayer { alpha = g })
     }
 }
 
 @Composable
-private fun Suggest(icon: Ic, text: String, tag: String?, onClick: () -> Unit) {
+private fun Suggest(icon: Ic, text: String, tag: String?, ink: Color, muted: Color, onClick: () -> Unit) {
     PressSurface(onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), fill = Color.Transparent, pressScale = .98f, label = text) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            SvgIcon(icon, Page.INK.copy(alpha = .5f), 15.dp, stroke = 1.9f)
+            SvgIcon(icon, ink.copy(alpha = .5f), 15.dp, stroke = 1.9f)
             Spacer(Modifier.width(10.dp))
-            Txt(text, Page.INK, 14.sp, Modifier.weight(1f), maxLines = 1)
-            if (tag != null) Txt(tag, Page.MUTED, 12.sp, maxLines = 1)
+            Txt(text, ink, 14.sp, Modifier.weight(1f), maxLines = 1)
+            if (tag != null) Txt(tag, muted, 12.sp, maxLines = 1)
         }
     }
 }
