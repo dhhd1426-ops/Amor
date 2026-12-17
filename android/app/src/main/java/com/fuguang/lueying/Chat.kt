@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -996,6 +997,8 @@ fun ChatPage(
     val bottomGap = if (compact) 22.dp else 30.dp
     // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版、cube 方块、fold 内折。内折时侧栏窄一些（52%），聊天页那张卡片露得多
     val sideStyle = Skin.side
+    // 磨砂侧栏不透明时大概的颜色：内折时补卡片最底下磨砂画不到的那一条
+    val foldBase = Skin.panel.compositeOver(Skin.page)
     val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
     val menuPx = with(density) { menuW.toPx() }
     // 镜头离多远：安卓的 cameraDistance 一个单位是 72 个真实像素、不跟屏幕密度走（默认 8 才 576px，在手机上近得离谱，画面会被扯歪）。这里按屏宽的 2.75 倍算，等于原型 400 宽配 perspective 1100
@@ -1133,6 +1136,20 @@ fun ChatPage(
                         if (f > 0f) { shape = RoundedCornerShape(28.dp * f); clip = true }
                     }
                     .then(if (Skin.glass) Modifier.frost(RectangleShape, Skin.panel) else Modifier.background(Skin.panel))
+                    // 内折时这张卡片是缩小了画的，磨砂却按没缩的位置去取背景：最底下那一条取到屏幕外面，什么都画不出来，卡片像被一刀切平、底下两个圆角看不见。
+                    // 这一条用实底补上，往上 56dp 渐变接住磨砂，整张卡片四个角才完整
+                    .then(if (Skin.glass && sideStyle == "fold") Modifier.drawBehind {
+                        val q = menuP().coerceIn(0f, 1f)
+                        val gap = size.height * (1f - sideScale(true, q, q * (1f - sideWide))) / 2f
+                        if (gap > 1f) {
+                            val solid = size.height - gap * 1.25f - 8.dp.toPx()
+                            val from = solid - 56.dp.toPx()
+                            drawRect(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to foldBase, startY = from, endY = solid),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, from), size = androidx.compose.ui.geometry.Size(size.width, size.height - from),
+                            )
+                        }
+                    } else Modifier)
                     .pointerInput(Unit) { detectTapGestures { } }
                     .windowInsetsPadding(WindowInsets.safeDrawing),
             ) {
