@@ -24,6 +24,7 @@ jobs:
           unzip -p artifact.zip fuguang-lueying-607.apk > fuguang-lueying-607.apk
           test -s fuguang-lueying-607.apk
           unzip -tq fuguang-lueying-607.apk
+          gh release delete app-build-607 --yes || true
           gh release create app-build-607 fuguang-lueying-607.apk \
             --target ce156da3f02f61f1ed620923ac4593d56ca13052 --prerelease \
             --title "浮光掠影 App 第 607 版" \
