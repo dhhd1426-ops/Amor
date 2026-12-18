@@ -1,0 +1,31 @@
+name: Publish check APK 611
+
+on:
+  push:
+    branches: [release/check-apk-611]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17199862660/zip" > artifact.zip
+          echo "55e770305326b567ba51648dec8ec7ff8b6ba8dfb2129ad6ee1e537cf6578077  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-611.apk > fuguang-lueying-611.apk
+          test -s fuguang-lueying-611.apk
+          unzip -tq fuguang-lueying-611.apk
+          gh release delete app-build-611 --yes || true
+          gh release create app-build-611 fuguang-lueying-611.apk \
+            --target a740b94047f3850acfaca89032f8a29272d413e0 --prerelease \
+            --title "浮光掠影 App 第 611 版" \
+            --notes "沿用 check 分支通过编译的 APK。磨砂主题：新对话时内容卡沉在底下，发出第一条从底下升上来。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50236493134"
