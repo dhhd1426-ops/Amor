@@ -1048,7 +1048,7 @@ fun ChatPage(
         WhaleHooks(chat)
         SpeechHooks(chat)
         // 新版外壳（Shell.kt）：最底下是内容卡，顶栏在卡外，对话和输入框在卡里
-        ShellCard()
+        ShellCard(hello)
         Column(
             Modifier
                 .fillMaxSize()

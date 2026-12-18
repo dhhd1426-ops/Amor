@@ -64,6 +64,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -178,9 +180,21 @@ private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizonta
 
 /* ---------- 内容卡、大标题 ---------- */
 
-/** 垫在最底下：内容卡，和另外三页的大标题。 */
+/**
+ * 垫在最底下：内容卡，和另外三页的大标题。
+ * 透明磨砂主题、对话页还没说话（[hello]）：卡沉在屏幕底下，背景画面整张露着；发出第一条它从底下升上来，
+ * 过头一点再落定（k260、阻尼比 .806），新对话时沉回去（k520、不回弹）。原型 EeMHNaKpPbChs9As4Np5jW。
+ */
 @Composable
-internal fun ShellCard() {
+internal fun ShellCard(hello: Boolean) {
+    val up = !(Skin.frost && hello && Shell.tab == Shell.CHAT && !Shell.search)
+    val still = Toy.still()
+    val rise = remember { Animatable(if (up) 1f else 0f) }
+    LaunchedEffect(up) {
+        val to = if (up) 1f else 0f
+        if (still) rise.snapTo(to)
+        else rise.animateTo(to, if (up) spring(dampingRatio = .806f, stiffness = 260f) else spring(dampingRatio = 1f, stiffness = 520f))
+    }
     // Code 页没有大标题：标题写在顶栏里，内容卡不往下让
     val chat = Shell.tab == Shell.CHAT || Shell.tab == Shell.SBX || Shell.search
     val titled by animateFloatAsState(if (chat) 0f else 1f, tween(300, easing = Curves.standard), label = "shellTitled")
@@ -193,7 +207,12 @@ internal fun ShellCard() {
         Box(
             Modifier.fillMaxSize().padding(top = Shell.BarH)
                 .then(if (Shell.wide) Modifier.padding(top = Shell.TitleH * titled) else Modifier.graphicsLayer { translationY = titled * Shell.TitleH.toPx() })
-                .background(Skin.card, CardShape),
+                .graphicsLayer { translationY = (1f - rise.value) * (size.height + 64.dp.toPx()) }
+                // 窄屏的卡贴着屏幕底：往下多画 48dp，升过头那一下底边不露缝
+                .then(
+                    if (Shell.wide) Modifier.background(Skin.card, CardShape)
+                    else Modifier.drawBehind { drawOutline(CardShape.createOutline(Size(size.width, size.height + 48.dp.toPx()), layoutDirection, this), Skin.card) },
+                ),
         )
         if (ta > 0f) Txt(
             Shell.title(last), Page.ink, 26.sp,
