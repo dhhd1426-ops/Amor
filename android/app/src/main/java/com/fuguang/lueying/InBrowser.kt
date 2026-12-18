@@ -98,6 +98,8 @@ class BrTab(val id: Int) {
     var url by mutableStateOf("")
     var title by mutableStateOf("")
     var state: Bundle? = null
+    /** 标签页清单里的缩略图：打开清单、切走时照一张。 */
+    var thumb: Bitmap? = null
 }
 
 object InBrowser {
@@ -124,7 +126,14 @@ object InBrowser {
     private var seq = 0
     fun tab(): BrTab? = tabs.getOrNull(cur)
     fun newTab(u: String = ""): BrTab { val t = BrTab(++seq); t.url = u; tabs += t; cur = tabs.lastIndex; return t }
-    fun pick(id: Int) { val i = tabs.indexOfFirst { it.id == id }; if (i >= 0) cur = i }
+    fun pick(id: Int) {
+        val i = tabs.indexOfFirst { it.id == id }
+        if (i < 0) return
+        cur = i
+        // 卡里：浏览器关着、或者停在主页时点一张有网页的标签，把那一页亮出来
+        val t = tabs[i]
+        if ((card || url == null) && t.url.isNotEmpty()) { if (url == null) { card = true; url = t.url }; cardHome.value = false }
+    }
     /** 关一个标签页；关到一个不剩就补一张主页，这时返回 true（清单该收起来了）。 */
     fun closeTab(id: Int): Boolean {
         val i = tabs.indexOfFirst { it.id == id }
@@ -186,18 +195,19 @@ internal fun Context.activity(): Activity? { var c: Context? = this; while (c is
 @Composable
 fun InBrowserLayer(card: Boolean = false) {
     // 整屏的那一份和卡里的那一份同一时间只画一份
-    if (InBrowser.card != card) {
-        if (card) SideEffect { InBrowser.cardT = 0f }
-        return
-    }
-    val target = InBrowser.url
+    if (!card && InBrowser.card) return
+    // 卡里那份一直画着（底下的工具条在主页上也要有）；轮到整屏那份时它当作没开网页
+    val target = if (InBrowser.card == card) InBrowser.url else null
     var last by remember { mutableStateOf<String?>(null) }
     if (target != null) last = target
     // 卡里：停在主页时网页留着不拆，只是收起来（进 420ms decel，出 280ms accel，照原型 5hCKk5rEBjHWbQKLJvui8H）
     val shown = target != null && !(card && InBrowser.cardHome.value)
     val t by animateFloatAsState(if (shown) 1f else 0f, tween(if (card) (if (shown) 420 else 280) else if (shown) 340 else 220, easing = if (shown) Curves.decel else Curves.accel), label = "browser")
     if (card) SideEffect { if (InBrowser.cardT != t) InBrowser.cardT = t }
-    if (last == null || (t <= 0f && (!card || target == null))) return
+    if (!card && (t <= 0f || last == null)) return
+    // 卡里有没有网页要画：收起的动画播完、浏览器也关了，就把网页拆掉
+    val page = last != null && InBrowser.card == card && !(card && t <= 0f && target == null)
+    var barHid by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
     var title by remember { mutableStateOf("") }
@@ -289,13 +299,13 @@ fun InBrowserLayer(card: Boolean = false) {
     Box(
         Modifier.fillMaxSize().onSizeChanged { h = it.height; wPx = it.width }
             .then(
-                // 卡里：收起时整层挪到看不见也点不到的地方，网页留着
-                if (card) Modifier.graphicsLayer { translationY = if (t <= 0f && InBrowser.cardT <= 0f) size.height * 3f else 0f }
+                if (card) Modifier
                 else Modifier.onGloballyPositioned { rootPos = it.positionInWindow() }.offset { IntOffset(0, ((1f - t) * h).toInt()) }.background(Ground).pointerInput(Unit) { detectTapGestures { } },
             ),
     ) {
         if (card) Box(Modifier.fillMaxSize().onGloballyPositioned { rootLc[0] = it })
-        Column(Modifier.fillMaxSize().padding(bottom = low)) {
+        // 卡里：收起时网页这一层挪到看不见也点不到的地方，网页留着
+        if (page) Column(Modifier.fillMaxSize().padding(bottom = low).then(if (card) Modifier.graphicsLayer { translationY = if (t <= 0f && InBrowser.cardT <= 0f) size.height * 3f else 0f } else Modifier)) {
             // 顶栏（卡里没有：地址条在下面单画，这里只留出它那一行）
             if (card) Spacer(Modifier.height(56.dp))
             if (!card) Box(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.statusBars)) {
@@ -376,6 +386,7 @@ fun InBrowserLayer(card: Boolean = false) {
                             }
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, u: String?, favicon: Bitmap?) {
+                                    barHid = false
                                     val uri = Uri.parse(u.orEmpty())
                                     host = uri.host.orEmpty().removePrefix("www."); secure = uri.scheme == "https"
                                     if (uri.scheme == "http" || uri.scheme == "https") mine()?.url = u.orEmpty()
@@ -417,6 +428,16 @@ fun InBrowserLayer(card: Boolean = false) {
                                     return false
                                 }
                             }
+                            // 卡里的工具条：往下滑淡掉，往上滑或回到页顶再出来（每 8dp 认一次方向）
+                            if (card) {
+                                var anchor = 0
+                                val step = (8 * resources.displayMetrics.density).toInt()
+                                setOnScrollChangeListener { _, _, y, _, _ ->
+                                    val d = y - anchor
+                                    if (y < step * 3) barHid = false else if (d > step) barHid = true else if (d < -step) barHid = false
+                                    if (d > step || d < -step) anchor = y
+                                }
+                            }
                             // 点到的是文件（视频、安装包、压缩包……）：认成一个可下载的东西，弹出下载
                             setDownloadListener { u, _, cd, mime, len ->
                                 if (Torrent.isTorrent(u, mime)) { Magnet.ask = Magnet.Ask(u, url.orEmpty()); return@setDownloadListener }
@@ -440,7 +461,7 @@ fun InBrowserLayer(card: Boolean = false) {
                         }
                     },
                     onRelease = { w ->
-                        InBrowser.tabs.firstOrNull { it.id == tid }?.let { tb -> if (tb.url.isNotEmpty()) tb.state = Bundle().also { b -> w.saveState(b) } }
+                        InBrowser.tabs.firstOrNull { it.id == tid }?.let { tb -> if (tb.url.isNotEmpty()) { tb.state = Bundle().also { b -> w.saveState(b) }; snapPage(w)?.let { tb.thumb = it } } }
                         w.stopLoading(); w.destroy(); if (web === w) web = null
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -474,12 +495,15 @@ fun InBrowserLayer(card: Boolean = false) {
                     val n = Downloads.running
                     if (n > 0) Txt("$n", Color(0xFF2A211B), 10.sp, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).background(Warm, CircleShape).padding(horizontal = 5.dp), maxLines = 1)
                 }
-                TabsButton(InBrowser.tabs.size) { tabsOpen = true; menu = false; shieldOpen = false }
+                TabsButton(InBrowser.tabs.size) {
+                    if (!home) web?.let { w -> snapPage(w)?.let { b -> InBrowser.tab()?.thumb = b } }
+                    tabsOpen = true; menu = false; shieldOpen = false
+                }
                 IconBtn(BrIcons.share, "分享") { share() }
             }
         }
 
-        if (card) {
+        if (card && page && (t > 0f || InBrowser.cardT > 0f)) {
             // 加载进度：贴着网页上沿
             val cpa by animateFloatAsState(if (progress in 1..99) 1f else 0f, tween(300), label = "cpa")
             val cpw by animateFloatAsState(progress / 100f, tween(260, easing = Curves.decel), label = "cpw")
@@ -528,24 +552,34 @@ fun InBrowserLayer(card: Boolean = false) {
                     }
                 }
             }
-            // 悬浮工具条：贴着卡底（离底 5dp），高 42dp，每颗 42×36dp
-            Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = low + 5.dp)
-                    .graphicsLayer { alpha = ((t - .3f) / .5f).coerceIn(0f, 1f); translationY = (1f - t) * 84.dp.toPx() }
+        }
+        if (card) {
+            // 悬浮工具条：贴着卡底（离底 5dp），高 42dp，每颗 42×36dp。主页上也在；看网页往下滑时原地淡掉（220ms）
+            val ba by animateFloatAsState(if (barHid && shown) 0f else 1f, tween(220, easing = Curves.standard), label = "cardbar")
+            val back = target != null && !blank
+            if (ba > .01f) Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = low + 5.dp).graphicsLayer { alpha = ba }
                     .shadow(10.dp, RoundedCornerShape(21.dp), clip = false).background(Color(0xF01A1D23), RoundedCornerShape(21.dp))
                     .height(42.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconBtn(BrIcons.back, "后退", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (web?.canGoBack() == true) web?.goBack() else InBrowser.close() }
-                IconBtn(BrIcons.home, "主页", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { home = true; menu = false; shieldOpen = false }
-                IconBtn(BrIcons.fwd, "前进", canFwd, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { web?.goForward() }
+                // 后退：看网页时退一页，退到头回主页；在主页时回到刚才那页
+                IconBtn(BrIcons.back, "后退", shown || back, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (!shown) home = false else if (web?.canGoBack() == true) web?.goBack() else InBrowser.close() }
+                IconBtn(BrIcons.home, "主页", tint = if (shown) null else Warm, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (shown) { home = true; menu = false; shieldOpen = false } }
+                IconBtn(BrIcons.fwd, "前进", shown && canFwd, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { web?.goForward() }
                 Box {
                     IconBtn(BrIcons.down, "下载", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { Downloads.open = true }
                     val n = Downloads.running
                     if (n > 0) Txt("$n", Color(0xFF2A211B), 10.sp, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp).background(Warm, CircleShape).padding(horizontal = 5.dp), maxLines = 1)
                 }
-                Box(Modifier.size(42.dp, 36.dp), contentAlignment = Alignment.Center) { TabsButton(InBrowser.tabs.size) { tabsOpen = true; menu = false; shieldOpen = false } }
-                IconBtn(BrIcons.share, "分享", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { share() }
+                Box(Modifier.size(42.dp, 36.dp), contentAlignment = Alignment.Center) {
+                    TabsButton(InBrowser.tabs.size) {
+                        // 给当前这页照一张缩略图再开清单
+                        if (shown) web?.let { w -> snapPage(w)?.let { b -> InBrowser.tab()?.thumb = b } }
+                        tabsOpen = true; menu = false; shieldOpen = false
+                    }
+                }
+                IconBtn(BrIcons.share, "分享", shown, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { share() }
             }
         }
 
@@ -638,6 +672,17 @@ private fun MenuItem(icon: Ic, text: String, onClick: () -> Unit) {
         }
     }
 }
+
+/** 给网页照一张小图（宽 360px），标签页清单里当缩略图。 */
+private fun snapPage(w: WebView): Bitmap? = runCatching {
+    if (w.width <= 0 || w.height <= 0) return@runCatching null
+    val k = 360f / w.width
+    val b = Bitmap.createBitmap(360, (w.height * k).toInt().coerceAtLeast(1), Bitmap.Config.RGB_565)
+    val c = android.graphics.Canvas(b)
+    c.scale(k, k); c.translate(-w.scrollX.toFloat(), -w.scrollY.toFloat())
+    w.draw(c)
+    b
+}.getOrNull()
 
 private fun cosmeticJs(): String {
     val css = AdBlock.COSMETIC.replace("\\", "\\\\").replace("`", "\\`").replace("\n", " ")

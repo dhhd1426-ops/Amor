@@ -1005,7 +1005,9 @@ fun ChatPage(
     val sideCam = with(density) { width.toPx() } * 2.75f / 72f
     val flingPx = with(density) { 350.dp.toPx() }
     // 横着拖整页：关着往右拉开、开着往左收回；竖着划还是滚对话，横向滚动的块（代码等）自己先吃掉手势。别的弹层开着时不接
-    val menuDraggable = !Shell.search && !SideAll.open && !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
+    // 卡里开着网页时不接（侧栏已经拉开的除外）：WebView 不会告诉外面它在竖着滚，手指稍微带点斜就把侧栏拉出来了；侧栏用菜单键开
+    val webInCard = InBrowser.card && InBrowser.url != null && !InBrowser.cardHome.value && Shell.tab == Shell.SBX && Shell.web
+    val menuDraggable = !(webInCard && !menu) && !Shell.search && !SideAll.open && !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
     Box(
         Modifier.fillMaxSize().background(Skin.shade(.38f))
             .draggable(
