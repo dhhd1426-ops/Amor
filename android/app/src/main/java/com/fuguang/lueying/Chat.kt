@@ -56,7 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.only
@@ -1010,18 +1011,45 @@ fun ChatPage(
     val menuDraggable = !(webInCard && !menu) && !Shell.search && !SideAll.open && !dressing && !picker && !thinkOpen && workOpen == null && viewing == null && press == null && selectText == null && !Talk.open && !Whale.editing
     Box(
         Modifier.fillMaxSize().background(Skin.shade(.38f))
-            .draggable(
-                androidx.compose.foundation.gestures.rememberDraggableState { d -> menuDrag = ((menuDrag ?: menuA.value) + d / menuPx).coerceIn(0f, 1f) },
-                androidx.compose.foundation.gestures.Orientation.Horizontal,
-                enabled = menuDraggable,
-                onDragStarted = { menuDrag = menuA.value },
-                onDragStopped = { v ->
-                    val at = menuDrag ?: menuA.value
-                    menu = if (kotlin.math.abs(v) > flingPx) v > 0f else at > .5f
-                    menuFling = v / menuPx
-                    menuSettle++
-                },
-            ),
+            // 不用 draggable：它只数横向位移，竖着划带一点斜（主页没有能滚的东西来接竖划）就把侧栏拉出来。这里自己判方向：手指走出触摸距离时，横向要比竖向多一半以上才算拖侧栏，否则这一下整段不接
+            .pointerInput(menuDraggable, menuPx) {
+                if (!menuDraggable) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    vt.addPosition(down.uptimeMillis, down.position)
+                    var sum = androidx.compose.ui.geometry.Offset.Zero
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        // 里面的东西（对话列表、横向滚的代码块）先接了，或者手抬了：不管
+                        if (!c.pressed || c.isConsumed) return@awaitEachGesture
+                        vt.addPosition(c.uptimeMillis, c.position)
+                        sum += c.position - c.previousPosition
+                        if (sum.getDistance() > viewConfiguration.touchSlop) {
+                            if (kotlin.math.abs(sum.x) <= kotlin.math.abs(sum.y) * 1.5f) return@awaitEachGesture
+                            c.consume(); break
+                        }
+                    }
+                    menuDrag = menuA.value
+                    // 认定是拖侧栏之后抢在里面的东西前头拿事件，手指再带点竖向也不会同时滚对话
+                    // 放在 finally：拖到一半这段手势被取消（比如弹层开了）也照样交回去落定，侧栏不会停在半路
+                    try {
+                        while (true) {
+                            val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                            if (!c.pressed) break
+                            vt.addPosition(c.uptimeMillis, c.position)
+                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuPx).coerceIn(0f, 1f)
+                            c.consume()
+                        }
+                    } finally {
+                        val v = vt.calculateVelocity().x
+                        val at = menuDrag ?: menuA.value
+                        menu = if (kotlin.math.abs(v) > flingPx) v > 0f else at > .5f
+                        menuFling = v / menuPx
+                        menuSettle++
+                    }
+                }
+            },
     ) {
       // 方块 / 内折：两面后面垫一层暗底，卡片的边才看得出来
       if (menuOn && sideStyle != "flat") Box(Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(Skin.scrim(.68f)))
