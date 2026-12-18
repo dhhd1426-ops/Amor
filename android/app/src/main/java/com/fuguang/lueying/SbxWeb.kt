@@ -44,7 +44,7 @@ import kotlin.math.abs
  * 沙箱页 ⇄ 浏览器主页（原型 LnXTF6Swqfzztfc7AKrE5m，条目在 docs/界面.md「新版外壳」）：
  * 内容卡右上角一颗两格开关，左格沙箱、右格内置浏览器的主页。点哪格去哪格，也能按住横着拖。
  * 两页并排平推：位移 = 进度 × 卡宽。进度是弹簧（k190、阻尼比 0.92）；拖的时候进度追着手指（k560、临界阻尼，手指走 32dp 走完），
- * 松手看速度和有没有过半。主页上搜索或开网址，交给整页的内置浏览器（InBrowser.open）。
+ * 松手看速度和有没有过半。主页上搜索或开网址，网页就开在这张卡里（InBrowser.openCard → InBrowserLayer(card = true)）。
  */
 
 private val SwCode = Ic("M9.2 8.2L5.4 12l3.8 3.8M14.8 8.2l3.8 3.8-3.8 3.8")
@@ -70,8 +70,13 @@ internal fun SbxWebPager(compact: Boolean) {
             Modifier.fillMaxSize().graphicsLayer { translationX = -p.value.coerceIn(0f, 1f) * size.width }
                 .padding(horizontal = 14.dp).padding(top = 42.dp),
         ) { SandboxScreen(compact, null) }
-        if (webOn) Box(Modifier.fillMaxSize().graphicsLayer { translationX = (1f - p.value.coerceIn(0f, 1f)) * size.width }) {
-            BrowserHome(play, 0, shell = true) { u -> InBrowser.open(u) }
+        // 卡里开着网页时，切到沙箱那边也留着这一页（挪出去、不画），切回来网页还在
+        if (webOn || (InBrowser.card && InBrowser.url != null)) Box(Modifier.fillMaxSize().graphicsLayer { translationX = (1f - p.value.coerceIn(0f, 1f)) * size.width; alpha = if (p.value <= .001f) 0f else 1f }) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (InBrowser.cardT / .6f).coerceIn(0f, 1f) }) {
+                BrowserHome(play, 0, shell = true) { u -> InBrowser.openCard(u) }
+            }
+            // 搜索、开网址：网页就开在这张卡里（原型 5hCKk5rEBjHWbQKLJvui8H 的 A）
+            InBrowserLayer(card = true)
         }
         SbxWebSwitch(p, Modifier.align(Alignment.TopEnd).padding(top = 8.5.dp, end = 12.dp), ::begin, ::go)
     }

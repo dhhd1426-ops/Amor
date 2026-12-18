@@ -255,6 +255,8 @@ fun FuguangApp(prefs: Prefs, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         // 聊天里的世界书、快捷短语弹层（照 Kelivo）
         ChatSheetsLayer()
         InBrowserLayer()
+        // 卡里那份浏览器的弹层、全屏视频
+        InBrowser.overlay?.let { ov -> Box(Modifier.fillMaxSize()) { ov() } }
         ProjectsLayer(chatState.history)
         DownloadsLayer()
         // 聊天里放抖音：小窗、全屏

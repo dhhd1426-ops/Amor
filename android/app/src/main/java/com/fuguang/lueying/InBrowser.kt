@@ -75,6 +75,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.toSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.roundToInt
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -98,6 +107,16 @@ object InBrowser {
     var nonce by mutableIntStateOf(0)
     /** 「让她看看这页」：聊天页接过去。 */
     var ask: ((String) -> Unit)? = null
+    /** true = 开在沙箱页那张内容卡里（SbxWeb.kt 的 InBrowserLayer(card = true)），不盖整屏。 */
+    var card by mutableStateOf(false)
+    /** 卡里那一份停在主页：网页留着，露出底下的 BrowserHome。 */
+    val cardHome = mutableStateOf(false)
+    /** 卡里那一份进场的进度 0→1：主页跟着淡掉，搜索框让给飞上去的地址条。 */
+    var cardT by mutableFloatStateOf(0f)
+    /** 主页搜索框的位置：卡里的地址条从这里飞到卡顶。 */
+    var homeLc: LayoutCoordinates? = null
+    /** 卡里那一份的弹层和全屏视频：交给 App 最上面画，不关在卡里。 */
+    var overlay by mutableStateOf<(@Composable () -> Unit)?>(null)
 
     /** 标签页留到进程结束，不存盘。 */
     val tabs = mutableStateListOf<BrTab>()
@@ -120,14 +139,25 @@ object InBrowser {
     fun open(u: String) {
         val t = u.trim()
         if (!t.startsWith("http://") && !t.startsWith("https://")) return
+        card = false; cardHome.value = false
         val now = tab()
         if (now == null || now.url.isNotEmpty()) newTab(t) else { now.url = t; now.title = ""; now.state = null }
         url = t; nonce++
     }
-    fun close() { url = null; Magnet.ask = null }
+    /** 沙箱页的浏览器主页上搜索、开网址：开在内容卡里。卡里已经开着（停在主页）就开在当前标签页。 */
+    fun openCard(u: String) {
+        val t = u.trim()
+        if (!t.startsWith("http://") && !t.startsWith("https://")) return
+        val now = tab()
+        val here = card && url != null && now != null
+        card = true
+        if (here || (now != null && now.url.isEmpty())) { now!!.url = t; now.title = ""; now.state = null } else newTab(t)
+        url = t; nonce++; cardHome.value = false
+    }
+    fun close() { url = null; Magnet.ask = null; cardHome.value = false }
     /** ＋ › 浏览器：没有要开的网址，直接停在主页。 */
     var wantHome by mutableStateOf(false)
-    fun openHome() { wantHome = true; if (url == null) { if (tabs.isEmpty()) newTab(); url = "about:blank"; nonce++ } }
+    fun openHome() { card = false; cardHome.value = false; wantHome = true; if (url == null) { if (tabs.isEmpty()) newTab(); url = "about:blank"; nonce++ } }
 }
 
 private val Warm = Color(0xFFE9B48E)
@@ -154,12 +184,20 @@ internal fun Context.activity(): Activity? { var c: Context? = this; while (c is
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun InBrowserLayer() {
+fun InBrowserLayer(card: Boolean = false) {
+    // 整屏的那一份和卡里的那一份同一时间只画一份
+    if (InBrowser.card != card) {
+        if (card) SideEffect { InBrowser.cardT = 0f }
+        return
+    }
     val target = InBrowser.url
     var last by remember { mutableStateOf<String?>(null) }
     if (target != null) last = target
-    val t by animateFloatAsState(if (target != null) 1f else 0f, tween(if (target != null) 340 else 220, easing = if (target != null) Curves.decel else Curves.accel), label = "browser")
-    if (t <= 0f || last == null) return
+    // 卡里：停在主页时网页留着不拆，只是收起来（进 420ms decel，出 280ms accel，照原型 5hCKk5rEBjHWbQKLJvui8H）
+    val shown = target != null && !(card && InBrowser.cardHome.value)
+    val t by animateFloatAsState(if (shown) 1f else 0f, tween(if (card) (if (shown) 420 else 280) else if (shown) 340 else 220, easing = if (shown) Curves.decel else Curves.accel), label = "browser")
+    if (card) SideEffect { if (InBrowser.cardT != t) InBrowser.cardT = t }
+    if (last == null || (t <= 0f && (!card || target == null))) return
     val ctx = LocalContext.current
     var web by remember { mutableStateOf<WebView?>(null) }
     var title by remember { mutableStateOf("") }
@@ -182,8 +220,11 @@ fun InBrowserLayer() {
     var exiting by remember { mutableStateOf(false) }
     var siteHid by remember { mutableStateOf(false) }
     var rootPos by remember { mutableStateOf(Offset.Zero) }
+    val low = if (card) shellBottom() else 0.dp
+    val rootLc = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    var wPx by remember { mutableIntStateOf(0) }
     // 主页：盖在网页上，网页的前后记录不动；homePlay 每次回到主页加一，让 Amor 浮一遍
-    var home by remember { mutableStateOf(false) }
+    var home by (if (card) InBrowser.cardHome else remember { mutableStateOf(false) })
     var homePlay by remember { mutableIntStateOf(0) }
     var homeFocus by remember { mutableIntStateOf(0) }
     var tabsOpen by remember { mutableStateOf(false) }
@@ -200,7 +241,7 @@ fun InBrowserLayer() {
         }
     }
     fun exitFull() { if (full != null) exiting = true else finishFull() }
-    BackHandler(enabled = target != null) {
+    BackHandler(enabled = target != null && (!card || (!home && Shell.tab == Shell.SBX && Shell.web))) {
         when {
             full != null -> exitFull()
             dlOpen -> dlOpen = false
@@ -226,15 +267,38 @@ fun InBrowserLayer() {
     LaunchedEffect(InBrowser.wantHome) { if (InBrowser.wantHome) { InBrowser.wantHome = false; home = true; homePlay++ } }
     LaunchedEffect(Unit) { AdBlock.refresh() }
 
+    fun share() {
+        val u = web?.url ?: InBrowser.url ?: return
+        runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (title.takeIf { it.isNotBlank() }?.let { "$it\n" } ?: "") + u), "分享").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    // 弹层和全屏视频：整屏那份就画在这一层里；卡里那份交给 App 最上面画（InBrowser.overlay），不然会被关在卡里
+    val overlays: @Composable () -> Unit = {
+        // 标签页
+        TabSheet(tabsOpen) { tabsOpen = false }
+        // 选清晰度
+        DownloadSheet(dlOpen, title, web?.url ?: InBrowser.url.orEmpty()) { dlOpen = false; if (it.isNotEmpty()) toast = it }
+        // 磁力 / 种子
+        MagnetSheet(Sniffer.found.size, onOnline = { dlOpen = true }) { toast = it }
+        // 视频全屏
+        full?.let { v ->
+            FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); dlOpen = true }, onDone = { finishFull() })
+        }
+    }
+    if (card) DisposableEffect(Unit) { InBrowser.overlay = overlays; onDispose { InBrowser.overlay = null } }
+
     Box(
-        Modifier.fillMaxSize().onSizeChanged { h = it.height }.onGloballyPositioned { rootPos = it.positionInWindow() }
-            .offset { IntOffset(0, ((1f - t) * h).toInt()) }
-            .background(Ground)
-            .pointerInput(Unit) { detectTapGestures { } },
+        Modifier.fillMaxSize().onSizeChanged { h = it.height; wPx = it.width }
+            .then(
+                // 卡里：收起时整层挪到看不见也点不到的地方，网页留着
+                if (card) Modifier.graphicsLayer { translationY = if (t <= 0f && InBrowser.cardT <= 0f) size.height * 3f else 0f }
+                else Modifier.onGloballyPositioned { rootPos = it.positionInWindow() }.offset { IntOffset(0, ((1f - t) * h).toInt()) }.background(Ground).pointerInput(Unit) { detectTapGestures { } },
+            ),
     ) {
-        Column(Modifier.fillMaxSize()) {
-            // 顶栏
-            Box(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.statusBars)) {
+        if (card) Box(Modifier.fillMaxSize().onGloballyPositioned { rootLc[0] = it })
+        Column(Modifier.fillMaxSize().padding(bottom = low)) {
+            // 顶栏（卡里没有：地址条在下面单画，这里只留出它那一行）
+            if (card) Spacer(Modifier.height(56.dp))
+            if (!card) Box(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.statusBars)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBtn(BrIcons.close, "关闭") { InBrowser.close() }
                     // 去广告：拦了几个
@@ -261,8 +325,15 @@ fun InBrowserLayer() {
                 val pw by animateFloatAsState(progress / 100f, tween(260, easing = Curves.decel), label = "pw")
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(pw).height(2.dp).graphicsLayer { alpha = pa }.background(Warm))
             }
-            // 网页
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            // 网页（卡里：上圆角 20dp，跟着进度淡入、从下面 36dp 升上来）
+            Box(
+                Modifier.weight(1f).fillMaxWidth().then(
+                    if (card) Modifier.graphicsLayer {
+                        alpha = ((t - .2f) / .6f).coerceIn(0f, 1f); translationY = (1f - t) * 36.dp.toPx()
+                        shape = if (Shell.wide) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp); clip = true
+                    }.background(Ground) else Modifier,
+                ),
+            ) {
                 // 每个标签页一个 key：切走时这一页的 WebView 存下记录后销毁，切回来按记录重新加载
                 key(tid) { AndroidView(
                     factory = { c ->
@@ -379,7 +450,7 @@ fun InBrowserLayer() {
                 // 视频网站（yt-dlp 认得的那些）不等嗅探，直接给下载钮
                 val vsite = Regex("(^|\\.)(bilibili\\.com|b23\\.tv|youtube\\.com|youtu\\.be|douyin\\.com|weibo\\.(com|cn)|xiaohongshu\\.com|ixigua\\.com|kuaishou\\.com|acfun\\.cn|twitter\\.com|x\\.com|vimeo\\.com|tiktok\\.com|instagram\\.com|zhihu\\.com|youku\\.com|iqiyi\\.com|v\\.qq\\.com|mgtv\\.com|huya\\.com|douyu\\.com)$").containsMatchIn(host)
                 val dv by animateFloatAsState(if (vids > 0 || vsite) 1f else 0f, tween(320, easing = Curves.decel), label = "dl")
-                if (dv > 0f) PressSurface({ dlOpen = true }, Modifier.align(Alignment.BottomEnd).padding(14.dp).graphicsLayer { alpha = dv; val s = .6f + .4f * dv; scaleX = s; scaleY = s }.height(40.dp),
+                if (dv > 0f) PressSurface({ dlOpen = true }, Modifier.align(Alignment.BottomEnd).padding(14.dp).padding(bottom = if (card) 48.dp else 0.dp).graphicsLayer { alpha = dv; val s = .6f + .4f * dv; scaleX = s; scaleY = s }.height(40.dp),
                     shape = RoundedCornerShape(20.dp), fill = Color(0xE6262A32), pressScale = .92f, label = "下载视频") {
                     Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         SvgIcon(BrIcons.down, Warm, 16.dp, stroke = 2f); Spacer(Modifier.width(6.dp))
@@ -388,12 +459,12 @@ fun InBrowserLayer() {
                 }
                 // 主页盖在网页上：淡入淡出 260ms；搜或开网址就回到网页
                 val ha by animateFloatAsState(if (home) 1f else 0f, tween(260, easing = Curves.standard), label = "home")
-                if (ha > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ha; val sc = .985f + .015f * ha; scaleX = sc; scaleY = sc }.pointerInput(Unit) { detectTapGestures { } }) {
+                if (!card && ha > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ha; val sc = .985f + .015f * ha; scaleX = sc; scaleY = sc }.pointerInput(Unit) { detectTapGestures { } }) {
                     BrowserHome(homePlay, homeFocus) { u -> InBrowser.tab()?.let { it.url = u; it.title = "" }; home = false; title = ""; progress = 1; web?.loadUrl(u) }
                 }
             }
             // 底栏
-            Row(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 2.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceAround) {
+            if (!card) Row(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 2.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceAround) {
                 IconBtn(BrIcons.back, "后退", canBack || (home && !blank)) { if (home) home = false else web?.goBack() }
                 // 主页：在主页时亮杏色；已经在主页再点，光标进搜索框
                 IconBtn(BrIcons.home, "主页", tint = if (home) Warm else null) { if (home) homeFocus++ else { home = true; homePlay++; menu = false; shieldOpen = false } }
@@ -404,15 +475,82 @@ fun InBrowserLayer() {
                     if (n > 0) Txt("$n", Color(0xFF2A211B), 10.sp, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).background(Warm, CircleShape).padding(horizontal = 5.dp), maxLines = 1)
                 }
                 TabsButton(InBrowser.tabs.size) { tabsOpen = true; menu = false; shieldOpen = false }
-                IconBtn(BrIcons.share, "分享") {
-                    val u = web?.url ?: target ?: return@IconBtn
-                    runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (title.takeIf { it.isNotBlank() }?.let { "$it\n" } ?: "") + u), "分享").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                IconBtn(BrIcons.share, "分享") { share() }
+            }
+        }
+
+        if (card) {
+            // 加载进度：贴着网页上沿
+            val cpa by animateFloatAsState(if (progress in 1..99) 1f else 0f, tween(300), label = "cpa")
+            val cpw by animateFloatAsState(progress / 100f, tween(260, easing = Curves.decel), label = "cpw")
+            Box(Modifier.padding(top = 54.dp).fillMaxWidth(cpw).height(2.dp).graphicsLayer { alpha = cpa * t }.background(Warm))
+            // 地址条：从主页搜索框的位置飞到卡顶左边（右边 94dp 留给沙箱 ⇄ 浏览器的开关），50dp 圆角 25 → 39dp 圆角 14
+            val den = LocalDensity.current
+            val tx = with(den) { 12.dp.toPx() }
+            val ty = with(den) { 8.5.dp.toPx() }
+            val tw = (wPx - with(den) { 106.dp.toPx() }).coerceAtLeast(1f)
+            val th = with(den) { 39.dp.toPx() }
+            val src = if (t >= 1f) null else runCatching {
+                val a = rootLc[0]; val b = InBrowser.homeLc
+                if (a != null && b != null && a.isAttached && b.isAttached) Rect(a.localPositionOf(b, Offset.Zero), b.size.toSize()) else null
+            }.getOrNull()
+            val px = if (src == null) tx else src.left + (tx - src.left) * t
+            val py = if (src == null) ty else src.top + (ty - src.top) * t
+            val pw2 = if (src == null) tw else src.width + (tw - src.width) * t
+            val ph = if (src == null) th else src.height + (th - src.height) * t
+            Box(
+                Modifier.offset { IntOffset(px.roundToInt(), py.roundToInt()) }.size(with(den) { pw2.toDp() }, with(den) { ph.toDp() })
+                    .background(ShellBlock, RoundedCornerShape((25f - 11f * t).dp)),
+            ) {
+                // 飞的前半程还是搜索框的样子
+                Row(Modifier.fillMaxSize().padding(start = 16.dp).graphicsLayer { alpha = (1f - t * 3f).coerceIn(0f, 1f) }, verticalAlignment = Alignment.CenterVertically) {
+                    SvgIcon(Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f))), Page.ink.copy(alpha = .5f), 17.dp, stroke = 1.9f)
+                    Spacer(Modifier.width(8.dp))
+                    Txt("搜索，或输入网址", Page.ink.copy(alpha = .38f), 15.sp, maxLines = 1)
                 }
+                // 落定：盾牌和拦了几个 · 网站（点一下回主页）· 更多
+                val pa2 = ((t - .4f) / .4f).coerceIn(0f, 1f)
+                if (pa2 > 0f) Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp).graphicsLayer { alpha = pa2 }, verticalAlignment = Alignment.CenterVertically) {
+                    val on = AdBlock.on(host)
+                    val total = remember(blockedTick) { blocked.sum() }
+                    PressSurface({ shieldOpen = !shieldOpen; menu = false }, Modifier.height(30.dp), shape = RoundedCornerShape(15.dp), fill = Color.Transparent, pressScale = .92f, label = "去广告") {
+                        Row(Modifier.padding(horizontal = 8.dp).align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                            SvgIcon(BrIcons.shield, if (on) Warm else Page.muted, 13.dp, stroke = 2f)
+                            Spacer(Modifier.width(4.dp))
+                            Txt(if (on) "$total" else "关", if (on) Warm else Page.muted, 11.5.sp, maxLines = 1)
+                        }
+                    }
+                    PressSurface({ home = true; menu = false; shieldOpen = false }, Modifier.weight(1f).height(33.dp), shape = RoundedCornerShape(10.dp), fill = Color.Transparent, pressScale = .98f, label = "回主页") {
+                        Txt(host.ifBlank { "正在打开…" }, Page.ink.copy(alpha = .8f), 13.5.sp, Modifier.align(Alignment.CenterStart).padding(horizontal = 4.dp), maxLines = 1)
+                    }
+                    PressSurface({ menu = !menu; shieldOpen = false }, Modifier.size(34.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .88f, label = "更多") {
+                        SvgIcon(BrIcons.more, Page.muted, 18.dp, stroke = 1.8f, modifier = Modifier.align(Alignment.Center))
+                    }
+                }
+            }
+            // 悬浮工具条：贴着卡底（离底 5dp），高 42dp，每颗 42×36dp
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = low + 5.dp)
+                    .graphicsLayer { alpha = ((t - .3f) / .5f).coerceIn(0f, 1f); translationY = (1f - t) * 84.dp.toPx() }
+                    .shadow(10.dp, RoundedCornerShape(21.dp), clip = false).background(Color(0xF01A1D23), RoundedCornerShape(21.dp))
+                    .height(42.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconBtn(BrIcons.back, "后退", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (web?.canGoBack() == true) web?.goBack() else InBrowser.close() }
+                IconBtn(BrIcons.home, "主页", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { home = true; menu = false; shieldOpen = false }
+                IconBtn(BrIcons.fwd, "前进", canFwd, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { web?.goForward() }
+                Box {
+                    IconBtn(BrIcons.down, "下载", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { Downloads.open = true }
+                    val n = Downloads.running
+                    if (n > 0) Txt("$n", Color(0xFF2A211B), 10.sp, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp).background(Warm, CircleShape).padding(horizontal = 5.dp), maxLines = 1)
+                }
+                Box(Modifier.size(42.dp, 36.dp), contentAlignment = Alignment.Center) { TabsButton(InBrowser.tabs.size) { tabsOpen = true; menu = false; shieldOpen = false } }
+                IconBtn(BrIcons.share, "分享", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { share() }
             }
         }
 
         // 盾牌卡片：这页拦了什么、这个网站要不要拦
-        Pop(shieldOpen, Alignment.TopStart) {
+        Pop(shieldOpen, Alignment.TopStart, card) {
             val tick = blockedTick
             Txt("这页拦掉了 ${blocked.sum()} 个", Page.INK, 15.sp)
             Txt("只拦广告和跟踪，不拦网页本身。", Page.MUTED, 12.5.sp, Modifier.padding(top = 2.dp, bottom = 10.dp))
@@ -441,7 +579,7 @@ fun InBrowserLayer() {
             }
         }
         // 更多
-        Pop(menu, Alignment.TopEnd) {
+        Pop(menu, Alignment.TopEnd, card) {
             val u = web?.url ?: target.orEmpty()
             MenuItem(BrIcons.reload, "刷新") { menu = false; web?.reload() }
             MenuItem(BrIcons.copy, "复制链接") {
@@ -462,38 +600,27 @@ fun InBrowserLayer() {
         val ta by animateFloatAsState(if (toast != null) 1f else 0f, tween(240), label = "toast")
         var lastToast by remember { mutableStateOf("") }
         toast?.let { lastToast = it }
-        if (ta > 0f) Txt(lastToast, Page.INK, 13.sp, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 70.dp)
+        if (ta > 0f) Txt(lastToast, Page.INK, 13.sp, Modifier.align(Alignment.BottomCenter).then(if (card) Modifier.padding(bottom = low + 58.dp) else Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 70.dp))
             .graphicsLayer { alpha = ta; translationY = (1f - ta) * 10.dp.toPx() }.background(Color(0xFF3A404C), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 9.dp), maxLines = 1)
 
-        // 标签页
-        TabSheet(tabsOpen) { tabsOpen = false }
-
-        // 选清晰度
-        DownloadSheet(dlOpen, title, web?.url ?: target.orEmpty()) { dlOpen = false; if (it.isNotEmpty()) toast = it }
-
-        // 磁力 / 种子
-        MagnetSheet(Sniffer.found.size, onOnline = { dlOpen = true }) { toast = it }
-
-        // 视频全屏
-        full?.let { v ->
-            FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); dlOpen = true }, onDone = { finishFull() })
-        }
+        if (!card) overlays()
     }
 }
 
 @Composable
-private fun IconBtn(icon: Ic, label: String, enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
-    PressSurface(onClick, Modifier.size(44.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .88f, enabled = enabled, label = label) {
-        SvgIcon(icon, tint ?: Page.INK.copy(alpha = if (enabled) .9f else .3f), 20.dp, stroke = 1.8f)
+private fun IconBtn(icon: Ic, label: String, enabled: Boolean = true, tint: Color? = null, bw: Dp = 44.dp, bh: Dp = 44.dp, glyph: Dp = 20.dp, onClick: () -> Unit) {
+    PressSurface(onClick, Modifier.size(bw, bh), shape = CircleShape, fill = Color.Transparent, pressScale = .88f, enabled = enabled, label = label) {
+        SvgIcon(icon, tint ?: Page.INK.copy(alpha = if (enabled) .9f else .3f), glyph, stroke = 1.8f)
     }
 }
 
 /** 从角上长出来的小卡片。 */
 @Composable
-private fun Pop(open: Boolean, align: Alignment, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun Pop(open: Boolean, align: Alignment, card: Boolean = false, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val k by animateFloatAsState(if (open) 1f else 0f, tween(if (open) 260 else 160, easing = if (open) Curves.decel else Curves.accel), label = "pop")
     if (k <= 0f) return
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(top = 48.dp, start = 8.dp, end = 8.dp), contentAlignment = align) {
+    // 卡里：从地址条下面长出来，「更多」让开右上角的开关
+    Box(Modifier.fillMaxSize().then(if (card) Modifier.padding(top = 52.dp, start = 12.dp, end = if (align == Alignment.TopEnd) 100.dp else 12.dp) else Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = 48.dp, start = 8.dp, end = 8.dp)), contentAlignment = align) {
         Column(
             Modifier.widthIn(max = 300.dp).fillMaxWidth(if (align == Alignment.TopEnd) .62f else 1f)
                 .graphicsLayer { alpha = k; val s = .92f + .08f * k; scaleX = s; scaleY = s; transformOrigin = TransformOrigin(if (align == Alignment.TopEnd) 1f else 0f, 0f) }

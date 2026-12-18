@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -88,8 +89,10 @@ internal fun BrowserHome(play: Int, focus: Int, shell: Boolean = false, onGo: (S
             }
         }
         val g = grow.value
+        // 外面一层只管占位和报位置（卡里的地址条从这里飞走，飞的时候这一条先藏起来）；位置要在缩放那一层外面量
+        Box(Modifier.fillMaxWidth().height(50.dp).onGloballyPositioned { if (shell) InBrowser.homeLc = it }) {
         Box(
-            Modifier.fillMaxWidth().height(50.dp).graphicsLayer { alpha = g; scaleX = .6f + .4f * g; transformOrigin = TransformOrigin.Center }
+            Modifier.fillMaxSize().graphicsLayer { alpha = if (shell && InBrowser.cardT > 0f) 0f else g; scaleX = .6f + .4f * g; transformOrigin = TransformOrigin.Center }
                 .background(if (shell) (if (focused) ShellUp else ShellBlock) else if (focused) Color(0xFF262B33) else Color(0xFF22262D), RoundedCornerShape(25.dp)),
         ) {
             Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -110,6 +113,7 @@ internal fun BrowserHome(play: Int, focus: Int, shell: Boolean = false, onGo: (S
             }
             val line by animateFloatAsState(if (focused) 1f else 0f, tween(320, easing = Curves.decel), label = "line")
             if (line > 0f) Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp).fillMaxWidth().height(1.5.dp).graphicsLayer { scaleX = line }.background(FpWarm, RoundedCornerShape(1.dp)))
+        }
         }
         // 建议：像网址的给「打开」，总是给「搜索」
         val t = q.trim()
