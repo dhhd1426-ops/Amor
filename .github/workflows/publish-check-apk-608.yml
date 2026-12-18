@@ -1,0 +1,31 @@
+name: Publish check APK 608
+
+on:
+  push:
+    branches: [release/check-apk-608]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17181755627/zip" > artifact.zip
+          echo "b5f4f08f04f43d85fc486f9b7b6df04abc064cbe492bb098a258c13e64b270b1  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-608.apk > fuguang-lueying-608.apk
+          test -s fuguang-lueying-608.apk
+          unzip -tq fuguang-lueying-608.apk
+          gh release delete app-build-608 --yes || true
+          gh release create app-build-608 fuguang-lueying-608.apk \
+            --target d49c0840ca006987fef2d95a26052f8d1a4379e7 --prerelease \
+            --title "浮光掠影 App 第 608 版" \
+            --notes "沿用 check 分支通过编译的 APK。沙箱页的浏览器主页上搜索、开网址，网页开在内容卡里，不跳整屏。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50193621326"
