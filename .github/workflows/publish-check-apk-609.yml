@@ -1,0 +1,31 @@
+name: Publish check APK 609
+
+on:
+  push:
+    branches: [release/check-apk-609]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17197292499/zip" > artifact.zip
+          echo "00f42f298080df17c09de832d192952bfa8105d888323bf5b8a9f63a33a97979  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-609.apk > fuguang-lueying-609.apk
+          test -s fuguang-lueying-609.apk
+          unzip -tq fuguang-lueying-609.apk
+          gh release delete app-build-609 --yes || true
+          gh release create app-build-609 fuguang-lueying-609.apk \
+            --target ce2c8f7a408f0da40b24444b7fa33e9120326ffd --prerelease \
+            --title "浮光掠影 App 第 609 版" \
+            --notes "沿用 check 分支通过编译的 APK。浏览器：标签页换成一叠小卡片；卡内工具条主页也在、下滑淡掉；卡里看网页时侧栏不接横拖。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50230493025"
