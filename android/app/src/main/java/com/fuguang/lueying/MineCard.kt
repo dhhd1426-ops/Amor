@@ -124,7 +124,7 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
             "wallpaper" -> WallpaperPage { nav.up("mine") }
             "voice" -> SpeechPage({ nav.screen = "mine" }) { nav.screen = "voice/api" }
             "voice/api" -> SpeechApiPage { nav.screen = "voice" }
-            "features" -> FeaturesPage(store, { nav.up("mine") }, { nav.screen = "search" }, { nav.screen = "skills" }, { nav.screen = "gpt" }, { MineCard.open = false; Shell.tab = Shell.SBX })
+            "features" -> FeaturesPage(store, { nav.up("mine") }, { nav.screen = "search" }, { nav.screen = "skills" }, { nav.screen = "gpt" }, { MineCard.open = false; Shell.web = false; Shell.sbxEnv = true; Shell.tab = Shell.SBX })
             "gpt" -> GptPage(store) { nav.up("features") }
             "skills" -> SkillsPage({ nav.up("features") }) { nav.screen = "skills/$it" }
             "search" -> SearchPage({ nav.up("features") }) { nav.screen = "search/$it" }

@@ -134,9 +134,11 @@ object Shell {
     var menuTick by mutableIntStateOf(0)
     /** 标签栏正被按住横滑：输入框、「新建项目」淡到 12%。 */
     var scrub by mutableStateOf(false)
-    /** 沙箱页右上角的两格开关拨到了右边：看的是浏览器主页（SbxWeb.kt）。webP 是推过去了多少，大标题跟着它换。 */
+    /** Code 页的分段开关拨到了地球那格：看的是内置浏览器（SbxWeb.kt）。 */
     var web by mutableStateOf(false)
-    var webP by mutableFloatStateOf(0f)
+    /** Code 页左边那一页看的是哪个：0 任务、1 文件、2 终端（SbxCode.kt）；sbxEnv = 换成环境页（安装、重置、诊断），顶栏右边那颗叠层钮开关。 */
+    var sbxView by mutableIntStateOf(0)
+    var sbxEnv by mutableStateOf(false)
 
     val BarH = 64.dp
     /** 项目 / 沙箱 / 作品：顶栏下面多一行大标题，卡往下让 44dp。 */
@@ -162,6 +164,7 @@ private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else i
 
 internal val ShellMenuIc = Ic("M6 9.5h12M6 14.5h7")
 private val BackIc = Ic("M19 12H5M11 6l-6 6 6 6")
+private val LayersIc = Ic("M12 4.5l8 4.2-8 4.2-8-4.2zM4 13.2l8 4.2 8-4.2")
 internal val FilterIc = Ic("M5 7h14M7.5 12h9M10 17h4")
 private val CheckIc = Ic("M5 12.5l4.5 4.5L19 7.5")
 private val ClockIc = Ic("M12 7.5V12l3 2", circles = listOf(floatArrayOf(12f, 12f, 8.5f)))
@@ -178,12 +181,13 @@ private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizonta
 /** 垫在最底下：内容卡，和另外三页的大标题。 */
 @Composable
 internal fun ShellCard() {
-    val chat = Shell.tab == Shell.CHAT || Shell.search
+    // Code 页没有大标题：标题写在顶栏里，内容卡不往下让
+    val chat = Shell.tab == Shell.CHAT || Shell.tab == Shell.SBX || Shell.search
     val titled by animateFloatAsState(if (chat) 0f else 1f, tween(300, easing = Curves.standard), label = "shellTitled")
     val ta by animateFloatAsState(if (chat) 0f else 1f, tween(180, easing = Curves.standard), label = "shellTitleA")
     val ty by animateFloatAsState(if (chat) 0f else 1f, tween(240, easing = Curves.standard), label = "shellTitleY")
     var last by remember { mutableStateOf(Shell.PROJ) }
-    if (Shell.tab != Shell.CHAT) last = Shell.tab
+    if (Shell.tab != Shell.CHAT && Shell.tab != Shell.SBX) last = Shell.tab
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset()) {
         // 宽屏的卡底下也是圆角：让位给大标题时只把顶边往下收，不整张往下挪
         Box(
@@ -191,18 +195,9 @@ internal fun ShellCard() {
                 .then(if (Shell.wide) Modifier.padding(top = Shell.TitleH * titled) else Modifier.graphicsLayer { translationY = titled * Shell.TitleH.toPx() })
                 .background(Skin.card, CardShape),
         )
-        // 沙箱页推到浏览器主页：前一半「沙箱」往上淡出，后一半「浏览器」从下面浮上来
-        val w = if (last == Shell.SBX) Shell.webP else 0f
-        val wOut = (w * 2f).coerceIn(0f, 1f)
-        val wIn = (w * 2f - 1f).coerceIn(0f, 1f)
-        if (ta > 0f && wOut < 1f) Txt(
+        if (ta > 0f) Txt(
             Shell.title(last), Page.ink, 26.sp,
-            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta * (1f - wOut); translationY = -(1f - ty) * 6.dp.toPx() - wOut * 6.dp.toPx() },
-            spacing = ls(.5f, 26f), weight = FontWeight.Bold, maxLines = 1,
-        )
-        if (ta > 0f && wIn > 0f) Txt(
-            "浏览器", Page.ink, 26.sp,
-            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta * wIn; translationY = -(1f - ty) * 6.dp.toPx() + (1f - wIn) * 6.dp.toPx() },
+            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta; translationY = -(1f - ty) * 6.dp.toPx() },
             spacing = ls(.5f, 26f), weight = FontWeight.Bold, maxLines = 1,
         )
     }
@@ -222,7 +217,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
     val talking = chat && !empty
     // 宽屏：搜索、新对话在左边一列，胶囊里只剩 ⋮ 和排序；一颗都没有时整颗胶囊不画
     val wide = Shell.wide
-    val duoEmpty = wide && !talking && Shell.tab != Shell.PROJ
+    val duoEmpty = wide && !talking && Shell.tab != Shell.PROJ && Shell.tab != Shell.SBX
     val density = LocalDensity.current
     var duoW by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp)) {
@@ -235,6 +230,8 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
             }
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BarTitle(chat && !searching, if (empty) null else conv, Projects.get(project))
+                val codeA by animateFloatAsState(if (Shell.tab == Shell.SBX && !searching) 1f else 0f, tween(180, easing = Curves.standard), label = "shellCodeTitle")
+                if (codeA > 0f) Txt("Code", Page.ink, 20.sp, Modifier.graphicsLayer { alpha = codeA; translationY = (1f - codeA) * 4.dp.toPx() }, spacing = ls(.3f, 20f), weight = FontWeight.Bold, maxLines = 1)
             }
             val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
             Row(
@@ -249,6 +246,11 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
                 }
                 DuoSlot(talking && !wide) { Box(Modifier.requiredSize(40.dp), contentAlignment = Alignment.Center) { NewChatButton(empty, busy, true, onNew, hole = ShellBlock) } }
                 MoreButton(if (talking) conv else null, true)
+                DuoSlot(Shell.tab == Shell.SBX) {
+                    Pressable({ Shell.web = false; Shell.sbxEnv = !Shell.sbxEnv }, Modifier.requiredSize(40.dp), label = "沙箱环境") { p ->
+                        SvgIcon(LayersIc, (if (Shell.sbxEnv) Skin.accent else Page.ink).copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
+                    }
+                }
                 DuoSlot(Shell.tab == Shell.PROJ) {
                     Pressable({ if (!Shell.sortOpen && System.currentTimeMillis() - Shell.sortShutAt > 300) Shell.sortOpen = true }, Modifier.requiredSize(40.dp), label = "排序") { p ->
                         SvgIcon(FilterIc, Page.ink.copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
@@ -354,7 +356,7 @@ private fun ShellPage(t: String, content: @Composable () -> Unit) {
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset().padding(top = Shell.BarH)
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Box(Modifier.fillMaxSize().padding(top = Shell.TitleH).graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape)) { content() }
+        Box(Modifier.fillMaxSize().padding(top = if (t == Shell.SBX) 0.dp else Shell.TitleH).graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape)) { content() }
     }
 }
 
