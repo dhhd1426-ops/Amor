@@ -1,0 +1,31 @@
+name: Publish check APK 610
+
+on:
+  push:
+    branches: [release/check-apk-610]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17199395911/zip" > artifact.zip
+          echo "b436e6dd5df4d274f7dee15a701bba23be1563922e6936b5bbaf3c20ebeea47e  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-610.apk > fuguang-lueying-610.apk
+          test -s fuguang-lueying-610.apk
+          unzip -tq fuguang-lueying-610.apk
+          gh release delete app-build-610 --yes || true
+          gh release create app-build-610 fuguang-lueying-610.apk \
+            --target 3f2d9dcae833a35a58cb85f1dd1ff4182c26325b --prerelease \
+            --title "浮光掠影 App 第 610 版" \
+            --notes "沿用 check 分支通过编译的 APK。Code 页：任务 / 文件 / 终端 / 浏览器四格滑块。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50233811346"
