@@ -403,6 +403,7 @@ class ChatState(val history: ConvStore) {
                 val sent0 = CtxCut.view(conv0, history)
                 ConvSkills.turn = cur
                 SbxTools.startTurn(cur)
+                PhoneTools.startTurn()
                 val question = history.lastOrNull { it.role == "user" }?.text.orEmpty()
                 // 本地工具页关掉的那几组不带（照 Kelivo：助理勾了哪些才带哪些）
                 fun on(k: String) = LocalTools.on(ax, k)
@@ -422,7 +423,9 @@ class ChatState(val history: ConvStore) {
                     (if (on("pan")) PanTools.specs else emptyList()) + (if (on(BookTools.GROUP)) BookTools.specs else emptyList()) + (if (on("clock")) ClockTools.specs else emptyList()) + (if (Whale.active) listOf(WhaleTools.spec) else emptyList()) +
                     WebHand.specs.filter { if (it.name == WebHand.ASK) on("ask") else on("web") } + skills + (if (web) listOf(WebSearch.spec) else emptyList()) +
                     (if (novels.isNotEmpty()) listOf(Novel.spec) else emptyList()) + (if (recall) listOf(Recall.spec, Recall.openSpec) else emptyList()) + (if (folded != null) listOf(Fold.spec) else emptyList()) + mcp +
-                    LocalTools.specs(ax) + (if (on(SbxTools.GROUP)) SbxTools.specs else emptyList())
+                    LocalTools.specs(ax) + (if (on(SbxTools.GROUP)) SbxTools.specs else emptyList()) +
+                    // 手机操控（PhoneTools.kt）：「我的 › 功能 › 手机操控」开着才带
+                    (if (Phone.on() && on(PhoneTools.GROUP)) PhoneTools.specs else emptyList())
                 val convTitle0 = store0.get(cur)?.title ?: firstSentence(question, 18)
                 // 对方发来的照片，最近的在前：send_image / send_file 里 photo:1 就是最近那张
                 fun photos(): List<java.io.File> = history.filter { it.role == "user" }.flatMap { it.files }.filter { Attach.isImage(it) }.reversed().map { Attach.file(it) }
@@ -435,6 +438,7 @@ class ChatState(val history: ConvStore) {
                     if (on("file")) append("\n").append(SentFiles.system(Memory.userCall))
                     if (on("pic")) append("\n").append(SentPics.system(Memory.userCall))
                     if (on(SbxTools.GROUP)) append("\n").append(SbxTools.system(on("pic"), on("file")))
+                    if (Phone.on() && on(PhoneTools.GROUP)) append("\n").append(PhoneTools.system(Memory.userCall))
                     if (on("pact")) append("\n").append(Pacts.system(who, Memory.userCall))
                     if (on("material")) append("\n").append(Materials.system())
                     if (on("video")) append("\n").append(VideoParse.system(Memory.userCall))
@@ -551,6 +555,7 @@ class ChatState(val history: ConvStore) {
                             else if (n == Works.MAKE || n == Works.READ || n == Works.EDIT) Works.run(n, a, who.id) { id -> made = true; if (id !in pendingWorks) { pendingWorks.add(id); pendingWorkAt.add(workDraft?.at ?: partial.length) } }
                             else if (n in WebHand.names) WebHand.run(n, a)
                             else if (n in LocalTools.names) LocalTools.run(n, a)
+                            else if (n in PhoneTools.names) PhoneTools.run(n, a, Attach.vision(p.id, model0))
                             else if (n in SbxTools.names) SbxTools.run(n, a, cur, history.filter { it.role == "user" }.flatMap { it.files }, Attach.vision(p.id, model0)) { d ->
                                 if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d)
                             }
@@ -676,6 +681,8 @@ class ChatState(val history: ConvStore) {
                 ReplyRuntime.note("turn_failed ${e.javaClass.simpleName}")
             } finally {
                 checkpoints.cancel()
+                // 这一轮操作过手机：收悬浮条，人还在别的应用里就回来看结果
+                PhoneTools.endTurn()
                 val stopped = job?.isCancelled == true
                 slips.clear(); shownLessons = emptyList()
                 partial = ""; shown = 0f; busy = false; thinking = false; thinkText = ""; pendingImgs.clear(); pendingWorks.clear(); pendingWorkAt.clear(); workDraft = null; pendingClips.clear(); liveSteps.clear(); hushing = false

@@ -94,6 +94,7 @@ object Trail {
         PanTools.OPEN -> "正在打开网盘分享"; PanTools.GET -> "正在下网盘里的文件"
         in ClockTools.names -> ClockTools.liveTitle(n)
         in WebHand.names -> WebHand.liveTitle(n)
+        in PhoneTools.names -> PhoneTools.liveTitle(n)
         in SbxTools.names -> SbxTools.title(n)
         in PeerMem.names -> PeerMem.liveTitle(n)
         SentFiles.TOOL -> "正在打包文件"; SentPics.TOOL -> "正在拿图"; Pacts.SET -> "正在记约定"; Pacts.DROP -> "正在取消约定"; Works.MAKE -> "正在动手做"; WorkJobs.START -> "正在交代"; WorkJobs.STOP -> "正在停下"; WhaleTools.ACT -> "正在动一下"; WorkJobs.RESUME -> "正在接着做"; "get_work_status" -> "正在查做到哪"; Works.EDIT -> "正在改作品"; Works.READ -> "正在看原稿"; Steps.TOOL -> "正在理要做的事"
@@ -127,6 +128,7 @@ object Trail {
         in BookTools.names -> BookTools.doneTitle(n, a)
         in ClockTools.names -> ClockTools.doneTitle(n, a)
         in WebHand.names -> WebHand.doneTitle(n, a)
+        in PhoneTools.names -> PhoneTools.doneTitle(n, a)
         in SbxTools.names -> SbxTools.title(n)
         in PeerMem.names -> PeerMem.title(n, a)
         Materials.LOOK -> "看了 ${a.optJSONArray("urls")?.length() ?: 0} 件素材"
@@ -174,6 +176,7 @@ object Trail {
         ClockTools.ALARM, ClockTools.NEXT, ClockTools.OFF -> alarmIcon
         in ClockTools.names -> calIcon
         in WebHand.names -> globe
+        in PhoneTools.names -> KI.hand
         in SbxTools.names -> SbxI.tool(n)
         in PeerMem.names -> PeerMem.icon(n)
         else -> if (Mcp.owns(n)) plug else feather

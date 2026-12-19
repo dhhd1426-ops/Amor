@@ -58,6 +58,7 @@ object LocalTools {
         Group("book", "book", "找书下书", "用书源搜小说、下到手机上，找能用的书源。"),
         Group(SbxTools.GROUP, "terminal", "沙箱", "在手机里的 Ubuntu 系统跑命令、读写文件。"),
         Group("web", "hand", "浏览器控制", "在 App 里打开网站替你点、填，登录和付款由你来。"),
+        Group(PhoneTools.GROUP, "hand", "手机操控", "看屏幕、替你点按和输入；发送先问你，付款由你来。要先在「我的 › 功能」里打开。"),
         Group("ask", "ask", "询问用户", "允许助手提出简短问题，并在你回答后继续生成。"),
         Group(TIME, "clock", "时间信息", "读取设备日期、星期、时间、时区、UTC 偏移和时间戳。", true),
         Group(CLIPBOARD, "clip", "剪切板", "在明确需要时读取或写入设备剪切板中的纯文本。", true),

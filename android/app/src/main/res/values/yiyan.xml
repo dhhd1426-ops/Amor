@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="phone_a11y_label">Amor 手机操控</string>
+    <string name="phone_a11y_desc">打开后，Amor 的助理可以读屏幕上的文字和按钮，替你点按、输入、滚动。只在你让她操作手机的时候用；密码、验证码、付款由你自己来。在 Amor 里关掉「手机操控」，这个服务会一起关掉。</string>
     <string name="yiyan_widget_desc">手记里你写的一言，每 2 小时换一句</string>
     <style name="YiyanLine">
         <item name="android:layout_width">match_parent</item>

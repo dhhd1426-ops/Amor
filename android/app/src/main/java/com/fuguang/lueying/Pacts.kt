@@ -448,7 +448,7 @@ class PactRun : Service() {
             if (ready) return
             ready = true
             val prefs = Prefs(ctx)
-            Notify.init(ctx); ClockTools.init(ctx); Works.init(ctx); SentFiles.init(ctx); SentPics.init(ctx); MaterialStore.init(ctx); Avatars.init(ctx); Attach.init(ctx)
+            Notify.init(ctx); ClockTools.init(ctx); Phone.init(ctx); Works.init(ctx); SentFiles.init(ctx); SentPics.init(ctx); MaterialStore.init(ctx); Avatars.init(ctx); Attach.init(ctx)
             Memory.init(prefs); MemModel.init(prefs); MemK.init(prefs); MemK.repair(); MemSets.init(prefs); PeerMem.init(prefs); FoldModel.init(prefs); CtxWin.init(prefs); ModelFit.init(prefs); WebSearch.init(prefs)
             Pacts.init(ctx, prefs)
             Sbx.init(ctx, prefs)

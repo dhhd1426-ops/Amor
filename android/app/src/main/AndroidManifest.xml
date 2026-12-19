@@ -33,6 +33,11 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- 壁纸：读官方 Wallpaper Engine 安装包里的引擎素材（着色器、基础贴图），安卓 11 起要声明才看得见这个包 -->
         <package android:name="io.wallpaperengine.weclient" />
+        <!-- 手机操控（PhoneTools.kt）：列出、打开手机上的应用，取名字和图标；安卓 11 起要声明才看得见别的应用 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -154,6 +159,20 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="助理按用户定下的约定到点主动发消息，需要常驻等待定时" />
+        </service>
+
+        <!-- 手机操控（PhoneSvc.kt）：读屏幕上的控件、替人点按输入。要用户自己去系统「无障碍」里打开 -->
+        <service
+            android:name=".PhoneA11y"
+            android:exported="true"
+            android:label="@string/phone_a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_a11y" />
         </service>
 
         <!-- 桌面小组件「每日一言」：手记里的一言，每 2 小时换一句（见 Yiyan.kt） -->

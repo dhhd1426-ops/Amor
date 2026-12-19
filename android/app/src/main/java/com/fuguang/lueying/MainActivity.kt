@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
         WorldBooks.init(prefs)
         Injections.init(prefs); ConvSkills.init(prefs); CtxCut.init(prefs)
         LocalTools.init(this)
+        Phone.init(this)
         Sbx.init(this, prefs)
         MemModel.init(prefs)
         MemK.init(prefs)
