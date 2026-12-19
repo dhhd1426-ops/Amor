@@ -67,11 +67,33 @@ object Sniffer {
         add(Media("dash", vid.first, audio.first, vid.second, page))
     }
 
-    /** 点到的是个文件（setDownloadListener）。 */
-    fun direct(url: String, mime: String?, len: Long, cd: String?, pageUrl: String?) {
-        val name = cd?.let { Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)").find(it)?.groupValues?.get(1) }?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }.orEmpty()
-        add(Media("file", url, headers = mapOf("Referer" to (pageUrl ?: page)), page = pageUrl ?: page, mime = mime.orEmpty(), size = len, name = name))
-    }
+    /** 点到的是个文件（setDownloadListener）：点哪个就是哪个，不和认出来的视频混在一起（以前排在它们后面，下到的总是视频）。 */
+    fun direct(url: String, mime: String?, len: Long, cd: String?, ua: String?, pageUrl: String?): Media = Media(
+        "file", url, headers = listOfNotNull("Referer" to (pageUrl ?: page), ua?.takeIf { it.isNotBlank() }?.let { "User-Agent" to it }).toMap(),
+        page = pageUrl ?: page, mime = mime.orEmpty(), size = len, name = FileName.pick(cd, url, mime),
+    )
+
+    /** 切回一个还留着的标签页：它认出过的放回来。 */
+    fun restore(u: String, had: List<Media>) { reset(u); main.post { found.addAll(had) } }
+
+    /** 页面里能下的：链接（按后缀认，或者带 download 属性）、<audio>。返回 [{u: 网址, n: 名字}]。 */
+    const val LINKS = """(function(){var o=[],seen={};function add(u,n){if(!/^https?:/.test(u)||seen[u]||o.length>300)return;seen[u]=1;o.push({u:u,n:n||''})}
+document.querySelectorAll('a[href]').forEach(function(a){var p=a.pathname||'',t=(a.textContent||'').trim();if(a.hasAttribute('download')||/\.[a-z0-9]{2,5}$/i.test(p)||/\.[a-z0-9]{2,5}$/i.test(t)&&t.length<120)add(a.href,a.getAttribute('download')||t)});
+document.querySelectorAll('audio,audio source').forEach(function(v){add(v.currentSrc||v.src||'','')});return JSON.stringify(o)})()"""
+
+    /** [LINKS] 的结果变成能下的东西；后缀不在名单里的（网页、图片、种子）不要。 */
+    fun links(json: String?, pageUrl: String, ua: String): List<Media> = runCatching {
+        val a = JSONArray(org.json.JSONTokener(json.orEmpty()).nextValue() as String)
+        val h = mapOf("Referer" to pageUrl, "User-Agent" to ua)
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.getJSONObject(i); val u = o.getString("u"); val said = o.optString("n").lines().first().trim()
+            val byUrl = FileName.fromUrl(u)
+            val name = listOf(said, byUrl).firstOrNull { FileName.ext(it) in FileName.LINK } ?: return@mapNotNull null
+            // 网址自己带着别的后缀（.html、.jpg）：字面像文件、点开其实是网页，不要
+            if (FileName.ext(byUrl).let { it.isNotEmpty() && it !in FileName.LINK }) return@mapNotNull null
+            Media("file", u, headers = h, page = pageUrl, name = FileName.safe(name))
+        }.distinctBy { it.url }.take(100)
+    }.getOrDefault(emptyList())
 
     /** 页面里 <video> / <source> 的地址（不是 blob: 的才有用）。 */
     const val PROBE = """(function(){var o=[];document.querySelectorAll('video,video source,source[type^="video"]').forEach(function(v){var s=v.currentSrc||v.src;if(s&&!/^blob:|^data:/.test(s))o.push(s)});return JSON.stringify(o)})()"""

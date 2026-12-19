@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,24 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,104 +43,13 @@ import kotlinx.coroutines.withContext
 
 private val Warm: Color get() = Skin.accent
 private val Ink2 = Color(0xFF2A211B)
-private val Sheet = Color(0xFF1F232A)
-private val down = Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14")
 private val playIc = Ic("M8 5.5v13l10.5-6.5Z")
-private val pauseIc = Ic("M9 6v12M15 6v12")
 private val back = Ic("M14.5 6l-6 6 6 6")
 private val trash = Ic("M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13")
-private val retry = Ic("M19 8a7.5 7.5 0 1 0 1 5M19 4v4h-4")
 
 internal fun mb(b: Long) = if (b <= 0) "" else if (b >= 1 shl 30) "%.2f GB".format(b / 1073741824.0) else "%.1f MB".format(b / 1048576.0)
 
-/** 下载视频：从下面升起，选哪一个（有几个时）、清晰度、存到相册 / 只在 Wi-Fi。 */
-@Composable
-fun DownloadSheet(open: Boolean, title: String, pageUrl: String, onDone: (String) -> Unit) {
-    val k by animateFloatAsState(if (open) 1f else 0f, tween(if (open) 340 else 220, easing = if (open) Curves.decel else Curves.accel), label = "dlsheet")
-    if (k <= 0f) return
-    val ctx = LocalContext.current
-    // 先问 yt-dlp 认不认得这一页（认得就用它：清晰度全、带大小）；同时列出自己嗅探到的
-    var yt by remember(pageUrl) { mutableStateOf<YtDlp.Info?>(null) }
-    var ytAsked by remember(pageUrl) { mutableStateOf(false) }
-    var ytLoading by remember(pageUrl) { mutableStateOf(false) }
-    LaunchedEffect(open, pageUrl) {
-        if (open && !ytAsked && pageUrl.startsWith("http")) { ytAsked = true; ytLoading = true; yt = YtDlp.info(pageUrl, Sniffer.found.firstOrNull()?.headers.orEmpty()); ytLoading = false }
-    }
-    val ytm = yt?.let { Sniffer.Media("ytdlp", pageUrl, headers = Sniffer.found.firstOrNull()?.headers.orEmpty(), page = pageUrl) }
-    val items = listOfNotNull(ytm) + Sniffer.found.toList()
-    var pick by remember { mutableIntStateOf(0) }
-    val m = items.getOrNull(pick.coerceAtMost((items.size - 1).coerceAtLeast(0)))
-    var qs by remember(m) { mutableStateOf<List<Pair<String, String?>>?>(null) }
-    val sizes = remember(yt) { yt?.fmts?.associate { it.label to it.size }.orEmpty() + ("只要声音" to (yt?.audioSize ?: 0L)) }
-    var q by remember(m) { mutableIntStateOf(0) }
-    var audioOnly by remember(m) { mutableStateOf(false) }
-    var gallery by remember { mutableStateOf(true) }
-    var wifi by remember { mutableStateOf(false) }
-    LaunchedEffect(m, yt) {
-        if (m == null) return@LaunchedEffect
-        qs = if (m.kind == "ytdlp") yt?.fmts?.map { it.label to it.height.toString() }?.ifEmpty { listOf("最清楚" to "0") } else Downloads.qualities(m)
-    }
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color(0x80000000)).pointerInput(Unit) { detectTapGestures { onDone("") } })
-        Column(
-            Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth()
-                .graphicsLayer { translationY = (1f - k) * size.height }
-                .background(Sheet, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                .pointerInput(Unit) { detectTapGestures { } }
-                .windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-        ) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp).size(40.dp, 4.dp).background(Color.White.copy(alpha = .25f), RoundedCornerShape(2.dp)))
-            Txt(title.ifBlank { "这一页的视频" }, Page.INK, 16.sp, maxLines = 2)
-            if (m == null) {
-                if (ytLoading) Row(Modifier.padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) { LoadRing(Warm, 15.dp); Spacer(Modifier.width(8.dp)); Txt("在认这一页的视频…", Page.MUTED, 13.sp) }
-                else Txt("这一页还没认出能下的视频。先让视频放起来，再点一次。", Page.MUTED, 13.sp, Modifier.padding(vertical = 18.dp), lineHeight = 21.sp)
-                return@Column
-            }
-            Txt(
-                when (m.kind) { "ytdlp" -> "认出来了：${yt?.title?.take(30).orEmpty()} · 画面和声音会合成一个 mp4"; "dash" -> "画面和声音分开传的，下完自动合成一个文件"; "hls" -> "分段视频，下完自动拼成一个文件"; else -> if (m.size > 0) "整段文件 · " + mb(m.size) else "整段文件" },
-                Page.MUTED, 12.sp, Modifier.padding(top = 2.dp, bottom = 12.dp),
-            )
-            if (items.size > 1) Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items.take(5).forEachIndexed { i, it2 -> ChoiceChip(if (it2.kind == "ytdlp") "智能识别" else "视频 ${i + 1}" + if (it2.kind == "hls") " · 分段" else "", pick == i) { pick = i } }
-            }
-            val list = qs
-            if (list == null) Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) { LoadRing(Warm, 15.dp); Spacer(Modifier.width(8.dp)); Txt("在看有哪几档清晰度…", Page.MUTED, 13.sp) }
-            else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val rows = list.map { it.first } + if (m.kind != "hls") listOf("只要声音") else emptyList()
-                rows.forEachIndexed { i, name ->
-                    val on = if (name == "只要声音") audioOnly else !audioOnly && q == i
-                    PressSurface({ if (name == "只要声音") audioOnly = true else { audioOnly = false; q = i } }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-                        fill = if (on) Warm.copy(alpha = .13f) else Color.White.copy(alpha = .05f), pressScale = .98f, label = name) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val r by animateFloatAsState(if (on) 1f else 0f, tween(200), label = "r")
-                            Canvas(Modifier.size(18.dp)) {
-                                val w = 1.5.dp.toPx()
-                                drawCircle(if (on) Warm else Color.White.copy(alpha = .32f), size.minDimension / 2 - w / 2, style = Stroke(w))
-                                if (r > 0f) drawCircle(Warm, size.minDimension / 2 * .5f * r)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Txt(name, Page.INK, 14.sp, Modifier.weight(1f), maxLines = 1)
-                            val sz = if (m.kind == "ytdlp") sizes[name] ?: 0L else 0L
-                            Txt(listOf(if (sz > 0) "约 " + mb(sz) else "", when { name == "只要声音" -> "m4a"; i == 0 && list.size > 1 -> "最清楚"; else -> "" }).filter { it.isNotEmpty() }.joinToString(" · "), Page.MUTED, 12.sp)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ChoiceChip("存到相册", gallery) { gallery = !gallery }
-                ChoiceChip("只在 Wi-Fi 下载", wifi) { wifi = !wifi }
-            }
-            val label = if (audioOnly) "只要声音" else list?.getOrNull(q)?.first ?: "原画"
-            CardButton(0, BtnTone.Primary, "下载", {
-                val act = ctx as? android.app.Activity ?: (ctx as? android.content.ContextWrapper)?.baseContext as? android.app.Activity
-                Downloads.start(act, title, m, label, if (audioOnly) null else list?.getOrNull(q)?.second, audioOnly, gallery, wifi)
-                onDone("开始下载，切到别的页面也会接着下")
-            }, Modifier.fillMaxWidth()) { _, ink -> BtnLabel("下载 $label", ink) { SvgIcon(down, ink, 16.dp, stroke = 2f) } }
-        }
-    }
-}
-
-/** 下载页：从右边滑进来；每个一行，进度圈、速度、暂停继续；好了能播、分享、删除。 */
+/** 下载页：从右边滑进来；每个一行，进度数字（DlGauge）、速度、暂停继续；好了按类型播放、安装、打开，能分享、删除。 */
 @Composable
 fun DownloadsLayer() {
     val open = Downloads.open
@@ -172,10 +72,10 @@ fun DownloadsLayer() {
             // 两栏：左「正在下载」，右「已完成」（DownloadTabs.kt）
             Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.navigationBars)) {
                 Column {
-                    DlTabs { d, i -> DlRow(d, i) { u, act ->
+                    DlTabs { d, i, going -> DlRow(d, i, going) { u, act ->
                         when (act) {
-                            "play" -> DlPlay.toggle(ctx, d)
-                            "share" -> runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(if (d.audioOnly) "audio/*" else "video/*").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), d.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            "play" -> if (d.plays) DlPlay.toggle(ctx, d) else openFile(ctx, d)
+                            "share" -> runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(Torrent.mime(d.name).let { if (it == "application/octet-stream" && d.plays) "video/*" else it }).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), d.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         }
                     } }
                 }
@@ -198,30 +98,33 @@ private val risen = HashSet<String>()
 private var openedAt = 0L
 
 @Composable
-private fun DlRow(d: Dl, i: Int, onAct: (android.net.Uri, String) -> Unit) {
+private fun DlRow(d: Dl, i: Int, going: Boolean, onAct: (android.net.Uri, String) -> Unit) {
     val first = remember { risen.add(d.id) && System.currentTimeMillis() - openedAt < 400 }
     val rise = remember { Animatable(if (first) 0f else 1f) }
     LaunchedEffect(Unit) { if (first) { delay(40L * i.coerceAtMost(8)); rise.animateTo(1f, tween(360, easing = Curves.decel)) } }
     val ctx = LocalContext.current
+    // 刚下完：勾画好以后这一行往右滑走，归到「已完成」（DlTabs 留它 1.5 秒）
+    val bye = remember { Animatable(0f) }
+    LaunchedEffect(going && d.state == 3) { if (going && d.state == 3) { delay(1240); bye.animateTo(1f, tween(260, easing = Curves.accel)) } else bye.snapTo(0f) }
     Column(
-        Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }.fillMaxWidth()
+        Modifier.graphicsLayer { alpha = rise.value * (1f - bye.value); translationY = (1f - rise.value) * 8.dp.toPx(); translationX = bye.value * 24.dp.toPx() }.fillMaxWidth()
             .background(Color.White.copy(alpha = .04f), RoundedCornerShape(16.dp)).padding(10.dp),
     ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // 缩略图：点了这一行展开成播放器，边下边看；正在看时盖一层「在看」
+        // 缩略图：视频声音点了展开成播放器，边下边看；正在看时盖一层「在看」。别的文件下好了点它就打开
         val watching = DlPlay.id == d.id
-        PressSurface({ DlPlay.toggle(ctx, d) }, Modifier.width(76.dp).aspectRatio(16f / 9f), shape = RoundedCornerShape(8.dp), fill = Color(0xFF3A2A20), pressScale = .95f, label = if (watching) "收起播放" else "边下边看") {
-            SvgIcon(if (d.audioOnly) Ic("M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z") else playIc, Warm.copy(alpha = .8f), 18.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
+        PressSurface({ if (d.plays) DlPlay.toggle(ctx, d) else if (d.state == 3) openFile(ctx, d) }, Modifier.width(76.dp).aspectRatio(16f / 9f), shape = RoundedCornerShape(8.dp), fill = Color(0xFF3A2A20), pressScale = .95f, label = if (watching) "收起播放" else if (d.plays) "边下边看" else "打开") {
+            SvgIcon(typeIcon(d.type), Warm.copy(alpha = .8f), 18.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center))
             val wa by animateFloatAsState(if (watching) 1f else 0f, tween(200), label = "watch")
             if (wa > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = wa }.background(Color(0x8C121418)), contentAlignment = Alignment.Center) { Txt("在看", Warm, 10.5.sp, maxLines = 1) }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Txt(d.title, Page.INK, 13.5.sp, maxLines = 1)
+            Txt(d.name, Page.INK, 13.5.sp, maxLines = if (d.plays) 1 else 2, lineHeight = 19.sp)
             val line = when (d.state) {
-                3 -> listOf(d.quality, mb(d.total), if (d.out.startsWith("content://")) "在相册里" else "在 App 里").filter { it.isNotBlank() }.joinToString(" · ")
+                3 -> listOf(d.quality.ifBlank { FileName.ext(d.name).uppercase() }, mb(d.total), if (!d.out.startsWith("content://")) "在 App 里" else if (!d.plays) "在「下载」文件夹" else if (Torrent.mime(d.name).startsWith("audio")) "在音乐里" else "在相册里").filter { it.isNotBlank() }.joinToString(" · ")
                 4 -> "没下成：" + d.error
-                5 -> "已暂停 · ${(d.frac * 100).toInt()}%"
+                5 -> listOf(if (d.total > 0) mb(d.done).ifBlank { "0 MB" } + " / " + mb(d.total) else mb(d.done), "已暂停").filter { it.isNotBlank() }.joinToString(" · ")
                 6 -> "等 Wi-Fi"
                 2 -> d.note.ifBlank { "正在合成…" }
                 0 -> "排队中"
@@ -248,31 +151,18 @@ private fun DlRow(d: Dl, i: Int, onAct: (android.net.Uri, String) -> Unit) {
             if (magnet && d.state in setOf(1, 4, 5) && d.done < (1 shl 20) && d.media.page.startsWith("http")) Row(Modifier.padding(top = 8.dp)) {
                 SmallAct("回网页下在线版", false) { Downloads.open = false; DlPlay.close(); InBrowser.open(d.media.page) }
             }
-            if (d.state == 3) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (d.state == 3 && !going) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val u = Downloads.uri(d)
-                SmallAct("播放", true) { u?.let { onAct(it, "play") } }
+                SmallAct(if (d.plays) "播放" else if (d.type == "app") "安装" else "打开", true) { u?.let { onAct(it, "play") } }
                 SmallAct("分享", false) { u?.let { onAct(it, "share") } }
                 SmallAct("删除", false) { Downloads.delete(d) }
-            } else if (d.state != 4) {
-                val p by animateFloatAsState(d.frac, tween(300), label = "p")
-                Box(Modifier.padding(top = 7.dp).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .08f), RoundedCornerShape(2.dp))) {
-                    Box(Modifier.fillMaxWidth(p).fillMaxHeight().background(Warm, RoundedCornerShape(2.dp)))
-                }
             }
         }
-        if (d.state != 3) {
+        // 还在「正在下载」这一栏：右边是带进度数字的胶囊；暂停、没下成时多一个删除
+        if (going) {
+            if (d.state in setOf(4, 5)) PressSurface({ Downloads.delete(d) }, Modifier.size(40.dp, 44.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .88f, label = "删除") { SvgIcon(trash, Page.MUTED, 16.dp, stroke = 1.6f) }
             Spacer(Modifier.width(8.dp))
-            val p by animateFloatAsState(d.frac, tween(300), label = "ring")
-            PressSurface({ when (d.state) { 4, 5 -> Downloads.resume(d); else -> Downloads.pause(d) } }, Modifier.size(40.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .88f,
-                label = if (d.state in setOf(4, 5)) "继续" else "暂停") {
-                Canvas(Modifier.size(34.dp)) {
-                    val s = 2.5.dp.toPx()
-                    drawCircle(Color.White.copy(alpha = .08f), size.minDimension / 2 - s / 2, style = Stroke(s))
-                    drawArc(Warm, -90f, 360f * p, false, Offset(s / 2, s / 2), androidx.compose.ui.geometry.Size(size.width - s, size.height - s), style = Stroke(s, cap = StrokeCap.Round))
-                }
-                SvgIcon(when (d.state) { 4 -> retry; 5 -> playIc; else -> pauseIc }, Warm, 14.dp, stroke = 2f)
-            }
-            if (d.state in setOf(4, 5)) PressSurface({ Downloads.delete(d) }, Modifier.size(36.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .88f, label = "删除") { SvgIcon(trash, Page.MUTED, 16.dp, stroke = 1.6f) }
+            DlGauge(d, playIc, "继续") { when (d.state) { 3 -> {}; 4, 5 -> Downloads.resume(d); else -> Downloads.pause(d) } }
         }
     }
     DlInline(d)

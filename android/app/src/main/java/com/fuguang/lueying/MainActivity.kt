@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
         Skin.init(prefs)
         Walls.init(this, prefs)
         AppIcon.init(this, prefs)
-        AdBlock.init(this, prefs)
+        AdBlock.init(this, prefs); WebPool.warm(this)
         Downloads.init(this, prefs)
         DlSeen.init(prefs)
         YtDlp.init(this, prefs)

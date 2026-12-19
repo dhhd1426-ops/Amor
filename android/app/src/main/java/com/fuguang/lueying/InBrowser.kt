@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -92,7 +93,7 @@ import org.json.JSONTokener
  * 从下面升上来（进 decel 340ms，出 accel 220ms）；顶上关闭 · 去广告盾牌 · 标题网址 · 更多，加载时一道杏色细进度；
  * 底下后退 · 前进 · 下载 · 分享。网页里的视频能播、能全屏（横过来）。返回键先退页，退到头再关。
  */
-/** 一个标签页。同一时间只有当前这页有 WebView，别的只留网址和前进后退记录（[state]），切回去时重新加载。 */
+/** 一个标签页。最近看过的几页 WebView 留着（WebPool），切回去不重新加载；再早的只留网址和前进后退记录（[state]）。 */
 class BrTab(val id: Int) {
     /** 空 = 还没开网页，停在主页。 */
     var url by mutableStateOf("")
@@ -100,6 +101,10 @@ class BrTab(val id: Int) {
     var state: Bundle? = null
     /** 标签页清单里的缩略图：打开清单、切走时照一张。 */
     var thumb: Bitmap? = null
+    /** 切走时它已经认出来的视频，切回来放回去。 */
+    var found: List<Sniffer.Media> = emptyList()
+    /** 上一次内核崩在这一页的时刻：30 秒里崩两次就不再重开。 */
+    var crashAt = 0L
 }
 
 object InBrowser {
@@ -140,7 +145,7 @@ object InBrowser {
     fun closeTab(id: Int): Boolean {
         val i = tabs.indexOfFirst { it.id == id }
         if (i < 0) return false
-        tabs.removeAt(i)
+        tabs.removeAt(i); WebPool.drop(id)
         if (tabs.isEmpty()) { newTab(); return true }
         if (i < cur) cur-- else if (cur > tabs.lastIndex) cur = tabs.lastIndex
         return false
@@ -226,6 +231,11 @@ fun InBrowserLayer(card: Boolean = false) {
     var full by remember { mutableStateOf<View?>(null) }
     var fullCb by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var dlOpen by remember { mutableStateOf(false) }
+    // 网页上点到的那一个文件；为空时弹层列这一页的全部资源（ResFind）
+    var dlOne by remember { mutableStateOf<Sniffer.Media?>(null) }
+    var pillHid by remember { mutableStateOf(false) }
+    // 内核崩了就加一：换一个新的 WebView
+    var gen by remember { mutableIntStateOf(0) }
     var h by remember { mutableIntStateOf(0) }
     // 全屏：从视频原处长出来（fullFrom），退出时先播完收回的动画（exiting），网站自己退的不再回调（siteHid）
     var fullFrom by remember { mutableStateOf<Rect?>(null) }
@@ -270,15 +280,22 @@ fun InBrowserLayer(card: Boolean = false) {
         val tb = InBrowser.tab()
         val u = tb?.url.orEmpty()
         title = tb?.title.orEmpty(); host = Uri.parse(u).host.orEmpty().removePrefix("www."); secure = true
-        progress = if (u.isEmpty()) 0 else 1; canBack = false; canFwd = false
+        // 留着没拆的页：不会再走一遍加载的回调，进度、前进后退从它身上读
+        val live = web?.takeIf { WebPool.isShown(tid, it) && !it.url.isNullOrEmpty() }
+        progress = if (u.isEmpty()) 0 else live?.progress?.coerceAtLeast(1) ?: 1; canBack = live?.canGoBack() == true; canFwd = live?.canGoForward() == true
         blocked.fill(0); blockedTick++
-        Sniffer.reset(u)
+        if (live != null) Sniffer.restore(u, tb?.found.orEmpty()) else Sniffer.reset(u)
+        ResFind.clear(); pillHid = false; dlOpen = false
         menu = false; shieldOpen = false
         home = u.isEmpty(); if (u.isEmpty()) homePlay++
     }
     LaunchedEffect(InBrowser.wantHome) { if (InBrowser.wantHome) { InBrowser.wantHome = false; home = true; homePlay++ } }
     LaunchedEffect(Unit) { AdBlock.refresh() }
 
+    // 视频网站（yt-dlp 认得的那些）：不等嗅探，直接问它
+    fun vsite() = Regex("(^|\\.)(bilibili\\.com|b23\\.tv|youtube\\.com|youtu\\.be|douyin\\.com|weibo\\.(com|cn)|xiaohongshu\\.com|ixigua\\.com|kuaishou\\.com|acfun\\.cn|twitter\\.com|x\\.com|vimeo\\.com|tiktok\\.com|instagram\\.com|zhihu\\.com|youku\\.com|iqiyi\\.com|v\\.qq\\.com|mgtv\\.com|huya\\.com|douyu\\.com)$").containsMatchIn(host)
+    fun find() = ResFind.find(web, title, vsite())
+    fun openAll() { find(); dlOne = null; dlOpen = true }
     fun share() {
         val u = web?.url ?: InBrowser.url ?: return
         runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (title.takeIf { it.isNotBlank() }?.let { "$it\n" } ?: "") + u), "分享").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -287,13 +304,13 @@ fun InBrowserLayer(card: Boolean = false) {
     val overlays: @Composable () -> Unit = {
         // 标签页（卡里那份由 SbxWebPager 画在卡里）
         if (!card) TabSheet(tabsOpen) { tabsOpen = false }
-        // 选清晰度
-        DownloadSheet(dlOpen, title, web?.url ?: InBrowser.url.orEmpty()) { dlOpen = false; if (it.isNotEmpty()) toast = it }
+        // 下载：点到的那一个文件，或者这一页的全部资源
+        ResSheet(dlOpen, dlOne, { dlOpen = false }) { dlOpen = false; toast = it }
         // 磁力 / 种子
-        MagnetSheet(Sniffer.found.size, onOnline = { dlOpen = true }) { toast = it }
+        MagnetSheet(Sniffer.found.size, onOnline = { openAll() }) { toast = it }
         // 视频全屏
         full?.let { v ->
-            FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); dlOpen = true }, onDone = { finishFull() })
+            FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); openAll() }, onDone = { finishFull() })
         }
     }
     if (card) DisposableEffect(Unit) { InBrowser.overlay = overlays; onDispose { InBrowser.overlay = null } }
@@ -346,10 +363,13 @@ fun InBrowserLayer(card: Boolean = false) {
                     }.background(Ground) else Modifier,
                 ),
             ) {
-                // 每个标签页一个 key：切走时这一页的 WebView 存下记录后销毁，切回来按记录重新加载
-                key(tid) { AndroidView(
+                // 每个标签页一个 key。最近看过的几页留着不拆（WebPool），切回来直接接上；每次接上都重新挂一遍回调（回调里写的是这一份界面的状态）
+                key(tid, gen) { AndroidView(
                     factory = { c ->
-                        WebView(c).apply {
+                        val kept = WebPool.take(tid, c)
+                        (kept ?: WebView(c).also { WebPool.tune(it) }).apply {
+                            WebPool.show(tid, this)
+                            WebPool.arm(this, cosmeticJs())
                             fun mine() = InBrowser.tabs.firstOrNull { it.id == tid }
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             setBackgroundColor(0xFF121418.toInt())
@@ -393,7 +413,20 @@ fun InBrowserLayer(card: Boolean = false) {
                                     host = uri.host.orEmpty().removePrefix("www."); secure = uri.scheme == "https"
                                     if (uri.scheme == "http" || uri.scheme == "https") mine()?.url = u.orEmpty()
                                     blocked.fill(0); blockedTick++
-                                    Sniffer.reset(u.orEmpty())
+                                    Sniffer.reset(u.orEmpty()); ResFind.clear(); pillHid = false
+                                }
+                                // 网页太重把内核进程撑崩了：不接的话整个 App 跟着闪退。换一个新的重开；30 秒里又崩就回主页
+                                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                    WebPool.gone(view)
+                                    mine()?.let { tb ->
+                                        val now = System.currentTimeMillis()
+                                        tb.state = null
+                                        if (now - tb.crashAt < 30_000) { tb.url = ""; tb.title = ""; home = true; homePlay++; toast = "这一页太重，打不开" } else toast = "这一页太重，重新开了一次"
+                                        tb.crashAt = now
+                                    }
+                                    if (full != null) { siteHid = true; finishFull() }
+                                    web = null; gen++
+                                    return true
                                 }
                                 override fun onPageFinished(view: WebView?, u: String?) {
                                     canBack = view?.canGoBack() == true; canFwd = view?.canGoForward() == true
@@ -404,6 +437,7 @@ fun InBrowserLayer(card: Boolean = false) {
                                 override fun doUpdateVisitedHistory(view: WebView?, u: String?, reload: Boolean) {
                                     canBack = view?.canGoBack() == true; canFwd = view?.canGoForward() == true
                                     Uri.parse(u.orEmpty()).host?.let { host = it.removePrefix("www."); mine()?.url = u.orEmpty() }
+                                    ResFind.reset(u.orEmpty())
                                 }
                                 override fun shouldInterceptRequest(view: WebView?, req: WebResourceRequest?): WebResourceResponse? {
                                     val r = req ?: return null
@@ -430,26 +464,28 @@ fun InBrowserLayer(card: Boolean = false) {
                                     return false
                                 }
                             }
-                            // 卡里的工具条：往下滑淡掉，往上滑或回到页顶再出来（每 8dp 认一次方向）
-                            if (card) {
-                                var anchor = 0
+                            // 卡里的工具条、右下角的胶囊：往下滑淡掉，往上滑或回到页顶再出来（每 8dp 认一次方向）
+                            run {
+                                var anchor = scrollY
                                 val step = (8 * resources.displayMetrics.density).toInt()
                                 setOnScrollChangeListener { _, _, y, _, _ ->
                                     val d = y - anchor
-                                    if (y < step * 3) barHid = false else if (d > step) barHid = true else if (d < -step) barHid = false
+                                    val hid = if (y < step * 3 || d < -step) false else if (d > step) true else pillHid
+                                    if (pillHid != hid) pillHid = hid
+                                    if (card && barHid != hid) barHid = hid
                                     if (d > step || d < -step) anchor = y
                                 }
                             }
-                            // 点到的是文件（视频、安装包、压缩包……）：认成一个可下载的东西，弹出下载
-                            setDownloadListener { u, _, cd, mime, len ->
+                            // 点到的是文件（视频、安装包、压缩包……）：弹层里就是它自己
+                            setDownloadListener { u, agent, cd, mime, len ->
                                 if (Torrent.isTorrent(u, mime)) { Magnet.ask = Magnet.Ask(u, url.orEmpty()); return@setDownloadListener }
-                                Sniffer.direct(u, mime, len, cd, url); dlOpen = true
+                                dlOne = Sniffer.direct(u, mime, len, cd, agent, url); dlOpen = true
                             }
                             // 这一页之前开过：按存下的记录恢复；恢复不了或是刚开的，直接开它的网址；空白页什么都不开
                             tag = "${InBrowser.nonce}"
                             val tb = mine()
                             val st = tb?.state
-                            if (st == null || restoreState(st) == null) tb?.url?.takeIf { it.isNotEmpty() }?.let { loadUrl(it) }
+                            if (kept == null || kept.url.isNullOrEmpty()) { if (st == null || restoreState(st) == null) tb?.url?.takeIf { it.isNotEmpty() }?.let { loadUrl(it) } }
                             web = this
                         }
                     },
@@ -463,23 +499,13 @@ fun InBrowserLayer(card: Boolean = false) {
                         }
                     },
                     onRelease = { w ->
-                        InBrowser.tabs.firstOrNull { it.id == tid }?.let { tb -> if (tb.url.isNotEmpty()) { tb.state = Bundle().also { b -> w.saveState(b) }; snapPage(w)?.let { tb.thumb = it } } }
-                        w.stopLoading(); w.destroy(); if (web === w) web = null
+                        if (WebPool.isShown(tid, w)) InBrowser.tabs.firstOrNull { it.id == tid }?.let { tb -> if (tb.url.isNotEmpty()) { tb.found = Sniffer.found.toList(); snapPage(w)?.let { tb.thumb = it } } }
+                        WebPool.put(tid, w); if (web === w) web = null
                     },
                     modifier = Modifier.fillMaxSize(),
                 ) }
-                // 认出视频了：右下角浮一个下载钮
-                val vids = Sniffer.found.size
-                // 视频网站（yt-dlp 认得的那些）不等嗅探，直接给下载钮
-                val vsite = Regex("(^|\\.)(bilibili\\.com|b23\\.tv|youtube\\.com|youtu\\.be|douyin\\.com|weibo\\.(com|cn)|xiaohongshu\\.com|ixigua\\.com|kuaishou\\.com|acfun\\.cn|twitter\\.com|x\\.com|vimeo\\.com|tiktok\\.com|instagram\\.com|zhihu\\.com|youku\\.com|iqiyi\\.com|v\\.qq\\.com|mgtv\\.com|huya\\.com|douyu\\.com)$").containsMatchIn(host)
-                val dv by animateFloatAsState(if (vids > 0 || vsite) 1f else 0f, tween(320, easing = Curves.decel), label = "dl")
-                if (dv > 0f) PressSurface({ dlOpen = true }, Modifier.align(Alignment.BottomEnd).padding(14.dp).padding(bottom = if (card) 48.dp else 0.dp).graphicsLayer { alpha = dv; val s = .6f + .4f * dv; scaleX = s; scaleY = s }.height(40.dp),
-                    shape = RoundedCornerShape(20.dp), fill = Color(0xE6262A32), pressScale = .92f, label = "下载视频") {
-                    Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SvgIcon(BrIcons.down, Warm, 16.dp, stroke = 2f); Spacer(Modifier.width(6.dp))
-                        Txt(if (vids <= 1) "下载视频" else "下载 · $vids 个", Page.INK, 13.sp, maxLines = 1)
-                    }
-                }
+                // 右下角的胶囊：找这一页的资源
+                if (!home && !blank) ResPill(pillHid || !shown, Modifier.align(Alignment.BottomEnd).padding(14.dp).padding(bottom = if (card) 48.dp else 0.dp)) { if (ResFind.phase == 2) { dlOne = null; dlOpen = true } else find() }
                 // 主页盖在网页上：淡入淡出 260ms；搜或开网址就回到网页
                 val ha by animateFloatAsState(if (home) 1f else 0f, tween(260, easing = Curves.standard), label = "home")
                 if (!card && ha > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ha; val sc = .985f + .015f * ha; scaleX = sc; scaleY = sc }.pointerInput(Unit) { detectTapGestures { } }) {
@@ -596,7 +622,7 @@ fun InBrowserLayer(card: Boolean = false) {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Txt("在 ${host.ifBlank { "这个网站" }} 去广告", Page.INK, 13.5.sp, Modifier.weight(1f), maxLines = 1)
-                CardSwitch(AdBlock.on(host), "在这个网站去广告") { AdBlock.allow(host, it); shieldOpen = false; toast = if (it) "这个网站重新去广告" else "这个网站不拦了"; web?.reload() }
+                CardSwitch(AdBlock.on(host), "在这个网站去广告") { AdBlock.allow(host, it); shieldOpen = false; toast = if (it) "这个网站重新去广告" else "这个网站不拦了"; web?.let { w -> WebPool.arm(w, cosmeticJs()); w.reload() } }
             }
             // 运营商看得到吗：内容走 https 就看不到；网站名只有走 VPN 的看不到
             val vpn = remember(shieldOpen) { NetPrivacy.vpn(ctx) }
@@ -688,7 +714,11 @@ private fun snapPage(w: WebView): Bitmap? = runCatching {
 
 private fun cosmeticJs(): String {
     val css = AdBlock.COSMETIC.replace("\\", "\\\\").replace("`", "\\`").replace("\n", " ")
-    return "(function(){if(document.getElementById('fg-ab'))return;var s=document.createElement('style');s.id='fg-ab';s.textContent=`$css`;(document.head||document.documentElement).appendChild(s)})()"
+    // 网页刚开头时 <head> 可能还没有：等它出来再塞。放过的网站、嵌在里面的小窗口不塞
+    return "(function(){if(window.top!==window)return;var h=location.hostname.toLowerCase(),off=[${AdBlock.passed().joinToString(",") { "'$it'" }}];" +
+        "if(off.some(function(k){return h===k||h.slice(-k.length-1)==='.'+k}))return;" +
+        "function put(){if(document.getElementById('fg-ab'))return true;var r=document.head||document.documentElement;if(!r)return false;var s=document.createElement('style');s.id='fg-ab';s.textContent=`$css`;r.appendChild(s);return true}" +
+        "if(!put())new MutationObserver(function(a,o){if(put())o.disconnect()}).observe(document,{childList:true})})()"
 }
 
 /** 最近点到的视频在网页里的位置（CSS 像素）换成这一层里的像素。 */

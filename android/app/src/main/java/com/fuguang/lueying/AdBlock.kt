@@ -86,6 +86,8 @@ object AdBlock {
     }
 
     fun on(host: String) = host.isNotEmpty() && hostKey(host) !in allowed
+    /** 放过的网站（主域名），写进网页一开始就跑的脚本里；只留干净的域名字符。 */
+    fun passed(): List<String> = allowed.filter { k -> k.all { it.isLetterOrDigit() || it == '.' || it == '-' } }
     fun allow(host: String, yes: Boolean) {
         val k = hostKey(host); if (yes) allowed.remove(k) else allowed.add(k)
         prefs?.putString("adblock-allow", allowed.joinToString(","))

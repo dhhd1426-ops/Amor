@@ -100,10 +100,16 @@ private fun MiniRing(f: Float) {
  * 色块跟着手指滑；打开时有在下的停左边，都下好了停右边；下完一个从左边淡出，「已完成」的数字跳一下。
  */
 @Composable
-fun DlTabs(row: @Composable (Dl, Int) -> Unit) {
+fun DlTabs(row: @Composable (Dl, Int, Boolean) -> Unit) {
     val all = Downloads.list
-    val going = all.filter { it.state != 3 }
-    val done = all.filter { it.state == 3 }.sortedByDescending { it.at }
+    // 刚下完的先在左边留 1.5 秒，让 100% → 勾播完，再归到右边
+    val lag = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    all.forEach { d -> androidx.compose.runtime.key(d.id) {
+        val fin = d.state == 3
+        LaunchedEffect(fin) { if (!fin) lag[d.id] = true else if (lag[d.id] == true) { kotlinx.coroutines.delay(1500); lag.remove(d.id) } }
+    } }
+    val going = all.filter { it.state != 3 || lag[it.id] == true }
+    val done = all.filter { it.state == 3 && lag[it.id] != true }.sortedByDescending { it.at }
     val pager = rememberPagerState(initialPage = if (going.isEmpty() && done.isNotEmpty()) 1 else 0) { 2 }
     val scope = rememberCoroutineScope()
     // 「已完成」多了一个：数字弹一下
@@ -117,11 +123,11 @@ fun DlTabs(row: @Composable (Dl, Int) -> Unit) {
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
         val items = if (page == 0) going else done
         if (items.isEmpty()) Txt(
-            if (page == 0) "现在没有在下的。\n在内置浏览器里看到视频，右下角点「下载视频」。" else "下好的会排在这里。",
+            if (page == 0) "现在没有在下的。\n在内置浏览器里，右下角点「找资源」。" else "下好的会排在这里。",
             Page.MUTED, 13.sp, Modifier.fillMaxWidth().padding(top = 80.dp, start = 30.dp, end = 30.dp), lineHeight = 22.sp, align = TextAlign.Center,
         )
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(items.distinctBy { it.id }, key = { _, d -> d.id }) { i, d -> Box(Modifier.animateItem()) { row(d, i) } }
+            itemsIndexed(items.distinctBy { it.id }, key = { _, d -> d.id }) { i, d -> Box(Modifier.animateItem()) { row(d, i, page == 0) } }
             item(key = "foot") {
                 Txt("加了版权保护的视频下不了。下载的视频自己看，别拿去传播。", Page.MUTED.copy(alpha = .5f), 11.5.sp, Modifier.padding(top = 10.dp, start = 4.dp, bottom = 40.dp))
             }

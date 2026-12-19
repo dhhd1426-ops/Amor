@@ -61,13 +61,25 @@ class Dl(
     var speed by mutableLongStateOf(0)
     var error by mutableStateOf("")
     var out by mutableStateOf("")      // 好了以后：content:// 或文件路径
+    var file by mutableStateOf("")     // 存下来的文件名（带后缀）
     var note by mutableStateOf("")     // 磁力：几个人在传 / 核对已下的部分 / 正在存进相册
     var job: Job? = null
+
+    /** 显示用的名字：存好了就是文件名；没存好时，点的是文件就用它的名字，网页里认出的视频用网页标题。 */
+    val name: String get() = file.ifBlank { media.name.ifBlank { if (media.kind == "file" && !media.mime.startsWith("video")) FileName.fromUrl(media.url).ifBlank { title } else title } }
+    /** app / zip / doc / mus / vid / pic / file（FileName.kind）：图标、按钮照它来。 */
+    val type: String get() = when {
+        audioOnly -> "mus"
+        media.kind == "magnet" -> "vid"
+        else -> FileName.kind(FileName.ext(name)).let { if (it == "file" && (media.kind in setOf("ytdlp", "hls", "dash") || media.mime.startsWith("video"))) "vid" else it }
+    }
+    val plays: Boolean get() = type == "vid" || type == "mus"
 }
 
 /**
  * 下载（内置浏览器）：整段文件多线程分块下；m3u8 分段并发下、解开 AES-128、按顺序拼好再转成 mp4；
  * 画面和声音分开的（B 站 m4s）各自下完合成一个文件（Remux：先 ffmpeg，再 MediaMuxer，合完自己放一下确认能看）。加了版权保护（DRM）的不下。
+ * 整个的文件原样存，名字和后缀由 FileName 定。
  * 在后台走：有在下的就开着前台服务，通知栏有进度；切页面、关浏览器都接着下。暂停后再继续，下过的不重下。
  */
 object Downloads {
@@ -97,7 +109,7 @@ object Downloads {
                 val hs = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { k -> h.optString(k) } }.orEmpty()
                 val m = Sniffer.Media(o.optString("kind"), o.optString("url"), o.optString("audio").ifEmpty { null }, headers = hs, page = o.optString("page"), mime = o.optString("mime"), name = o.optString("name"), alts = o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty())
                 list += Dl(o.getString("id"), o.optString("title"), m, o.optString("quality"), o.optString("variant").ifEmpty { null }, o.optBoolean("audioOnly"), o.optBoolean("gallery"), o.optBoolean("wifi"), o.optLong("at")).also {
-                    it.out = o.optString("out"); it.total = o.optLong("total")
+                    it.out = o.optString("out"); it.file = o.optString("file"); it.total = o.optLong("total")
                     if (o.optInt("state", 3) == 3) { it.state = 3; it.done = it.total; it.frac = 1f }
                     else { it.state = 5; it.done = o.optLong("done"); it.frac = o.optDouble("frac", 0.0).toFloat() }
                 }
@@ -109,7 +121,7 @@ object Downloads {
         val a = JSONArray()
         list.forEach { d ->
             a.put(JSONObject().put("id", d.id).put("title", d.title).put("kind", d.media.kind).put("url", d.media.url).put("audio", d.media.audio ?: "")
-                .put("page", d.media.page).put("quality", d.quality).put("audioOnly", d.audioOnly).put("gallery", d.gallery).put("at", d.at).put("out", d.out).put("total", d.total)
+                .put("page", d.media.page).put("quality", d.quality).put("audioOnly", d.audioOnly).put("gallery", d.gallery).put("at", d.at).put("out", d.out).put("file", d.file).put("total", d.total)
                 .put("state", if (d.state == 3) 3 else 5).put("done", d.done).put("frac", d.frac.toDouble()).put("variant", d.variant ?: "").put("wifi", d.wifiOnly)
                 .put("headers", JSONObject(d.media.headers)).put("name", d.media.name).put("mime", d.media.mime).put("alts", JSONArray(d.media.alts)))
         }
@@ -136,7 +148,7 @@ object Downloads {
         }.getOrDefault(listOf("原画" to null))
     }
 
-    fun start(act: Activity?, title: String, m: Sniffer.Media, quality: String, variant: String?, audioOnly: Boolean, gallery: Boolean, wifiOnly: Boolean) {
+    fun start(act: Activity?, title: String, m: Sniffer.Media, quality: String, variant: String?, audioOnly: Boolean, gallery: Boolean, wifiOnly: Boolean): Dl {
         // 一次下好几个（网盘一批）会落在同一毫秒：id 撞了下载页就闪退，撞了就往后挪
         var t = System.currentTimeMillis()
         while (list.any { it.id == t.toString(36) }) t++
@@ -147,6 +159,7 @@ object Downloads {
             ContextCompat.checkSelfPermission(act, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 71)
         run(d)
+        return d
     }
 
     fun pause(d: Dl) { if (d.media.kind == "ytdlp") YtDlp.stop(d.id); d.job?.cancel(); d.state = 5; d.speed = 0; save() }
@@ -230,6 +243,7 @@ object Downloads {
                     d.state = 2; d.speed = 0; d.note = "正在存进相册…"
                     val outs = files.map { (f, name) -> if (Torrent.isMedia(name)) place(d, f, name) else placeFile(d, f, name) }
                     d.out = outs[files.indexOfFirst { Torrent.ext(it.second) in Torrent.VIDEO }.coerceAtLeast(0)]
+                    d.file = ""
                     d.total = files.sumOf { it.first.length().coerceAtLeast(0) }.takeIf { it > 0 } ?: d.total; d.done = d.total; d.frac = 1f; d.note = ""
                     runCatching { w.deleteRecursively() }; d.state = 3
                     withContext(Dispatchers.Main) { save() }
@@ -254,10 +268,16 @@ object Downloads {
                     "dash" -> dash(d, w)
                     else -> file(d, d.media.url, File(w, "a.bin"), share = 1f, base = 0f)
                 }
-                // 不是视频的文件（安装包、压缩包、PDF……）：原样放进「下载」文件夹
-                if (d.media.kind == "file" && !isVideo(d.media)) {
+                // 整个的文件：是什么就存成什么，不改格式（以前视频声音一律改名成 .mp4）。视频声音进相册，别的进「下载」文件夹
+                if (d.media.kind == "file" && !d.audioOnly) {
+                    val m = d.media
+                    val want = m.name.ifBlank { if (m.mime.startsWith("video")) d.title else FileName.pick(null, m.url, m.mime) }
+                    if (FileName.isPage(want, got)) { w.deleteRecursively(); error("网站给的是网页，不是文件，可能要先登录") }
+                    val name = FileName.settle(want, m.mime, got)
+                    d.state = 2; d.speed = 0; d.note = "正在存…"
                     d.total = got.length(); d.done = d.total; d.frac = 1f
-                    d.out = placeFile(d, got); runCatching { w.deleteRecursively() }; d.state = 3
+                    d.out = if (Torrent.isMedia(name)) place(d, got, name) else placeFile(d, got, name)
+                    d.note = ""; runCatching { w.deleteRecursively() }; d.state = 3
                     withContext(Dispatchers.Main) { save() }
                     return@launch
                 }
@@ -287,13 +307,14 @@ object Downloads {
 
     /** 放到最后的地方：存到相册（Movies/Amor 或 Music/Amor），或者留在 App 里。 */
     private fun place(d: Dl, f: File, named: String? = null): String {
-        val ext = named?.let { Torrent.ext(it) } ?: f.extension
-        val name = (named?.substringBeforeLast('.') ?: d.title).replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80) + "." + ext
+        val name = FileName.safe(named ?: (d.title + "." + f.extension))
+        d.file = name
         if (d.gallery) runCatching {
-            val audio = ext == "m4a" || (named != null && Torrent.mime(named).startsWith("audio"))
+            val mime = Torrent.mime(name)
+            val audio = mime.startsWith("audio")
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, if (named != null) Torrent.mime(named) else if (audio) "audio/mp4" else if (ext == "ts") "video/mp2t" else "video/mp4")
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/Amor")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -309,14 +330,13 @@ object Downloads {
         return dst.absolutePath
     }
 
-    private fun isVideo(m: Sniffer.Media) = m.mime.startsWith("video") || m.mime.startsWith("audio") || Regex("\\.(mp4|webm|mov|m4v|flv|mkv|ts|m4a|mp3)(\\?|$)").containsMatchIn(m.url.lowercase())
-
-    private fun placeFile(d: Dl, f: File, named: String? = null): String {
-        val name = (named ?: d.media.name).ifBlank { d.media.url.substringBefore('?').substringAfterLast('/').ifBlank { d.title } }.replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80)
+    private fun placeFile(d: Dl, f: File, named: String): String {
+        val name = FileName.safe(named)
+        d.file = name
         return runCatching {
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, named?.let { Torrent.mime(it) } ?: d.media.mime.ifBlank { "application/octet-stream" })
+                put(MediaStore.MediaColumns.MIME_TYPE, Torrent.mime(name))
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Amor")
             }
             val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)!!

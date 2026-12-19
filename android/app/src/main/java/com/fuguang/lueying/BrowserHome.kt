@@ -74,6 +74,8 @@ internal fun BrowserHome(play: Int, focus: Int, shell: Boolean = false, onGo: (S
         launch { delay(380); grow.animateTo(1f, tween(460, easing = Curves.decel)) }
     }
     LaunchedEffect(focus) { if (focus > 0) runCatching { fr.requestFocus() } }
+    // 光标一进来就先和 Bing 连好，搜的时候少等一次握手
+    LaunchedEffect(focused) { if (focused) WebPool.preconnect("https://www.bing.com") }
     fun submit(v: String) { val t = v.trim(); if (t.isEmpty()) return; q = ""; fm.clearFocus(); onGo(target(t)) }
 
     Column(

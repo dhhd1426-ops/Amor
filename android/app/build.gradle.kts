@@ -121,6 +121,8 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:1.7.3")
     // 拖动排序（世界书的书和条目）：Calvin-LL/Reorderable，Apache-2.0
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
+    // 内置浏览器提速：往返缓存、网页一开始就塞样式、内核提前启动（WebPool.kt）
+    implementation("androidx.webkit:webkit:1.16.0")
     implementation("org.jsoup:jsoup:1.18.3")
     // 书源（Legado 格式，BsCore / BsRule / BsParse）：XPath、JSONPath 和跑书源脚本的 Rhino，版本照 Legado
     implementation("cn.wanghaomiao:JsoupXpath:2.5.3")
