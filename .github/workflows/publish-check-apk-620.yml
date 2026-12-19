@@ -1,0 +1,31 @@
+name: Publish check APK 620
+
+on:
+  push:
+    branches: [release/check-apk-620]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17314015249/zip" > artifact.zip
+          echo "78922761f8a7ccb17a08c119ec34566f6d3ddb7a93f7a49bddc7fee8faea5c9b  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-620.apk > amor-620.apk
+          test -s amor-620.apk
+          unzip -tq amor-620.apk
+          gh release delete app-build-620 --yes || true
+          gh release create app-build-620 amor-620.apk \
+            --target 063d2ad669e030eac3fb8fe1c030fcf8fad64bab --prerelease \
+            --title "Amor 第 620 版" \
+            --notes "沿用 check 分支通过编译的 APK。新增手机操控：我的 › 功能 › 手机操控。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50496896892"
