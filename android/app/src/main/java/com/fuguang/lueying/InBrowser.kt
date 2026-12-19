@@ -113,6 +113,8 @@ object InBrowser {
     var card by mutableStateOf(false)
     /** 卡里那一份停在主页：网页留着，露出底下的 BrowserHome。 */
     val cardHome = mutableStateOf(false)
+    /** 卡里的标签页清单开着：画它的是 SbxWebPager，长在内容卡里，不盖整屏。 */
+    val cardTabs = mutableStateOf(false)
     /** 卡里那一份进场的进度 0→1：主页跟着淡掉，搜索框让给飞上去的地址条。 */
     var cardT by mutableFloatStateOf(0f)
     /** 主页搜索框的位置：卡里的地址条从这里飞到卡顶。 */
@@ -237,7 +239,7 @@ fun InBrowserLayer(card: Boolean = false) {
     var home by (if (card) InBrowser.cardHome else remember { mutableStateOf(false) })
     var homePlay by remember { mutableIntStateOf(0) }
     var homeFocus by remember { mutableIntStateOf(0) }
-    var tabsOpen by remember { mutableStateOf(false) }
+    var tabsOpen by (if (card) InBrowser.cardTabs else remember { mutableStateOf(false) })
     val tid = InBrowser.tab()?.id ?: 0
     /** 当前标签页还没开过网页：只有主页，后退没有可退的。 */
     val blank = InBrowser.tab()?.url.isNullOrEmpty()
@@ -283,8 +285,8 @@ fun InBrowserLayer(card: Boolean = false) {
     }
     // 弹层和全屏视频：整屏那份就画在这一层里；卡里那份交给 App 最上面画（InBrowser.overlay），不然会被关在卡里
     val overlays: @Composable () -> Unit = {
-        // 标签页
-        TabSheet(tabsOpen) { tabsOpen = false }
+        // 标签页（卡里那份由 SbxWebPager 画在卡里）
+        if (!card) TabSheet(tabsOpen) { tabsOpen = false }
         // 选清晰度
         DownloadSheet(dlOpen, title, web?.url ?: InBrowser.url.orEmpty()) { dlOpen = false; if (it.isNotEmpty()) toast = it }
         // 磁力 / 种子

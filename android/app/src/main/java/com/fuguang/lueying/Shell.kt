@@ -148,6 +148,8 @@ object Shell {
     val TabsH = 72.dp
     /** 宽屏（Fold 展开、平板，原型 7hF24DDdD8Mze5Q5kD2mYn 的 E）：标签栏换成左边一列（ShellRail），内容卡四角都圆、右边和底下留边。ChatPage 按屏宽写它。 */
     var wide by mutableStateOf(false)
+    /** 侧栏拉开时身后压暗了多少（ChatPage 写）：左边一列那颗玻璃齿轮跟着暗。 */
+    var sideDim: () -> Float = { 0f }
     val RailW = 76.dp
     val CardGap = 12.dp
 }

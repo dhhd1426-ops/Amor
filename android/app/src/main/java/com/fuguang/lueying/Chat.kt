@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawOutline
@@ -998,6 +999,7 @@ fun ChatPage(
     val bottomGap = if (compact) 22.dp else 30.dp
     // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版、cube 方块、fold 内折。内折时侧栏窄一些（52%），聊天页那张卡片露得多
     val sideStyle = Skin.side
+    androidx.compose.runtime.SideEffect { Shell.sideDim = { if (sideStyle == "flat") 0f else .68f * menuP().coerceIn(0f, 1f) } }
     // 磨砂侧栏不透明时大概的颜色：内折时补卡片最底下磨砂画不到的那一条
     val foldBase = Skin.panel.compositeOver(Skin.page)
     val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
@@ -1111,6 +1113,7 @@ fun ChatPage(
                     onStop = { chat.stop() },
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                     under = if (hello) 0.dp else InputUnder,
+                    tilted = { sideStyle != "flat" && menuVisible },
                 )
             }
         }
@@ -1649,6 +1652,7 @@ private fun ChatInput(
     onStop: () -> Unit,
     modifier: Modifier,
     under: Dp = 0.dp,
+    tilted: () -> Boolean = { false },
 ) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -1721,11 +1725,14 @@ private fun ChatInput(
             translationY = 22.dp.toPx() * (-fold.over).coerceAtLeast(0f)
             scaleY = 1f + .22f * fold.over.coerceAtLeast(0f)
         }) {
+      // 磨砂单独一层垫在字下面：侧栏拉开、整页在转时沿用没转之前那一张，胶囊右端才不会被切平（holdWhile）
+      Box(Modifier.matchParentSize().padding(end = sep * t.coerceAtLeast(0f)).clip(shapeNow).holdWhile(tilted).glass(RectangleShape, blur, fill = Skin.tint(.42f), border = Color.Transparent))
       Box(
         Modifier
             .fillMaxWidth()
             .padding(end = sep * t.coerceAtLeast(0f))
-            .glass(shapeNow, blur, fill = Skin.tint(.42f), border = if (chat.editing >= 0) Skin.accent.copy(alpha = .55f) else Color.Transparent)
+            .clip(shapeNow)
+            .border(1.dp, if (chat.editing >= 0) Skin.accent.copy(alpha = .55f) else Color.Transparent, shapeNow)
             .pointerInput(Unit) { detectTapGestures { runCatching { inputFocus.requestFocus() } } }
             .layout { m, c ->
                 val pl = m.measure(c)

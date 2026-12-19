@@ -95,10 +95,11 @@ internal fun TabsButton(count: Int, onClick: () -> Unit) {
 /**
  * 标签页清单（原型 5hCKk5rEBjHWbQKLJvui8H，叠法照三星浏览器）：整屏一叠小卡片，每张是标题、✕ 和页面的缩略图，当前那张描杏色边。
  * 静止时当前那张完整露着，前面的挤在它上方，越靠上露得越少、越小；往下拖整叠跟手，挤着的一张张拉开（每张最多露 76dp），松手带惯性。
+ * [card]：长在 Code 页的内容卡里（原型 WQR9jgUhunJ6crbVjrQRWb）：没有底色和标题，返回键和四格滑块同一行，大小按内容卡量，点空白收起。
  * 一张卡的位置：y = rest − (n−1−i)·76dp + u；y 小于 120dp 的压成 120·e^((y−120)/120)，同时缩到 0.86。
  */
 @Composable
-internal fun TabSheet(open: Boolean, onClose: () -> Unit) {
+internal fun TabSheet(open: Boolean, card: Boolean = false, onNew: () -> Unit = {}, onClose: () -> Unit) {
     val k by animateFloatAsState(if (open) 1f else 0f, tween(if (open) 240 else 220, easing = if (open) Curves.standard else Curves.accel), label = "tabsheet")
     if (k <= 0f) return
     BackHandler(enabled = open) { onClose() }
@@ -107,33 +108,35 @@ internal fun TabSheet(open: Boolean, onClose: () -> Unit) {
     val intro = remember { Animatable(1f) }
     var raw by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(
-        Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color(0xF00A0B0D)).pointerInput(Unit) { detectTapGestures { } }
-            .windowInsetsPadding(WindowInsets.statusBars),
+        Modifier.fillMaxSize().graphicsLayer { alpha = k }.then(
+            if (card) Modifier.pointerInput(Unit) { detectTapGestures { onClose() } }
+            else Modifier.background(Color(0xF00A0B0D)).pointerInput(Unit) { detectTapGestures { } }.windowInsetsPadding(WindowInsets.statusBars),
+        ),
     ) {
         val den = LocalDensity.current
         val tabs = InBrowser.tabs.toList()
         val n = tabs.size
         val headH = 56.dp
         val cw = minOf(maxWidth * .62f, 290.dp)
-        val ch = minOf(maxHeight * .44f, 360.dp)
+        val ch = minOf(maxHeight * (if (card) .5f else .44f), 360.dp)
         val gap = with(den) { 76.dp.toPx() }
         val kk = with(den) { 120.dp.toPx() }
-        val rest = with(den) { (maxHeight - headH - ch - 120.dp).coerceIn(96.dp, 140.dp).toPx() }
+        val rest = with(den) { (if (card) ((maxHeight - headH - ch - 84.dp) * .62f).coerceIn(60.dp, 140.dp) else (maxHeight - headH - ch - 120.dp).coerceIn(96.dp, 140.dp)).toPx() }
         val umax = maxOf(0f, (n - 1) * gap - rest + with(den) { 34.dp.toPx() })
         // 打开时把当前那张摆到完整露出的位置，卡片从下面 70dp 依次升上来
         LaunchedEffect(open) {
             if (open) { u.snapTo(minOf(umax, (n - 1 - InBrowser.cur) * gap)); intro.snapTo(1f); intro.animateTo(0f, tween(420, easing = Curves.decel)) }
         }
         LaunchedEffect(n) { if (u.value > umax) u.animateTo(umax, tween(300, easing = Curves.decel)) }
-        Row(Modifier.fillMaxWidth().height(headH).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(headH).padding(start = if (card) 8.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
             PressSurface(onClose, Modifier.size(44.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .88f, label = "返回") {
-                SvgIcon(tabBackIc, Page.INK, 22.dp, stroke = 2f)
+                SvgIcon(tabBackIc, if (card) Page.ink else Page.INK, 22.dp, stroke = 2f)
             }
-            Spacer(Modifier.width(2.dp))
-            Txt("标签页", Page.INK, 20.sp, weight = FontWeight.Bold, maxLines = 1)
+            if (!card) Spacer(Modifier.width(2.dp))
+            if (!card) Txt("标签页", Page.INK, 20.sp, weight = FontWeight.Bold, maxLines = 1)
         }
         Box(
-            Modifier.fillMaxSize().padding(top = headH).draggable(
+            Modifier.fillMaxSize().padding(top = headH).then(if (card) Modifier.edgeFade(14.dp, if (Shell.wide) 0.dp else 24.dp) else Modifier).draggable(
                 rememberDraggableState { d ->
                     raw += d
                     val x = raw
@@ -188,7 +191,7 @@ internal fun TabSheet(open: Boolean, onClose: () -> Unit) {
                 }
             }
         }
-        PressSurface({ InBrowser.newTab(); onClose() }, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 26.dp).size(50.dp), shape = CircleShape, fill = TabWarm, pressScale = .92f, label = "新标签页") {
+        PressSurface({ InBrowser.newTab(); onNew(); onClose() }, Modifier.align(Alignment.BottomCenter).then(if (card) Modifier.padding(bottom = 20.dp) else Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 26.dp)).size(50.dp), shape = CircleShape, fill = TabWarm, pressScale = .92f, label = "新标签页") {
             SvgIcon(tabPlusIc, Color(0xFF2A1A10), 21.dp, stroke = 2.2f)
         }
     }

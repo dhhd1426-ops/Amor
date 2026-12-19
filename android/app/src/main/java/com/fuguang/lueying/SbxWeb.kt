@@ -70,18 +70,26 @@ internal fun SbxWebPager(compact: Boolean) {
     }
     // 别处改了去向（点链接跳到浏览器、「去装」跳到环境页）：滑块自己滑过去
     LaunchedEffect(want) { if (s.targetValue != want.toFloat()) s.animateTo(want.toFloat(), spring(.92f, 190f)) }
+    // 标签页清单长在这张卡里：开着时浏览器那一页（主页、网页、工具条）淡掉，离开浏览器就收起
+    val tabsOpen = InBrowser.cardTabs.value
+    val tabsA by animateFloatAsState(if (tabsOpen) 1f else 0f, tween(if (tabsOpen) 160 else 200, easing = Curves.standard), label = "cardTabs")
+    LaunchedEffect(tabsOpen) { if (tabsOpen) fm.clearFocus() }
+    LaunchedEffect(want, Shell.tab) { if (want != 3 || Shell.tab != Shell.SBX) InBrowser.cardTabs.value = false }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = -(s.value - 2f).coerceIn(0f, 1f) * size.width }.padding(top = 52.dp)) {
             SbxCodePane(compact)
         }
         // 卡里开着网页时，切到左边也留着这一页（挪出去、不画），切回来网页还在
         if (webOn || (InBrowser.card && InBrowser.url != null)) Box(
-            Modifier.fillMaxSize().graphicsLayer { translationX = (1f - (s.value - 2f).coerceIn(0f, 1f)) * size.width; alpha = if (s.value <= 2.001f) 0f else 1f }.padding(top = 52.dp),
+            Modifier.fillMaxSize().graphicsLayer { translationX = (1f - (s.value - 2f).coerceIn(0f, 1f)) * size.width; alpha = if (s.value <= 2.001f) 0f else 1f - tabsA }.padding(top = 52.dp),
         ) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (InBrowser.cardT / .6f).coerceIn(0f, 1f) }) {
                 BrowserHome(play, 0, shell = true) { u -> InBrowser.openCard(u) }
             }
             InBrowserLayer(card = true)
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = (1f - (s.value - 2f).coerceIn(0f, 1f)) * size.width }.padding(bottom = shellBottom())) {
+            TabSheet(tabsOpen, card = true, onNew = { play++ }) { InBrowser.cardTabs.value = false }
         }
         SbxSeg(s, Modifier.align(Alignment.TopCenter).padding(top = 8.5.dp), ::begin, ::go)
     }

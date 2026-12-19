@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -100,7 +101,7 @@ internal object SideAll {
 /** 「已置顶」那一组收起来没有（侧栏关了再开还记得）。 */
 private var pinShut by mutableStateOf(false)
 
-private val gearIc = Ic("M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8", circles = listOf(floatArrayOf(12f, 12f, 3f), floatArrayOf(12f, 12f, 6.5f)))
+private val gearIc = Ic("M9.35 3.91Q9.55 3.03 10.45 3.03L13.55 3.03Q14.45 3.03 14.65 3.91L14.88 4.99Q15.20 6.46 16.63 6.00L17.68 5.66Q18.54 5.39 18.99 6.17L20.55 8.86Q21.00 9.64 20.33 10.25L19.51 10.99Q18.40 12.00 19.51 13.01L20.33 13.75Q21.00 14.36 20.55 15.14L18.99 17.83Q18.54 18.61 17.68 18.34L16.63 18.00Q15.20 17.54 14.88 19.01L14.65 20.09Q14.45 20.97 13.55 20.97L10.45 20.97Q9.55 20.97 9.35 20.09L9.12 19.01Q8.80 17.54 7.37 18.00L6.32 18.34Q5.46 18.61 5.01 17.83L3.45 15.14Q3.00 14.36 3.67 13.75L4.49 13.01Q5.60 12.00 4.49 10.99L3.67 10.25Q3.00 9.64 3.45 8.86L5.01 6.17Q5.46 5.39 6.32 5.66L7.37 6.00Q8.80 6.46 9.12 4.99Z", circles = listOf(floatArrayOf(12f, 12f, 2.95f)))
 private val newIc = Ic("M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4M17.5 3.8a1.6 1.6 0 0 1 2.7 2.7L12.5 14l-3.3.8.8-3.3z")
 private val clockIc = Ic("M12 7.5V12l3 2", circles = listOf(floatArrayOf(12f, 12f, 8.5f)))
 private val foldIc = Ic("M7 14.5l5-5 5 5")
@@ -318,19 +319,27 @@ private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, on
     }
 }
 
-/** 齿轮（去「我的」，开着时外面一圈杏色）：深蓝灰实心钮。侧栏底下和宽屏左边一列共用。 */
+/** 齿轮（去「我的」，开着时外面一圈杏色）：磨砂主题是高级灰的磨砂玻璃（GlassKey.kt，安卓 13 起），别的主题和老系统是深蓝灰实心钮。侧栏底下和宽屏左边一列共用。 */
 @Composable
 internal fun SideGear(onMine: () -> Unit) {
     val hi = if (Skin.light) .3f else 1f
+    val haze = LocalHaze.current
+    val glass = Skin.frost && haze != null && glassOk
     FootKey(
         onMine, "我的",
         Modifier.size(44.dp).onGloballyPositioned { MineCard.from = it.boundsInRoot().center }
             .drawBehind { if (MineCard.open) drawCircle(SideWarm, size.minDimension / 2 + 1.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) },
         CircleShape, lift = 6.dp,
-        face = Modifier
+        face = if (glass) Modifier else Modifier
             .background(Brush.verticalGradient(if (Skin.light) listOf(ShellBlock, ShellUp) else listOf(Color(0xFF313748), Color(0xFF262B39))))
             .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .14f * hi), .5f to Color.White.copy(alpha = .07f * hi), 1f to Color.White.copy(alpha = .04f * hi)), CircleShape),
-    ) { SvgIcon(gearIc, Page.ink, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+    ) {
+        if (glass && haze != null && android.os.Build.VERSION.SDK_INT >= 33) {
+            GlassFace(haze) { if (Shell.wide) Shell.sideDim() else 0f }
+            SvgIcon(gearIc, Color.Black.copy(alpha = .35f), 22.dp, stroke = 1.9f, modifier = Modifier.align(Alignment.Center).offset(y = 1.dp))
+        }
+        SvgIcon(gearIc, Page.ink, 22.dp, stroke = 1.5f, modifier = Modifier.align(Alignment.Center))
+    }
 }
 
 /** 新对话：带弧面的实心钮。侧栏底下和宽屏左边一列共用。 */

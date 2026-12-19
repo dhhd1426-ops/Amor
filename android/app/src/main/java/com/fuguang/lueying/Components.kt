@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -33,6 +34,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -161,6 +164,24 @@ fun Modifier.glass(shape: Shape, blur: Dp, fill: Color = Page.glassFill, border:
         .clip(shape)
         .then(if (haze != null && blur > 0.dp) Modifier.hazeEffect(haze, style) else Modifier.background(fill, shape))
         .border(1.dp, border, shape)
+}
+
+/**
+ * 挂在 [glass] 前面：[held] 为真时不再重新取背景，画最后一次平放时录下的那一张，跟着卡片一起转。
+ * haze 取背景用的是「转过之后的左上角 + 没转的宽高」，再按屏幕裁掉：整页在 graphicsLayer 里转着时，伸出去的那一截什么都不画，磨砂被一刀切平。库里没有开关。
+ */
+@Composable
+fun Modifier.holdWhile(held: () -> Boolean): Modifier {
+    val layer = rememberGraphicsLayer()
+    val drawn = remember(layer) { booleanArrayOf(false) }
+    return drawWithContent {
+        if (!held() || !drawn[0]) {
+            layer.record { this@drawWithContent.drawContent() }
+            drawn[0] = !held()
+        }
+        val w = layer.size.width; val h = layer.size.height
+        if (w > 0 && h > 0) scale(size.width / w, size.height / h, Offset.Zero) { drawLayer(layer) }
+    }
 }
 
 /** 透明磨砂主题的侧栏、悬浮卡片：把后面的背景画面磨砂了透上来，再压一层 fill。没有画面可透时就是实底。 */
