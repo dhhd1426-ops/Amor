@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -50,6 +52,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
@@ -134,8 +137,8 @@ internal fun MoreButton(conv: Conv?, compact: Boolean, alone: Boolean = false) {
     Box(
         Modifier.width(round * shown).height(round).graphicsLayer { alpha = shown }
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.awaitEachGesture {
-                    touch = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial).position
+                awaitEachGesture {
+                    touch = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial).position
                 }
             },
         contentAlignment = Alignment.Center,
@@ -149,7 +152,7 @@ internal fun MoreButton(conv: Conv?, compact: Boolean, alone: Boolean = false) {
                 addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, size.width, size.height, androidx.compose.ui.geometry.CornerRadius(r, r)))
             }
             val at = if (touch == Offset.Unspecified) center else Offset(touch.x + padX.toPx(), touch.y + padY.toPx())
-            androidx.compose.ui.graphics.drawscope.clipPath(clip) { drawCircle(tint, 64.dp.toPx() * grey.value, at) }
+            clipPath(clip) { drawCircle(tint, 64.dp.toPx() * grey.value, at) }
         }
         Box(
             Modifier.size(round).onGloballyPositioned { ConvMenu.moreAt = it.boundsInRoot() }
