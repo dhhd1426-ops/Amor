@@ -1,0 +1,31 @@
+name: Publish check APK 622
+
+on:
+  push:
+    branches: [release/check-apk-622]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17317913648/zip" > artifact.zip
+          echo "52a7dcea56d9f9c8e4d27686cc7f3f1114c2d9acb2040046e499458f39cd620f  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-622.apk > amor-622.apk
+          test -s amor-622.apk
+          unzip -tq amor-622.apk
+          gh release delete app-build-622 --yes || true
+          gh release create app-build-622 amor-622.apk \
+            --target 3f883ed669818b603e59f8d500951f620eed8afa --prerelease \
+            --title "Amor 第 622 版" \
+            --notes "沿用 check 分支通过编译的 APK。点磁力先交给 PikPak 云端保存，存好直接下。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50507626821"
