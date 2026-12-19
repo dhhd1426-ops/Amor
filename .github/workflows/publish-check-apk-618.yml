@@ -1,0 +1,31 @@
+name: Publish check APK 618
+
+on:
+  push:
+    branches: [release/check-apk-618]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17301666056/zip" > artifact.zip
+          echo "b3887fd9ec7cd21c8ba567c655a0e68b460d090d23139650f654967240fe9a0d  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-618.apk > amor-618.apk
+          test -s amor-618.apk
+          unzip -tq amor-618.apk
+          gh release delete app-build-618 --yes || true
+          gh release create app-build-618 amor-618.apk \
+            --target 78849e24edcf3d4d2e125aa37ed591c340ef9a69 --prerelease \
+            --title "Amor 第 618 版" \
+            --notes "沿用 check 分支通过编译的 APK。下载的文件是什么就存成什么，不再都变 mp4；右下角改成找资源胶囊；下载进度数字；标签页和后退不用重新加载，网页崩了不再闪退。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50466012739"
