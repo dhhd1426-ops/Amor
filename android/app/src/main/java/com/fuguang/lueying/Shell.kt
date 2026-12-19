@@ -255,9 +255,13 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
                 if (codeA > 0f) Txt("Code", Page.ink, 20.sp, Modifier.graphicsLayer { alpha = codeA; translationY = (1f - codeA) * 4.dp.toPx() }, spacing = ls(.3f, 20f), weight = FontWeight.Bold, maxLines = 1)
             }
             val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
+            // 胶囊里只剩 ⋮（宽屏对话页）时，菜单开着整颗胶囊跟 ⋮ 一起从圆变成圆角方（MoreButton）
+            val moreAlone = wide && talking
+            val moreOpen = moreAlone && ConvMenu.conv != null && !ConvMenu.side
+            val duoSquare by animateFloatAsState(if (moreOpen) 1f else 0f, if (moreOpen) tween(180, easing = Curves.decel) else tween(200, easing = Curves.standard), label = "shellDuoSquare")
             Row(
                 Modifier.onSizeChanged { duoW = it.width }.graphicsLayer { alpha = duoA }
-                    .height(44.dp).background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 3.dp),
+                    .height(44.dp).background(ShellBlock, RoundedCornerShape((22f - 9f * duoSquare).dp)).padding(horizontal = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 DuoSlot(!talking && !wide) {
@@ -266,7 +270,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
                     }
                 }
                 DuoSlot(talking && !wide) { Box(Modifier.requiredSize(40.dp), contentAlignment = Alignment.Center) { NewChatButton(empty, busy, true, onNew, hole = ShellBlock) } }
-                MoreButton(if (talking) conv else null, true)
+                MoreButton(if (talking) conv else null, true, alone = moreAlone)
                 DuoSlot(Shell.tab == Shell.SBX) {
                     Pressable({ Shell.web = false; Shell.sbxEnv = !Shell.sbxEnv }, Modifier.requiredSize(40.dp), label = "沙箱环境") { p ->
                         SvgIcon(LayersIc, (if (Shell.sbxEnv) Skin.accent else Page.ink).copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
