@@ -1,0 +1,31 @@
+name: Publish check APK 613
+
+on:
+  push:
+    branches: [release/check-apk-613]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17285316579/zip" > artifact.zip
+          echo "f8dae17e3cc3f144426d069c0fb354663971bc4774055bfad8fa1fb155f94df3  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip fuguang-lueying-613.apk > fuguang-lueying-613.apk
+          test -s fuguang-lueying-613.apk
+          unzip -tq fuguang-lueying-613.apk
+          gh release delete app-build-613 --yes || true
+          gh release create app-build-613 fuguang-lueying-613.apk \
+            --target bd6ebe27b952b5641d1b158f0fe89cd551c5b04d --prerelease \
+            --title "浮光掠影 App 第 613 版" \
+            --notes "沿用 check 分支通过编译的 APK。滑侧栏时输入框右端不再被切平；设置按钮换新齿轮和高级灰磨砂玻璃；标签页改在内容卡里展开。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50427692092"
