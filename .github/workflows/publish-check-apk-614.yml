@@ -1,0 +1,31 @@
+name: Publish check APK 614
+
+on:
+  push:
+    branches: [release/check-apk-614]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17297520647/zip" > artifact.zip
+          echo "80bf600f9b5aaa1c0c5a232f49c293b7f014dfefa0961af91c39780495f601ab  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-614.apk > amor-614.apk
+          test -s amor-614.apk
+          unzip -tq amor-614.apk
+          gh release delete app-build-614 --yes || true
+          gh release create app-build-614 amor-614.apk \
+            --target 57bc4d0d4eaf7d9b51241b29037b9b97891a8ea0 --prerelease \
+            --title "Amor 第 614 版" \
+            --notes "沿用 check 分支通过编译的 APK。软件正式改名 Amor；问候页换成手写的 Amor。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50456509702"
