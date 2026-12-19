@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +48,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -813,7 +816,8 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
 
 /**
  * 宽屏（原型 7hF24DDdD8Mze5Q5kD2mYn 的 E）：新对话、搜索、四格标签竖着排，最底下是「我的」。钉在最左边，侧栏拉开时不跟着折。
- * 标签只认点按（没有按住滑）；图标、圆块的进出和图标自己的动作同底部标签栏。新对话、齿轮和侧栏底下那两颗是同一个（Menu.kt）。
+ * 标签只认点按（没有按住滑）；图标、圆块的进出和图标自己的动作同底部标签栏。
+ * 留边不用 safeDrawing：它含键盘，键盘升起时这一列跟着变矮，最底下的齿轮会被压扁；键盘直接盖过去。新对话、齿轮和侧栏底下那两颗是同一个（Menu.kt）。
  */
 @Composable
 internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Unit, onMine: () -> Unit) {
@@ -825,7 +829,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val off = TabOff
     val ink = Page.ink
     Column(
-        modifier.width(Shell.RailW).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).padding(top = 10.dp, bottom = 14.dp),
+        modifier.width(Shell.RailW).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).padding(top = 10.dp, bottom = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SideNew(onNew)
