@@ -1,0 +1,31 @@
+name: Publish check APK 617
+
+on:
+  push:
+    branches: [release/check-apk-617]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17299952027/zip" > artifact.zip
+          echo "b93d7866cb3cca2f754e71ddb95bd88a5f9a907092a4391c29a3a68c28f75dec  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-617.apk > amor-617.apk
+          test -s amor-617.apk
+          unzip -tq amor-617.apk
+          gh release delete app-build-617 --yes || true
+          gh release create app-build-617 amor-617.apk \
+            --target b73bff50857fb35b8c0c8c4fe31e91e14db335c9 --prerelease \
+            --title "Amor 第 617 版" \
+            --notes "沿用 check 分支通过编译的 APK。顶栏 ⋮ 按钮：灰从指尖长满，菜单开着圆变圆角方，收起同步；菜单行按下改成圆角。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50462500818"
