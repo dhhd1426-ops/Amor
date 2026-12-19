@@ -1,0 +1,31 @@
+name: Publish check APK 615
+
+on:
+  push:
+    branches: [release/check-apk-615]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17298915449/zip" > artifact.zip
+          echo "69d7a3aa1fdfae9c9e59321db27de604a0fbd836a591ce253304252bf3a60455  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-615.apk > amor-615.apk
+          test -s amor-615.apk
+          unzip -tq amor-615.apk
+          gh release delete app-build-615 --yes || true
+          gh release create app-build-615 amor-615.apk \
+            --target 0b0c860c572054ca6200734814a1aa4eb5b1148a --prerelease \
+            --title "Amor 第 615 版" \
+            --notes "沿用 check 分支通过编译的 APK。用量条和小圈画剩余额度、按四档变色；手写 Amor 换细腻版，回到对话页和点新对话都重写。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50459764398"
