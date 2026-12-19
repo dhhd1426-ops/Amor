@@ -226,7 +226,7 @@ object Torrent {
         } }
     }
 
-    /** 下完的文件放哪：视频进相册「Movies/浮光掠影」，声音进「Music/浮光掠影」，别的进「Download/浮光掠影」。 */
+    /** 下完的文件放哪：视频进相册「Movies/Amor」，声音进「Music/Amor」，别的进「Download/Amor」。 */
     fun mime(name: String): String = when (val e = ext(name)) {
         "mp4", "m4v" -> "video/mp4"; "mkv" -> "video/x-matroska"; "webm" -> "video/webm"; "avi" -> "video/x-msvideo"
         "mov" -> "video/quicktime"; "ts", "m2ts" -> "video/mp2t"; "flv" -> "video/x-flv"; "wmv" -> "video/x-ms-wmv"

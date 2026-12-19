@@ -176,7 +176,7 @@ object Pan {
         else -> "application/octet-stream"
     }
 
-    /** 视频、声音、图片进相册；其他进 下载/浮光掠影。 */
+    /** 视频、声音、图片进相册；其他进 下载/Amor。 */
     fun media(name: String) = mime(name).let { it.startsWith("video/") || it.startsWith("audio/") || it.startsWith("image/") }
 
     fun size(b: Long): String = when {

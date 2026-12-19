@@ -23,7 +23,7 @@ object PanTools {
         ),
         ToolSpec(
             GET,
-            "把网盘分享里的文件直接下到他手机上，不用存进他的网盘。视频声音进相册「浮光掠影」，别的进 下载/浮光掠影。最多等 90 秒，没下完卡上接着走。",
+            "把网盘分享里的文件直接下到他手机上，不用存进他的网盘。视频声音进相册「Amor」，别的进 下载/Amor。最多等 90 秒，没下完卡上接着走。",
             JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("text", JSONObject().put("type", "string").put("description", "分享链接（和提取码）"))
                 .put("pick", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))
@@ -69,7 +69,7 @@ object PanTools {
         withTimeoutOrNull(90_000) { job.join() }
         synchronized(said) { said[n + text] = if (it.save == 2) "下好了「${it.title.take(14)}」" else if (it.save == 1) "开始下「${it.title.take(14)}」" else "没下成「${it.title.take(14)}」" }
         val r = when (it.save) {
-            2 -> "下好了 ${it.got} 个，视频进了相册「浮光掠影」，别的在 下载/浮光掠影"
+            2 -> "下好了 ${it.got} 个，视频进了相册「Amor」，别的在 下载/Amor"
             1 -> "还在下，${(it.frac * 100).toInt()}%，卡上看得到进度"
             else -> "没下成：" + (it.why?.why ?: "")
         }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Vignette</string>
+    <string name="app_name">Amor</string>
     <color name="icon_ground">#F5F3ED</color>
     <color name="icon_ground_whale">#FFFFFF</color>
     <color name="icon_ground_lime">#EAE6E0</color>

@@ -39,7 +39,7 @@ import kotlinx.coroutines.delay
 
 /**
  * 新对话还没说话时正中的问候（照 Claude App：上面一行名字，下面一句问候）。
- * 上面是杏色手写「Vignette」，一笔一笔写出来（VignetteMark.kt）；
+ * 上面是杏色手写「Amor」，一笔一笔写出来（AmorMark.kt）；
  * 下面是她自己想的一句（Greet.kt），用衬线字，打字机出场（原型 P4fvohkBDmfqfjPa2urDm6 第 5 版）：
  * 名字写到八成、句子也想好了，就一个字一个字弹出来，每字 [CHAR] 毫秒、节奏均匀；
  * 杏色竖线光标跟着一格一格跳，打完灭、亮、灭、亮（每下 [HALF] 毫秒），第二下亮完直接收掉。
@@ -75,19 +75,19 @@ internal fun ChatHello(compact: Boolean, store: AssistantStore, chat: ChatState)
         if (Whale.onStage) 1f else 0f,
         if (still) snap() else tween(420, easing = CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "whaleStage",
     )
-    val big = if (compact) 116f else 128f
-    val small = if (compact) 72f else 84f
+    val big = if (compact) 140f else 154f
+    val small = if (compact) 88f else 100f
     // 键盘升起后空间变矮：标志跟着剩下的高度缩，问候那一行始终放得下（高度逐帧跟键盘走，标志也就逐帧缩）
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     // 留给标志的高度（扣掉问候那行和间距），换成标志宽度
-    val room = ((maxHeight.value - (if (compact) 64f else 72f)) * VignetteInk.W / VignetteInk.H).coerceAtLeast(48f)
+    val room = ((maxHeight.value - (if (compact) 64f else 72f)) * AmorInk.W / AmorInk.H).coerceAtLeast(48f)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight().padding(bottom = (8f * stage).dp),
     ) {
         // 三段空白按比例分：stage=0 时上下各半、中间没有（居中）；stage=1 时全给中间（一上一下）
         Spacer(Modifier.weight(1.001f - stage))
-        VignetteMark(minOf(big + (small - big) * stage, room).dp, Skin.accent)
+        AmorMark(minOf(big + (small - big) * stage, room).dp, Skin.accent)
         Spacer(Modifier.height(6.dp))
         Spacer(Modifier.weight(.001f + 2f * stage))
         val text = line.orEmpty()

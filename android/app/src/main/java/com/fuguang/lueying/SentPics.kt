@@ -294,16 +294,16 @@ object SentPics {
 
     private fun mime(e: String) = when (e) { "png" -> "image/png"; "gif" -> "image/gif"; "webp" -> "image/webp"; else -> "image/jpeg" }
 
-    /** 存到相册（图片 / 浮光掠影）。成功返回 null，否则返回原因。 */
+    /** 存到相册（图片 / Amor）。成功返回 null，否则返回原因。 */
     suspend fun save(ctx: Context, ref: String): String? = withContext(Dispatchers.IO) {
         runCatching {
             val f = file(ref)?.takeIf { it.exists() } ?: error("图不在了")
             val e = ext(f)
             val r = ctx.contentResolver
             val v = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "Vignette-" + ref.removePrefix(PREFIX).replace('/', '-') + "." + e)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "Amor-" + ref.removePrefix(PREFIX).replace('/', '-') + "." + e)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime(e))
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/浮光掠影")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Amor")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val u = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: error("相册存不进去")
@@ -320,7 +320,7 @@ object SentPics {
         runCatching {
             val f = file(ref)?.takeIf { it.exists() } ?: return
             val e = ext(f)
-            val out = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "Vignette-" + ref.removePrefix(PREFIX).replace('/', '-') + "." + e)
+            val out = File(File(ctx.cacheDir, "share").apply { mkdirs() }, "Amor-" + ref.removePrefix(PREFIX).replace('/', '-') + "." + e)
             f.copyTo(out, overwrite = true)
             val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", out)
             val send = Intent(Intent.ACTION_SEND).setType(mime(e)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

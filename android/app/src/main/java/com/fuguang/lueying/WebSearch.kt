@@ -29,7 +29,7 @@ class Hit(val title: String, val url: String, val text: String, val date: String
 
 /**
  * 联网搜索（「我的 → 功能 → 联网搜索」）。各家接口照 RikkaHub 的 search 模块；Bing、DuckDuckGo 不要密钥，直接读网页结果。
- * 她什么时候查、信什么不信什么，见 system()（《浮光掠影-搜索准则》里「她读到的」那一段）。
+ * 她什么时候查、信什么不信什么，见 system()（《Amor-搜索准则》里「她读到的」那一段）。
  */
 object WebSearch {
     const val TOOL = "web_search"
@@ -95,7 +95,7 @@ object WebSearch {
         JSONObject().put("type", "object").put("properties", JSONObject().put("query", JSONObject().put("type", "string").put("description", "要查的词，短一点，两三个到五六个词"))).put("required", JSONArray().put("query")),
     )
 
-    /** 她读到的那段（《浮光掠影-搜索准则》）：只用「你…」。 */
+    /** 她读到的那段（《Amor-搜索准则》）：只用「你…」。 */
     fun system(): String {
         val n = Memory.userCall
         return "你能上网查东西（$TOOL）。查，是为了让你说的「现在的事」是真的：最新的消息、天气、价格、比分、谁现在在哪个位置、某样东西现在是什么样，还有你不认识的名字和词。" +

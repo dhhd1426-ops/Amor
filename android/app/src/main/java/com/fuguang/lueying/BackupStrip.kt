@@ -94,7 +94,7 @@ private sealed interface Phase {
 
 /**
  * 「我的」卡片里的「备份」行。点一下，从这一行上方长出一条和它一样宽的扁长条：左「备份数据」右「打包」。
- * 选一块：另一块退开，换成一行进度圈 + 步骤字 → 走满画出 ✓、轻弹，停一拍杏色光点迸开、轻震 → 写「存在 下载/浮光掠影」+「发给… / 好」。
+ * 选一块：另一块退开，换成一行进度圈 + 步骤字 → 走满画出 ✓、轻弹，停一拍杏色光点迸开、轻震 → 写「存在 下载/Amor」+「发给… / 好」。
  * 点「好」或空白：长条缩回这一行，副标题换成「刚刚备份 · 3.8 MB」。
  * 第三格「恢复」（第 561 版，原型 Sd6NmbsWgxfupqEukqnAet）：选一份 .fgly 或打包的 .zip → 读出是哪天的、多大 →「恢复并重启」（Backup.stage / commit）。
  */
@@ -118,7 +118,7 @@ internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
             scope.launch {
                 delay(300)
                 phase = runCatching { Phase.Confirm(Backup.stage(ctx, uri)) }.getOrElse { e ->
-                    Phase.Bad(if (e is Backup.NotBackup) "这不是浮光掠影的备份" else "读不了：${e.message?.take(18) ?: "出了点问题"}")
+                    Phase.Bad(if (e is Backup.NotBackup) "这不是 Amor 的备份" else "读不了：${e.message?.take(18) ?: "出了点问题"}")
                 }
                 if (phase is Phase.Bad) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             }

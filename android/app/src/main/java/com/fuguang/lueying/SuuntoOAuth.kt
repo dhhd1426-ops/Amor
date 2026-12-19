@@ -64,7 +64,7 @@ object SuuntoOAuth {
                     listener.soTimeout = 500
                     val redirect = "http://127.0.0.1:${listener.localPort}$CALLBACK"
                     val registration = JSONObject()
-                        .put("client_name", "Vignette")
+                        .put("client_name", "Amor")
                         .put("redirect_uris", JSONArray().put(redirect))
                         .put("grant_types", JSONArray(listOf("authorization_code", "refresh_token")))
                         .put("response_types", JSONArray().put("code"))
@@ -148,8 +148,8 @@ object SuuntoOAuth {
                 val code = if (matches) callback.getQueryParameter("code").orEmpty() else ""
                 val message = when {
                     !matches -> "Invalid callback."
-                    code.isBlank() -> "颂拓授权未完成，请回到 Vignette 重试。"
-                    else -> "已收到颂拓授权，请返回 Vignette 完成连接。"
+                    code.isBlank() -> "颂拓授权未完成，请回到 Amor 重试。"
+                    else -> "已收到颂拓授权，请返回 Amor 完成连接。"
                 }.toByteArray(Charsets.UTF_8)
                 runCatching {
                     val status = if (matches) "200 OK" else "400 Bad Request"

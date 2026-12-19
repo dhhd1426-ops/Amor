@@ -29,7 +29,7 @@ internal object ReplyRuntime {
     fun serviceFailed(e: Throwable) { serviceFailure = true; note("service_failed ${e.javaClass.simpleName}") }
 
     fun failureHint(): String = when {
-        blocked -> "系统限制了后台联网，请允许 Vignette 后台联网后继续"
+        blocked -> "系统限制了后台联网，请允许 Amor 后台联网后继续"
         serviceFailure -> "后台保活未成功，请检查系统后台运行设置后继续"
         else -> ""
     }

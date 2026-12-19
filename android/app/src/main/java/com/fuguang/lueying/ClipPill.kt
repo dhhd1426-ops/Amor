@@ -125,7 +125,7 @@ private fun Body(c: Clip, act: Activity?, onAsk: () -> Unit) {
     AnimatedContent(c.save == 2, transitionSpec = { fadeIn(tween(220, 80)) togetherWith fadeOut(tween(120)) }, label = "kicker") { done ->
         if (done) Row(verticalAlignment = Alignment.CenterVertically) {
             DrawnCheck(Warm, 14.dp); Spacer(Modifier.width(4.dp))
-            Txt("存在 相册 / 浮光掠影", Warm, 11.sp, maxLines = 1)
+            Txt("存在 相册 / Amor", Warm, 11.sp, maxLines = 1)
         } else Txt(kicker, if (c.save == 3) Bad else Warm, 11.sp, spacing = .3.sp, maxLines = 1)
     }
     Spacer(Modifier.height(3.dp))

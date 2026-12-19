@@ -42,7 +42,7 @@ import java.util.zip.ZipOutputStream
  * - 书源存在 files/booksources.json（Legado 导出的格式原样，多一个 enabled）；
  * - 仓库是几份公开的书源合集，「加入」= 整份导入；
  * - 书一本一个文件夹 files/books/<id>/：meta.json、toc.json、c/<章号>.txt，断了能接着下；
- * - 导出 txt / epub 存到 下载/浮光掠影。
+ * - 导出 txt / epub 存到 下载/Amor。
  */
 /**
  * 书源那边会卡住线程的一步（连接、读网页）：外面一取消（点了停止、超时）就把连接掐断，不等它自己超时。
@@ -599,7 +599,7 @@ object BookStore {
         return d.toc.map { c -> c.title to (File(cdir, "${c.index}.txt").takeIf { it.exists() }?.readText().orEmpty()) }
     }
 
-    /** 存到 下载/浮光掠影，返回给人看的位置。 */
+    /** 存到 下载/Amor，返回给人看的位置。 */
     suspend fun export(d: Dl, fmt: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val chs = chapters(d)
@@ -608,12 +608,12 @@ object BookStore {
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, if (fmt == "epub") "application/epub+zip" else "text/plain")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/浮光掠影")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Amor")
             }
             val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv) ?: throw IllegalStateException("系统没给存的地方")
             app.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
             withContext(Dispatchers.Main) { d.exported = d.exported + fmt }
-            "下载/浮光掠影/$name"
+            "下载/Amor/$name"
         }
     }
 

@@ -223,7 +223,7 @@ private fun Foot(it: PanItem, act: android.app.Activity?) {
             Column(Modifier.weight(1f)) {
                 val fs = PanStore.picked(it)
                 Txt(if (it.save == 2) "${it.got} 个下好了 · ${Pan.size(it.gotBytes)}" else PanStore.summary(it), Page.muted, 12.sp, maxLines = 1)
-                val where = when { fs.isEmpty() -> ""; fs.all { f -> Torrent.isMedia(f.name) } -> "存进相册「浮光掠影」"; fs.any { f -> Torrent.isMedia(f.name) } -> "视频进相册，其他进下载"; else -> "存进 下载/浮光掠影" }
+                val where = when { fs.isEmpty() -> ""; fs.all { f -> Torrent.isMedia(f.name) } -> "存进相册「Amor」"; fs.any { f -> Torrent.isMedia(f.name) } -> "视频进相册，其他进下载"; else -> "存进 下载/Amor" }
                 if (where.isNotEmpty() && it.save != 2) Txt(where, Page.muted.copy(alpha = .5f), 11.sp, maxLines = 1)
             }
             Spacer(Modifier.width(10.dp))

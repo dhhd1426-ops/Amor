@@ -85,7 +85,7 @@ internal object SettingIndex {
         SettingSpot("card", "卡片样式", "我的 › 主题", "卡片样式 整页 悬浮 卡片", "theme"),
         SettingSpot("icon", "图标", "我的 › 主题", "图标 桌面 app 图标 换图标", "theme"),
         SettingSpot("backup", "备份", "我的 › 其他", "备份 导出 恢复 还原 迁移 换手机", "mine"),
-        SettingSpot("about", "关于 Vignette", "我的 › 其他", "关于 版本 背景 作品 版权", "about"),
+        SettingSpot("about", "关于 Amor", "我的 › 其他", "关于 版本 背景 作品 版权", "about"),
     )
 
     /** 名字开头对上的最前，名字里有的其次，别的叫法对上的最后。 */

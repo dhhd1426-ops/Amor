@@ -93,7 +93,7 @@ class ReplyReceiver : BroadcastReceiver() {
                     runCatching {
                         NotificationManagerCompat.from(ctx).notify(conv, 4203,
                             androidx.core.app.NotificationCompat.Builder(ctx, Notify.CH_REPLY).setSmallIcon(R.drawable.ic_notify)
-                                .setContentTitle("这句还没发出去").setContentText("打开 Vignette，它在输入框里等你").setSilent(true).setAutoCancel(true)
+                                .setContentTitle("这句还没发出去").setContentText("打开 Amor，它在输入框里等你").setSilent(true).setAutoCancel(true)
                                 .setContentIntent(android.app.PendingIntent.getActivity(ctx, conv.hashCode(),
                                     Intent(ctx, MainActivity::class.java).putExtra("conv", conv), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
                                 .build())

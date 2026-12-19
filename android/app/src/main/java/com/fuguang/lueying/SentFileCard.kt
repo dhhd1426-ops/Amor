@@ -225,7 +225,7 @@ fun SentFileLayer() {
                 listOf<Triple<String, String, () -> Unit>>(
                     Triple("打开", "交给 WPS、Word 或阅读器", { SentFiles.sheet = null; SentFiles.open(ctx, ref)?.let { toast = it } }),
                     Triple("分享", "发到微信、邮件…", { SentFiles.sheet = null; SentFiles.share(ctx, ref) }),
-                    Triple("存到手机", "下载 / Vignette", { SentFiles.sheet = null; scope.launch { toast = SentFiles.save(ctx, ref) } }),
+                    Triple("存到手机", "下载 / Amor", { SentFiles.sheet = null; scope.launch { toast = SentFiles.save(ctx, ref) } }),
                 ).forEach { (name, note, act) ->
                     Pressable(act, Modifier.fillMaxWidth(), label = name) { p ->
                         Row(

@@ -111,7 +111,7 @@ fun ClipCard(c: Clip) {
                     if (c.save == 3) Txt("没成：${c.saveWhy}", ClipBad, 11.5.sp, Modifier.padding(top = 6.dp), maxLines = 2)
                     AnimatedVisibility(c.save == 2, enter = fadeIn(tween(260, 160)) + expandVertically(tween(280, 80, Curves.standard)), exit = fadeOut(tween(120))) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Txt(if (c.outMime.startsWith("image") && c.pick == 0) "存在 相册 / 浮光掠影 · ${c.item?.images?.size ?: 0} 张" else "存在 相册 / 浮光掠影", Page.muted, 11.5.sp, Modifier.weight(1f), maxLines = 1)
+                            Txt(if (c.outMime.startsWith("image") && c.pick == 0) "存在 相册 / Amor · ${c.item?.images?.size ?: 0} 张" else "存在 相册 / Amor", Page.muted, 11.5.sp, Modifier.weight(1f), maxLines = 1)
                             Small("打开", onLong = { openClip(ctx, c) }) { if (ClipPlay.playable(c) && !c.outMime.startsWith("image")) { ClipPlay.play(ctx, c) } else openClip(ctx, c) }
                             Spacer(Modifier.width(6.dp))
                             Small("发给…") { shareClip(ctx, c) }

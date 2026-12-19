@@ -21,16 +21,16 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * 备份：存进「下载 / 浮光掠影」，不弹选文件夹。
+ * 备份：存进「下载 / Amor」，不弹选文件夹。
  * - 备份数据（.fgly）：全部设置文件（对话、助理、记忆、手记、供应商和密钥、MCP、语音、鲸鱼娘、播放进度）
  *   + App 自己的文件（对话记录、作品、图片、壁纸、技能、鲸鱼娘模型……）+ 手表授权 + 网页登录（Cookie、本地存储）。
  *   临时文件、缓存、日志不装（[SKIP]）。用户定的：自己换手机用，密钥照带，不做「不带密钥」的选项。
- * - 打包（.zip）：上面那个 .fgly + 浮光掠影本身的安装包，换手机先装 App 再恢复。
+ * - 打包（.zip）：上面那个 .fgly + Amor 本身的安装包，换手机先装 App 再恢复。
  * - 恢复（第 561 版起）：[stage] 把备份解到暂存目录 → [commit] 重启 → 新进程一起来（[FgApp]，任何页面、服务之前）[applyStaged] 换进去。
  *   不能边跑边换：设置已经读进内存了，当场换文件会被内存里的旧值写回去。
  */
 object Backup {
-    const val FOLDER = "浮光掠影"
+    const val FOLDER = "Amor"
     private const val LAST = "backup-last"
 
     /** 上次备份：时间（毫秒）和大小（字节）；没备份过是 null。 */
@@ -98,7 +98,7 @@ object Backup {
         if (free < need + 4_000_000) throw NoRoom(need + 4_000_000 - free)
 
         val stamp = SimpleDateFormat("MMdd-HHmm", Locale.CHINA).format(Date())
-        val name = if (pack) "浮光掠影-打包-$stamp.zip" else "浮光掠影-$stamp.fgly"
+        val name = if (pack) "Amor-打包-$stamp.zip" else "Amor-$stamp.fgly"
         val resolver = ctx.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -111,11 +111,11 @@ object Backup {
             resolver.openOutputStream(uri)!!.use { os ->
                 if (!pack) writeData(files, os, step)
                 else ZipOutputStream(os).use { z ->
-                    z.putNextEntry(ZipEntry("浮光掠影-$stamp.fgly"))
+                    z.putNextEntry(ZipEntry("Amor-$stamp.fgly"))
                     writeData(files, NoClose(z), step)
                     z.closeEntry()
                     step(2)
-                    z.putNextEntry(ZipEntry("浮光掠影-安装包.apk"))
+                    z.putNextEntry(ZipEntry("Amor-安装包.apk"))
                     apk(ctx).inputStream().use { it.copyTo(z) }
                     z.closeEntry()
                 }
@@ -154,7 +154,7 @@ object Backup {
 
     /** 暂存好的一份备份：多少个文件、多大、里面有没有对话记录。 */
     class Staged(val files: Int, val bytes: Long, val prefs: Int, val at: Long)
-    class NotBackup : Exception("这不是浮光掠影的备份")
+    class NotBackup : Exception("这不是 Amor 的备份")
 
     private fun stageDir(ctx: Context) = File(ctx.applicationInfo.dataDir, STAGE)
 

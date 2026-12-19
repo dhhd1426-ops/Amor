@@ -8,7 +8,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -31,19 +36,19 @@ import androidx.compose.ui.unit.Dp
  * 连在一起的几笔是一组，组内不停；提笔处停 [LIFT] 毫秒。每组起笔慢、行笔快、收笔慢。
  */
 internal object InkPlan {
-    /** 笔速：每毫秒走多少格（字宽 2234 格）。用户在原型里调到的速度，整个词约 1.2 秒。 */
+    /** 笔速：每毫秒走多少格（字宽 1772 格）。整个词约 1.8 秒。 */
     private const val SPEED = 4.1f
-    private const val LIFT = 75f
+    private const val LIFT = 45f
     private const val MIN_GROUP = 160f
 
     class Group(val strokes: List<Int>, val len: Float, val start: Float, val dur: Float)
 
-    val fill: Path by lazy { PathParser().parsePathString(VignetteInk.FILL).toPath() }
-    val paths: List<Path> by lazy { VignetteInk.STROKES.map { PathParser().parsePathString(it.d).toPath() } }
+    val fill: Path by lazy { PathParser().parsePathString(AmorInk.FILL).toPath() }
+    val paths: List<Path> by lazy { AmorInk.STROKES.map { PathParser().parsePathString(it.d).toPath() } }
     val lens: List<Float> by lazy { paths.map { p -> PathMeasure().apply { setPath(p, false) }.length } }
     val groups: List<Group> by lazy {
         val gs = mutableListOf<MutableList<Int>>()
-        VignetteInk.STROKES.forEachIndexed { i, s -> if (s.lift || gs.isEmpty()) gs += mutableListOf<Int>(); gs.last() += i }
+        AmorInk.STROKES.forEachIndexed { i, s -> if (s.lift || gs.isEmpty()) gs += mutableListOf<Int>(); gs.last() += i }
         var t = 0f
         gs.map { g ->
             val len = g.sumOf { lens[it].toDouble() }.toFloat()
@@ -53,8 +58,6 @@ internal object InkPlan {
             Group(g, len, st, dur)
         }
     }
-    /** i 的点那一笔（不写它，换成掉下来的变形弹跳，见 VignetteMark）。 */
-    val dot: Int by lazy { VignetteInk.STROKES.indexOfFirst { it.d.startsWith("M751 354") } }
     /** 整个词写完要多久（毫秒）。 */
     val total: Float by lazy { groups.last().let { it.start + it.dur } }
 
@@ -72,33 +75,35 @@ internal object InkPlan {
 }
 
 /**
- * 新对话正中那行杏色手写「Vignette」：打开时按笔顺一笔一笔写出来，写完就停。
- * 做法：先在离屏层画出写到这一刻的笔（沿笔画中线的粗线），再用字形轮廓 SrcIn 染色，只露出写过的那部分字。
+ * 新对话正中那行杏色手写「Amor」：打开时按笔顺一笔一笔写出来，写完就停；点一下再写一遍。
+ * 做法：先在离屏层画出写到这一刻的笔（沿笔画中线的粗线），再用字形轮廓 SrcIn 染色，只露出写过的那部分字；写完后直接画整个字形。
  * 系统关了动画（动画时长 0）时直接整个出现。
  */
 @Composable
-internal fun VignetteMark(width: Dp, color: Color, modifier: Modifier = Modifier) {
+internal fun AmorMark(width: Dp, color: Color, modifier: Modifier = Modifier) {
     val clock = remember { Animatable(0f) }
-    // 变形弹跳（第 339 版起）：i 的点不写，写完后从上方掉下一个形状，弹三下变圆、缩成那个点（ToyMotion.kt Toy.drop）
-    val fall = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(again) {
+        clock.snapTo(0f)
         clock.animateTo(InkPlan.total, tween(InkPlan.total.toInt(), easing = LinearEasing))
-        fall.animateTo(Toy.dropTotal, tween(Toy.dropTotal.toInt(), easing = LinearEasing))
     }
-    val toyPath = remember { Path() }
     val measures = remember { InkPlan.paths.map { p -> PathMeasure().apply { setPath(p, false) } } }
     val paint = remember { Paint() }
     val clip = remember { Paint().apply { blendMode = BlendMode.SrcIn } }
     Canvas(
-        modifier.width(width).aspectRatio(VignetteInk.W / VignetteInk.H)
-            .semantics { contentDescription = "Vignette" },
+        modifier.width(width).aspectRatio(AmorInk.W / AmorInk.H)
+            .semantics { contentDescription = "Amor" }
+            .pointerInput(Unit) { detectTapGestures { again++ } },
     ) {
+        val k = size.width / AmorInk.W
+        if (clock.value >= InkPlan.total) {
+            scale(k, k, pivot = Offset.Zero) { drawPath(InkPlan.fill, color) }
+            return@Canvas
+        }
         val done = InkPlan.done(clock.value)
-        val k = size.width / VignetteInk.W
         drawContext.canvas.saveLayer(Rect(Offset.Zero, size), paint)
         scale(k, k, pivot = Offset.Zero) {
-            VignetteInk.STROKES.forEachIndexed { i, s ->
-                if (i == InkPlan.dot) return@forEachIndexed
+            AmorInk.STROKES.forEachIndexed { i, s ->
                 val u = done[i]
                 if (u <= 0f) return@forEachIndexed
                 val path = if (u >= InkPlan.lens[i]) InkPlan.paths[i] else {
@@ -112,7 +117,5 @@ internal fun VignetteMark(width: Dp, color: Color, modifier: Modifier = Modifier
         scale(k, k, pivot = Offset.Zero) { drawPath(InkPlan.fill, color) }
         drawContext.canvas.restore()
         drawContext.canvas.restore()
-        // 字形里 i 的点在 (742..798, 340..395) 格，中心 (770, 367.5)、半径 28 格；形状画在字外面（往上掉），不裁
-        if (clock.value >= InkPlan.total) with(Toy) { drop(toyPath, fall.value, 770f * k, 367.5f * k, 28f * k, density, color) }
     }
 }

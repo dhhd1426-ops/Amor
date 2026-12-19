@@ -66,7 +66,7 @@ object ClockTools {
             "闹钟你只看得到下一个要响的那个，看不到全部；他要关哪个，用 $OFF 按几点或闹钟上的字关掉。" +
             "系统时钟只认几点、不认哪天：只响一次的闹钟总在最近一次的那个点响。定之前先照现在的时间算清他要的是哪天，写进 date；不是最近那次的话定不了，照工具结果如实说。" +
             "说到具体时间就照他当地的时间算，「明早」「周三下午」这种换成具体日期再用。改、删日程只在他明说时做，删之前没把握是哪件就先问。" +
-            "每次聊天里都会落一张卡，时间地点卡上都有，回复里不用再一条条念，说一两句要紧的就好。权限没给就如实说，告诉他在设置里给 Vignette 打开日历权限。"
+            "每次聊天里都会落一张卡，时间地点卡上都有，回复里不用再一条条念，说一两句要紧的就好。权限没给就如实说，告诉他在设置里给 Amor 打开日历权限。"
 
     private val zone get() = ZoneId.systemDefault()
     private val WEEK = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -92,7 +92,7 @@ object ClockTools {
             else -> {
                 val write = n != LIST
                 val perms = if (write) arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR) else arrayOf(Manifest.permission.READ_CALENDAR)
-                if (!Perms.need(ctx, *perms)) return ToolOut("他没给日历权限（或这会儿 App 不在前台问不了）。如实说，告诉他在 设置 → 应用 → Vignette → 权限 里打开日历。")
+                if (!Perms.need(ctx, *perms)) return ToolOut("他没给日历权限（或这会儿 App 不在前台问不了）。如实说，告诉他在 设置 → 应用 → Amor → 权限 里打开日历。")
                 when (n) { LIST -> list(ctx, a, onCard); ADD -> add(ctx, a, pid, onCard); EDIT -> edit(ctx, a, onCard); else -> delete(ctx, a, onCard) }
             }
         }

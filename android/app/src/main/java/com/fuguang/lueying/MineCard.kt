@@ -244,7 +244,7 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
     }
     MineGroup(6, t) {
         Column(Modifier.spot("backup")) { BackupRow(0, 1f, flat = true) }
-        MineRow(0, 1f, "关于 Vignette", "", { onGo("about") }, glyph = { SvgIcon(Icons.spark, ico, 21.dp, stroke = 1.2f) }, flat = true) {}
+        MineRow(0, 1f, "关于 Amor", "", { onGo("about") }, glyph = { SvgIcon(Icons.spark, ico, 21.dp, stroke = 1.2f) }, flat = true) {}
     }
 }
 
@@ -252,7 +252,7 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
 @Composable
 private fun AboutPage(onBack: () -> Unit) {
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
-        CardPageHead("关于 Vignette", onBack = onBack)
+        CardPageHead("关于 Amor", onBack = onBack)
         Txt("那些日子像掠过水面的影子，来不及看清，就已远去，只留下淡淡的怅惘。", Page.ink.copy(alpha = .86f), 13.5.sp, Modifier.padding(horizontal = 8.dp), lineHeight = 26.sp)
         Spacer(Modifier.height(16.dp))
         Txt("背景作品：WLOP-Sky2-海琴烟。作品版权归原作者所有。", Page.muted, 12.5.sp, Modifier.padding(horizontal = 8.dp), lineHeight = 24.sp)

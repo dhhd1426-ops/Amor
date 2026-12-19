@@ -90,7 +90,7 @@ object VideoStore {
     /** 存到相册。同一条正在存就等那一次，不重开。返回一句结果（给她回话用）。 */
     fun save(c: Clip, act: Activity?, pick: Int = c.pick): Deferred<String> {
         saving[c.link]?.takeIf { it.isActive }?.let { return it }
-        if (c.save == 2 && pick == c.pick) return scope.async { "之前存过了，在相册的浮光掠影里，卡上能点开" }
+        if (c.save == 2 && pick == c.pick) return scope.async { "之前存过了，在相册的 Amor 里，卡上能点开" }
         c.pick = pick; c.save = 1; c.frac = 0f; c.saveWhy = ""
         return scope.async {
             try {
@@ -102,7 +102,7 @@ object VideoStore {
                     else -> c.out = saveVideo(c, act, audio = pick == 1)
                 }
                 c.save = 2; c.doneTick++; persist()
-                "存好了，在相册的浮光掠影里，卡上点「打开」就能看"
+                "存好了，在相册的 Amor 里，卡上点「打开」就能看"
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { c.save = 3; c.saveWhy = e.message?.take(40) ?: "没下成"; "没成：${c.saveWhy}" }
         }.also { saving[c.link] = it }
@@ -158,7 +158,7 @@ object VideoStore {
         val cv = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, title.replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(40) + "-$tail.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/浮光掠影")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Amor")
         }
         val uri = app.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: error("相册存不进去")
         app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }

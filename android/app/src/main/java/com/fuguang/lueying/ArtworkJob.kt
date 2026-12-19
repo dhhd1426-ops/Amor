@@ -172,7 +172,7 @@ internal object ArtworkJob {
         val prior = revisions.joinToString("、").ifEmpty { "无" }
         val input = request?.copy(text = "${request.text}\n\n$brief\n\n可继续的已保存稿件：$prior")
             ?: ChatMsg("user", "$brief\n\n可继续的已保存稿件：$prior")
-        val instructions = "你在 Vignette 里绘制静态艺术作品。先决定构图和绘法，用 $WRITE 保存 SVG，" +
+        val instructions = "你在 Amor 里绘制静态艺术作品。先决定构图和绘法，用 $WRITE 保存 SVG，" +
             "用 $RENDER 检查实际画面。必要时修改源码、再渲染。选出最好的一版后必须调用 $PRESENT。" +
             "用户的原话和参考图优先。不要把源码贴进正文。全部画面要在 viewBox 内，不使用脚本、远程资源或 HTML。" +
             if (quick) "本次快速模式，完成一次渲染即可交付。" else "本次精修模式。对照用户要求看图，判断是否需要返工。检查通过就交付；预算内仍有实质问题就修正并重新查看。"

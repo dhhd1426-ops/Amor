@@ -22,7 +22,7 @@ object VideoParse {
         ),
         ToolSpec(
             SAVE,
-            "把一条抖音存到对方手机相册（浮光掠影文件夹），存完才返回。pick：video 视频（图集是全部原图）、audio 只要声音、cover 封面。",
+            "把一条抖音存到对方手机相册（Amor 文件夹），存完才返回。pick：video 视频（图集是全部原图）、audio 只要声音、cover 封面。",
             JSONObject().put("type", "object").put(
                 "properties", JSONObject()
                     .put("text", JSONObject().put("type", "string").put("description", "抖音的分享文字或链接"))
@@ -34,7 +34,7 @@ object VideoParse {
     /** 她读到的那段：只用「你…」。 */
     fun system(call: String): String =
         "你手边有解析视频的本事。$call 发来抖音的分享文字或链接，用 $TOOL 解析，拿到完整文案、作者、时长；解析完聊天里会有一张卡，封面、标题、作者都在卡上，回复里不用再把标题作者时长文案逻一遍。抖音链接不用 ${Materials.OPEN}。" +
-            "$call 让你存、让你把视频发他、只要声音，就用 $SAVE 存到相册，存完再回话：说存在相册的浮光掠影里、卡上能点开。他也可以自己点卡上的「存到相册」。" +
+            "$call 让你存、让你把视频发他、只要声音，就用 $SAVE 存到相册，存完再回话：说存在相册的 Amor 里、卡上能点开。他也可以自己点卡上的「存到相册」。" +
             "$call 只发了一条链接没说要干什么，那就是让你看看这是什么：说两句这条讲什么，问一句要不要存。不要自己决定去做作品、找素材。" +
             "视频的画面和里面说的话你看不到，只有文案里写的才算数，别猜视频里讲了什么；封面和原图可以用 ${Materials.LOOK} 看一眼（地址在 materials 里）。" +
             "一条链接只解析一次；$call 说「没有」「重新发」，先看工具结果里的 ui，照实说卡在哪、存没存、存在哪，不要再解析一遍。"
@@ -60,7 +60,7 @@ object VideoParse {
     }
 
     fun ui(c: Clip): String = when (c.save) {
-        2 -> "已经存在相册的浮光掠影里，卡上点「打开」能看"
+        2 -> "已经存在相册的 Amor 里，卡上点「打开」能看"
         1 -> "卡上正在存，${(c.frac * 100).toInt()}%"
         3 -> "卡上显示没存成：${c.saveWhy}"
         else -> "卡片在聊天里，还没存"

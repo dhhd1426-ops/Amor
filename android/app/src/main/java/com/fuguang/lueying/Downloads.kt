@@ -285,7 +285,7 @@ object Downloads {
         }
     }
 
-    /** 放到最后的地方：存到相册（Movies/浮光掠影 或 Music/浮光掠影），或者留在 App 里。 */
+    /** 放到最后的地方：存到相册（Movies/Amor 或 Music/Amor），或者留在 App 里。 */
     private fun place(d: Dl, f: File, named: String? = null): String {
         val ext = named?.let { Torrent.ext(it) } ?: f.extension
         val name = (named?.substringBeforeLast('.') ?: d.title).replace(Regex("[\\\\/:*?\"<>|\\n]"), "_").take(80) + "." + ext
@@ -294,7 +294,7 @@ object Downloads {
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, if (named != null) Torrent.mime(named) else if (audio) "audio/mp4" else if (ext == "ts") "video/mp2t" else "video/mp4")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/浮光掠影")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/Amor")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val col = if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -317,7 +317,7 @@ object Downloads {
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, named?.let { Torrent.mime(it) } ?: d.media.mime.ifBlank { "application/octet-stream" })
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/浮光掠影")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Amor")
             }
             val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)!!
             app.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o, 1 shl 16) } }

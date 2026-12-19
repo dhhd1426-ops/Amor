@@ -119,7 +119,7 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/fuguang-lueying-${{ env.BUILD_NO }}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/amor-${{ env.BUILD_NO }}.apk"
 
       # 安装包已经发到 Releases；这份副本只是方便在 Actions 页面下载。存储额度满了也不要挡住发版
       - uses: actions/upload-artifact@v4
@@ -135,7 +135,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: app-build-${{ env.BUILD_NO }}
-          name: 浮光掠影 App 第 ${{ env.BUILD_NO }} 版
+          name: Amor 第 ${{ env.BUILD_NO }} 版
           body: 手机上直接下载下面的 APK 安装。每次更新都用同一个签名，可以直接覆盖安装。
           prerelease: true
           files: out/*.apk

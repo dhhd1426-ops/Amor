@@ -215,7 +215,7 @@ object SentFiles {
         }
     }
 
-    /** 存到手机：下载 / Vignette。返回提示的话。 */
+    /** 存到手机：下载 / Amor。返回提示的话。 */
     suspend fun save(ctx: Context, ref: String): String = withContext(Dispatchers.IO) {
         runCatching {
             val src = file(ref)!!
@@ -223,7 +223,7 @@ object SentFiles {
             val v = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name(ref))
                 put(MediaStore.Downloads.MIME_TYPE, mime(fmt(ref)))
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Vignette")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Amor")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val u = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: error("下载文件夹打不开")
@@ -231,7 +231,7 @@ object SentFiles {
                 r.openOutputStream(u)!!.use { os -> src.inputStream().use { it.copyTo(os) } }
                 r.update(u, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             } catch (e: Throwable) { r.delete(u, null, null); throw e }
-            "已存到「下载 / Vignette」"
+            "已存到「下载 / Amor」"
         }.getOrElse { e -> "没存上：" + (e.message ?: e.javaClass.simpleName).take(30) }
     }
 }
