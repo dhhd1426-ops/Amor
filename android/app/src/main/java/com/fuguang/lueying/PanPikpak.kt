@@ -28,6 +28,7 @@ import kotlin.coroutines.resume
  * 打开、列目录不用登录；下载要登录：分享页对大文件只放出一截、对压缩包不给地址，所以一律转存进他自己的盘，
  * 拿那一份的地址来下。地址跟着那一份走，所以整批下完（或放弃）才把它扔进回收站（[cleanup]）。
  * 登录读的是内置浏览器里 mypikpak.com 的 localStorage「credentials_…」，不碰密码。
+ * 磁力也走这里（[cloud]）：交给 PikPak 在云端存进他的盘，存好了列出来直接下，不靠手机连 DHT。
  * 接口写法对照 OpenList drivers/pikpak、pikpak_share 和 TeamBreakerr/gopeed-extension-pikpak（转存那一段）。
  * 域名用 .com 不用 .net：有的分流名单把 .net 当成国内域名直连。
  */
@@ -239,6 +240,7 @@ object PanPikpak : PanApi {
 
     override suspend fun open(s: PanShare): PanRoot {
         probe()
+        if (s.state["magnet"] != null) return cloud(s)
         s.state.remove("pass")
         val info = call("GET", "share", "share_id" to s.id, "pass_code" to s.code, "thumbnail_size" to "SIZE_LARGE", "limit" to 100)
         check(info, s)
@@ -248,6 +250,7 @@ object PanPikpak : PanApi {
     }
 
     override suspend fun list(s: PanShare, dir: PanFile): List<PanFile> {
+        if (s.state["magnet"] != null) return mine(dir)
         val out = ArrayList<PanFile>()
         // 转存时要报文件在分享里的上级文件夹
         val up = listOf(dir.extra["up"].orEmpty(), dir.id).filter { it.isNotEmpty() }.joinToString(",")
@@ -271,11 +274,12 @@ object PanPikpak : PanApi {
     override suspend fun direct(s: PanShare, f: PanFile): Direct {
         if (tok == null && !probe()) throw noLogin("没有登录")
         val t0 = System.currentTimeMillis()
-        val own = restore(s, f)
+        val magnet = s.state["magnet"] != null
+        val own = if (magnet) f.id else restore(s, f)
         // 刚转存好的那一份偶尔要等一下才有地址
         repeat(5) { i ->
             val j = call("GET", "files/$own", "_magic" to "2021", "usage" to "FETCH", "thumbnail_size" to "SIZE_LARGE")
-            if (i == 0) {
+            if (i == 0 && !magnet) {
                 // 只清理这次新存进去的；建立时间更早的是他盘里本来就有的，不能动
                 val born = runCatching { OffsetDateTime.parse(j.optString("created_time")).toInstant().toEpochMilli() }.getOrNull()
                 if (born != null && born > t0 - 600_000) s.state["tmp"] = listOf(s.state["tmp"].orEmpty(), own).filter { it.isNotEmpty() }.joinToString(",")
@@ -286,6 +290,76 @@ object PanPikpak : PanApi {
             delay(1000)
         }
         throw PanError(PanError.Kind.OTHER, "PikPak 没给下载地址，过会儿再试", "PIKPAK · 没有地址")
+    }
+
+    // ———— 磁力：交给 PikPak 在云端存 ————
+
+    /** 云端存到百分之几了（磁力弹层那行小字看它）。 */
+    var cloudStep by mutableStateOf("")
+        private set
+
+    /**
+     * 把磁力交给 PikPak 存进他的盘，存好了回里面的文件。任务号记在 s.state 里：没存完就超时的，再打开接着等，不重复建。
+     * 存下来的留在他盘里，不清。接口照 OpenList drivers/pikpak 的 OfflineDownload / OfflineList。
+     */
+    private suspend fun cloud(s: PanShare): PanRoot {
+        if (tok == null) throw noLogin("没有登录")
+        cloudStep = ""
+        var task = s.state["task"].orEmpty()
+        var file = s.state["file"].orEmpty()
+        if (task.isEmpty()) {
+            val b = JSONObject().put("kind", "drive#file").put("upload_type", "UPLOAD_TYPE_URL").put("url", JSONObject().put("url", s.link)).put("folder_type", "DOWNLOAD")
+            Torrent.nameOf(s.link).takeIf { it.isNotEmpty() }?.let { b.put("name", it) }
+            val t = call("POST", "files", body = b).optJSONObject("task") ?: throw PanError(PanError.Kind.OTHER, "PikPak 没接下这条磁力", "PIKPAK · 没有任务")
+            task = t.optString("id"); file = t.optString("file_id")
+            s.state["task"] = task; s.state["file"] = file
+        }
+        var done = false
+        for (i in 0 until 45) {
+            val a = call("GET", "tasks", "type" to "offline", "thumbnail_size" to "SIZE_SMALL", "limit" to 100,
+                "filters" to """{"phase":{"in":"PHASE_TYPE_RUNNING,PHASE_TYPE_ERROR,PHASE_TYPE_COMPLETE,PHASE_TYPE_PENDING"}}""").optJSONArray("tasks") ?: JSONArray()
+            var m: JSONObject? = null
+            for (k in 0 until a.length()) { val o = a.optJSONObject(k) ?: continue; if (o.optString("id") == task) { m = o; break } }
+            if (m != null) {
+                m.optString("file_id").takeIf { it.isNotEmpty() }?.let { file = it; s.state["file"] = it }
+                when (m.optString("phase")) {
+                    "PHASE_TYPE_COMPLETE" -> done = true
+                    "PHASE_TYPE_ERROR" -> {
+                        s.state.remove("task"); s.state.remove("file")
+                        throw PanError(PanError.Kind.OTHER, "PikPak 没存下来：${m.optString("message").ifEmpty { "没说原因" }.take(60)}", "PIKPAK · 云端任务出错")
+                    }
+                    else -> cloudStep = m.optInt("progress").takeIf { it > 0 }?.let { "$it%" }.orEmpty()
+                }
+            } else if (file.isNotEmpty()) done = true   // 任务清单里没有它了：当作存好了，下面去看那一份在不在
+            if (done) break
+            delay(2000)
+        }
+        cloudStep = ""
+        if (!done || file.isEmpty()) throw PanError(PanError.Kind.OTHER, "PikPak 还在云端存，过一会儿再试一次", "PIKPAK · 云端还没存完")
+        val f = try { call("GET", "files/$file", "_magic" to "2021", "usage" to "FETCH", "thumbnail_size" to "SIZE_LARGE") }
+            catch (e: PanError) { if (e.kind == PanError.Kind.GONE) { s.state.remove("task"); s.state.remove("file") }; throw e }
+        val name = f.optString("name")
+        val files = if (f.optString("kind") == "drive#folder") mine(PanFile(file, name, 0, true, path = ""))
+            else listOf(PanFile(file, name, f.optString("size").toLongOrNull() ?: -1, false))
+        return PanRoot(name.ifEmpty { Torrent.nameOf(s.link) }, files)
+    }
+
+    /** 列他自己盘里的一个文件夹。 */
+    private suspend fun mine(dir: PanFile): List<PanFile> {
+        val out = ArrayList<PanFile>()
+        var page = ""
+        do {
+            val j = call("GET", "files", "parent_id" to dir.id, "thumbnail_size" to "SIZE_LARGE", "with_audit" to "true", "limit" to 100, "page_token" to page, "filters" to FILTER)
+            val a = j.optJSONArray("files") ?: JSONArray()
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                val name = o.optString("name")
+                out += PanFile(o.optString("id"), name, o.optString("size").toLongOrNull() ?: -1, o.optString("kind") == "drive#folder",
+                    path = if (dir.path.isEmpty()) name else "${dir.path}/$name")
+            }
+            page = j.optString("next_page_token")
+        } while (page.isNotEmpty() && out.size < 5000)
+        return out
     }
 
     /** 转存一个文件，回它在他盘里的编号。 */

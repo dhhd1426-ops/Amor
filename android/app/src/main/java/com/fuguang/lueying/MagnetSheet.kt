@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -88,8 +89,11 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
     var gallery by remember { mutableStateOf(true) }
     var wifi by remember { mutableStateOf(false) }
     val already = remember(a) { Downloads.list.firstOrNull { it.media.kind == "magnet" && it.media.url == a.key } }
-    LaunchedEffect(a, tries) {
-        if (already != null) return@LaunchedEffect
+    // 磁力先交给 PikPak 在云端存（原型 TpC69544JojPwooj4UeVJ4）；种子文件、已经在下的、点了「用手机找种子」的走手机自己找
+    var dht by remember(a) { mutableStateOf(a.file || already != null) }
+    val cloud = if (dht) null else remember(a) { PanStore.magnet(a.key) }
+    LaunchedEffect(a, tries, dht) {
+        if (already != null || !dht) return@LaunchedEffect
         failed = false; secs = 0
         val job = launch { while (true) { delay(1000); secs++ } }
         val m = if (a.file) Torrent.fetchFile(a.key, a.page) else Torrent.fetch(a.key, File(ctx.cacheDir, "magnet"))
@@ -111,8 +115,9 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
                 Box(Modifier.size(34.dp).background(Warm.copy(alpha = .12f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { SvgIcon(magnetIc, Warm, 17.dp, stroke = 1.7f) }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Txt(m?.name ?: Torrent.nameOf(a.key).ifBlank { if (a.file) "种子文件" else "磁力链接" }, Page.ink, 15.sp, family = Serif, maxLines = 2)
+                    Txt(m?.name ?: cloud?.title?.ifBlank { null } ?: Torrent.nameOf(a.key).ifBlank { if (a.file) "种子文件" else "磁力链接" }, Page.ink, 15.sp, family = Serif, maxLines = 2)
                     val sub = when {
+                        cloud != null -> when (cloud.stage) { 0 -> listOf("PikPak 正在云端保存", PanPikpak.cloudStep).filter { it.isNotEmpty() }.joinToString(" · "); 1 -> "PikPak"; else -> "磁力" }
                         already != null -> "已经在下载里了"
                         m != null -> "${m.items.size} 个文件 · 共 ${mb(m.items.sumOf { it.size })}"
                         failed -> "没找到"
@@ -123,7 +128,8 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
             }
             Spacer(Modifier.size(12.dp))
             val phase = when { already != null -> 3; m != null -> 2; failed -> 1; else -> 0 }
-            AnimatedContent(phase, transitionSpec = { fadeIn(tween(240, 80)) togetherWith fadeOut(tween(140)) }, label = "phase") { ph ->
+            if (cloud != null) CloudBody(cloud) { dht = true }
+            else AnimatedContent(phase, transitionSpec = { fadeIn(tween(240, 80)) togetherWith fadeOut(tween(140)) }, label = "phase") { ph ->
                 when (ph) {
                     0 -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -143,7 +149,7 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
                 }
             }
             // 网页上本来就有在线视频：直接下在线那份，一般比磁力快得多（不靠有没有人做种）
-            if (online > 0 && already == null) PressSurface({ Magnet.ask = null; onOnline() }, Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(14.dp),
+            if (online > 0 && already == null && cloud?.stage != 1) PressSurface({ Magnet.ask = null; onOnline() }, Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(14.dp),
                 fill = veil(.05f), pressScale = .98f, label = "下在线视频") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     SvgIcon(playIc, Warm, 14.dp, stroke = 2f); Spacer(Modifier.width(10.dp))
@@ -176,6 +182,24 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
                     BtnLabel(if (none) "先选一个文件" else "下载 · " + mb(size), ink) { if (!none) SvgIcon(down, ink, 16.dp, stroke = 2f) }
                 }
             }
+        }
+    }
+}
+
+/** 交给 PikPak 的那一份：没登录是一颗「登录并保存」；登过就是云端保存 → 文件清单 → 下载（和网盘分享同一块 [PanPane]）。 */
+@Composable
+private fun CloudBody(it: PanItem, onDht: () -> Unit) {
+    val act = LocalContext.current.activity()
+    LaunchedEffect(Downloads.open) { if (Downloads.open) Magnet.ask = null }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (it.stage == 2 && it.err?.kind == PanError.Kind.LOGIN) Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Spacer(Modifier.weight(1f))
+            PressSurface({ PanStore.login(it, act) }, Modifier.width(156.dp).height(40.dp), RoundedCornerShape(20.dp), fill = Warm, pressedFill = Warm.copy(alpha = .85f), pressScale = .97f, label = "登录并保存") {
+                Txt("登录并保存", Skin.onAccent, 14.sp, Modifier.align(Alignment.Center), weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            }
+        } else PanPane(it, head = false) { Magnet.ask = null }
+        if (it.stage == 2) PressSurface(onDht, Modifier.padding(top = 6.dp).height(44.dp), RoundedCornerShape(12.dp), fill = Color.Transparent, pressedFill = veil(.06f), label = "用手机找种子") {
+            Txt("用手机找种子", Page.muted, 12.sp, Modifier.padding(horizontal = 14.dp))
         }
     }
 }

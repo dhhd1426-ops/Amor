@@ -72,6 +72,19 @@ object PanStore {
     fun item(link: String?): PanItem? = link?.let { items[it] }
     fun has(link: String) = items.containsKey(link)
 
+    /** 内置浏览器里点到的磁力：交给 PikPak 云端存（PanPikpak.cloud）。登过就马上开始存，没登过停在「要登录」。 */
+    fun magnet(uri: String): PanItem {
+        val key = uri.trim()
+        val it = items.getOrPut(key) {
+            val s = PanShare(key, Disk.PIKPAK, Regex("btih:([A-Za-z0-9]+)").find(key)?.groupValues?.get(1).orEmpty(), "")
+            s.state["magnet"] = "1"
+            PanItem(s).also { i -> i.title = Torrent.nameOf(key) }
+        }
+        if (it.save == 2) it.save = 0
+        if (it.stage != 1 && opening[key]?.isActive != true) open(it)
+        return it
+    }
+
     /** 文字里有网盘分享就收下（第一次见就去打开），返回那一个；没有返回 null。 */
     fun offer(text: String): PanItem? {
         val s = Pan.link(text) ?: return null
@@ -177,16 +190,20 @@ object PanStore {
         val u = d.loginUrl ?: return
         val old = loginCookie(d)
         // 从网页上升起的清单里来的：登好了（或者返回）关掉登录那张标签页，回到原来那页，清单再升起来
-        val from = if (PanWeb.link == it.link && InBrowser.url != null) InBrowser.tab()?.id else null
+        val ask = Magnet.ask?.takeIf { a -> a.key == it.link }
+        val from = if ((PanWeb.link == it.link || ask != null) && InBrowser.url != null) InBrowser.tab()?.id else null
         val inCard = InBrowser.card
+        // 回来时把刚才那张弹层再升起来：磁力的是磁力弹层，分享的是文件清单
+        val reshow = { if (ask != null) Magnet.ask = ask else PanWeb.link = it.link }
         it.waitingLogin = true; PanWeb.link = null
+        if (ask != null) Magnet.ask = null
         scope.launch {
             // 官网那边其实还登着，就不用再开登录页
             val already = d == Disk.PIKPAK && PanPikpak.probe()
             var tab: Int? = null
             if (!already) {
                 InBrowser.open(u); tab = InBrowser.tab()?.id
-                if (from != null) { loginTab = tab; leave = { InBrowser.backTo(from, tab, inCard); PanWeb.link = it.link } }
+                if (from != null) { loginTab = tab; leave = { InBrowser.backTo(from, tab, inCard); reshow() } }
             }
             var ok = already
             var n = 0
@@ -203,7 +220,7 @@ object PanStore {
             if (loginTab == tab) { loginTab = null; leave = null }
             it.waitingLogin = false
             if (ok && !already) { delay(600); if (from != null) back?.invoke() else InBrowser.close() }
-            else if (already && from != null) PanWeb.link = it.link
+            else if (already && from != null) reshow()
             if (it.stage == 2 && (ok || it.err?.kind == PanError.Kind.LOGIN)) open(it)
             else if (ok && go && it.stage == 1) { delay(460); download(it, act) }
         }
