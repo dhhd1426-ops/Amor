@@ -154,10 +154,13 @@ object PanStore {
             Disk.BAIDU -> "BDUSS" in c
             Disk.P115 -> "UID=" in c
             Disk.QUARK, Disk.UC -> "__pus" in c || "__puus" in c
+            Disk.PIKPAK -> PanPikpak.logged
             else -> true
         }
     }
     fun needLogin(it: PanItem) = it.share.disk.login == 2 && !loggedIn(it.share.disk)
+    /** 主按钮该先带他去登录：没登过，或者上一次就是因为登录过期没下成。 */
+    fun mustLogin(it: PanItem) = needLogin(it) || (it.save == 3 && it.why?.kind == PanError.Kind.LOGIN)
 
     /** 这家登录 Cookie 那几项（和 [loggedIn] 认的是同一批），连值一起、排好序；没有是空。 */
     private fun loginCookie(d: Disk): String {
@@ -169,23 +172,50 @@ object PanStore {
      * 去内置浏览器登录；登好了自己关掉浏览器回来。
      * 登好了 = 登录 Cookie 和进登录页那一刻不一样了。只看「Cookie 在不在」不行：过期的旧 Cookie 还留着，登录页一开就被当成登好了关掉，重登不了。
      */
-    fun login(it: PanItem) {
-        val u = it.share.disk.loginUrl ?: return
-        val old = loginCookie(it.share.disk)
-        it.waitingLogin = true; InBrowser.open(u)
+    fun login(it: PanItem, act: Activity? = null, go: Boolean = false) {
+        val d = it.share.disk
+        val u = d.loginUrl ?: return
+        val old = loginCookie(d)
+        // 从网页上升起的清单里来的：登好了（或者返回）关掉登录那张标签页，回到原来那页，清单再升起来
+        val from = if (PanWeb.link == it.link && InBrowser.url != null) InBrowser.tab()?.id else null
+        val inCard = InBrowser.card
+        it.waitingLogin = true; PanWeb.link = null
         scope.launch {
-            repeat(600) { _ ->
+            // 官网那边其实还登着，就不用再开登录页
+            val already = d == Disk.PIKPAK && PanPikpak.probe()
+            var tab: Int? = null
+            if (!already) {
+                InBrowser.open(u); tab = InBrowser.tab()?.id
+                if (from != null) { loginTab = tab; leave = { InBrowser.backTo(from, tab, inCard); PanWeb.link = it.link } }
+            }
+            var ok = already
+            var n = 0
+            while (!ok && n++ < 600) {
                 delay(1000)
-                if (InBrowser.url == null) { it.waitingLogin = false; if (it.stage == 2 && it.err?.kind == PanError.Kind.LOGIN) open(it); return@launch }
-                if (it.share.disk.login == 2 && loggedIn(it.share.disk) && loginCookie(it.share.disk) != old && it.share.disk in setOf(Disk.BAIDU, Disk.P115, Disk.QUARK, Disk.UC)) {
-                    delay(600); InBrowser.close(); it.waitingLogin = false
-                    if (it.stage == 2) open(it)
-                    return@launch
+                if (InBrowser.url == null || InBrowser.tabs.none { t -> t.id == tab }) break
+                ok = when (d) {
+                    Disk.PIKPAK -> PanPikpak.probe(WebPool.live(tab) ?: continue)
+                    Disk.BAIDU, Disk.P115, Disk.QUARK, Disk.UC -> loggedIn(d) && loginCookie(d) != old
+                    else -> false
                 }
             }
+            val back = leave.takeIf { from != null && loginTab == tab }
+            if (loginTab == tab) { loginTab = null; leave = null }
             it.waitingLogin = false
+            if (ok && !already) { delay(600); if (from != null) back?.invoke() else InBrowser.close() }
+            else if (already && from != null) PanWeb.link = it.link
+            if (it.stage == 2 && (ok || it.err?.kind == PanError.Kind.LOGIN)) open(it)
+            else if (ok && go && it.stage == 1) { delay(460); download(it, act) }
         }
     }
+
+    /** 从网页清单里去登录时开的那张标签页，和离开它要做的事。 */
+    var loginTab by mutableStateOf<Int?>(null)
+        private set
+    private var leave: (() -> Unit)? = null
+    fun atLogin() = loginTab != null && InBrowser.tab()?.id == loginTab
+    /** 在登录页按返回：退回原来那页和清单。 */
+    fun leaveLogin(): Boolean { if (!atLogin()) return false; val l = leave ?: return false; loginTab = null; leave = null; l(); return true }
 
     /** 开始下选中的；她调工具时等这个 Job（最多 90 秒）。 */
     fun download(it: PanItem, act: Activity?): Job {

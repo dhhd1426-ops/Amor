@@ -13,9 +13,9 @@ import java.net.URLEncoder
  *
  * 三种「怎么下」：
  * - 直接下：分享页给得出下载地址（蓝奏、123、移动、百度、115）。
- * - 借道（[Disk.borrow]）：官方不给分享页直接下载（夸克、UC、阿里）。先存进他网盘里的「浮光临时」，
+ * - 借道（[Disk.borrow]）：官方不给分享页直接下载（夸克、UC、阿里、PikPak）。先存进他网盘里的「浮光临时」，
  *   拿到下载地址就删掉那份；地址删了以后照样能下完（各家都是先签好的地址）。
- * 登录都靠内置浏览器：他在那里登一次，这里读 WebView 的 Cookie（阿里读 localStorage，见 PanAli）。
+ * 登录都靠内置浏览器：他在那里登一次，这里读 WebView 的 Cookie（阿里、PikPak 读 localStorage，见 PanAli、PanPikpak）。
  */
 enum class Disk(
     val label: String, val glyph: String, val color: Long,
@@ -34,7 +34,8 @@ enum class Disk(
     ALI("阿里云盘", "阿", 0xFFF08A7E, "https://www.alipan.com/drive", "https://www.alipan.com", 2, borrow = true),
     P123("123 云盘", "123", 0xFF8FB5E8, "https://www.123pan.com/", "https://www.123pan.com", 1),
     LANZOU("蓝奏云", "蓝", 0xFF8FCFD0, null, "https://www.lanzoui.com", 0),
-    P139("移动云盘", "移", 0xFF9CC59A, null, "https://yun.139.com", 0);
+    P139("移动云盘", "移", 0xFF9CC59A, null, "https://yun.139.com", 0),
+    PIKPAK("PikPak", "P", 0xFF8FA8F0, "https://mypikpak.com/drive/login", "https://mypikpak.com", 2, borrow = true);
 
     val api: PanApi get() = when (this) {
         BAIDU -> PanBaidu
@@ -44,6 +45,7 @@ enum class Disk(
         P123 -> Pan123
         LANZOU -> PanLanzou
         P139 -> Pan139
+        PIKPAK -> PanPikpak
     }
 }
 
@@ -116,6 +118,7 @@ object Pan {
             Regex("""(123pan|123865|123684|123912|123592|123\d{3})\.(com|cn)/s/""").containsMatchIn(u) -> after("""/s/([\w-]+)""")?.let { Disk.P123 to it }
             Regex("""lanzou\w?\.com/|lanzn\.com/|ilanzou\.com/""").containsMatchIn(u) -> after("""\.com/(?:tp/)?([\w]+)""")?.let { Disk.LANZOU to it }
             "caiyun.139.com" in u || "yun.139.com" in u -> (after("""/(?:m/i|w/i|i)\?(\w+)""") ?: after("""linkID=(\w+)"""))?.let { Disk.P139 to it }
+            Regex("""mypikpak\.(com|net)/s/""").containsMatchIn(u) -> after("""/s/([\w-]+)""")?.let { Disk.PIKPAK to it }
             else -> null
         }
     }

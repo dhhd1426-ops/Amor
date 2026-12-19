@@ -15,7 +15,7 @@ object PanTools {
     val specs = listOf(
         ToolSpec(
             OPEN,
-            "打开一个网盘分享链接（百度、115、夸克、UC、阿里、123、蓝奏、移动云盘），看里面有哪些文件夹和文件、多大。聊天里会落一张卡片，他能在卡上自己勾、自己下。",
+            "打开一个网盘分享链接（百度、115、夸克、UC、阿里、123、蓝奏、移动云盘、PikPak），看里面有哪些文件夹和文件、多大。聊天里会落一张卡片，他能在卡上自己勾、自己下。",
             JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("text", JSONObject().put("type", "string").put("description", "分享链接，连同提取码那段文字原样贴进来"))
                 .put("folder", JSONObject().put("type", "string").put("description", "要往里看的文件夹路径，如「第一章」；不写就是最外层")),
@@ -36,7 +36,7 @@ object PanTools {
     fun system(call: String): String =
         "你能打开网盘分享链接，直接把里面的东西下到${call}手机上，不用他先存进自己的网盘。$call 发来网盘链接，用 $OPEN 看里面有什么，聊天里会落一张卡，文件列在卡上，你不用在回复里一个个念，挑要紧的说两句就行。" +
             "他说要哪些、或者说「都下了」，用 $GET 下；他也可以自己在卡上勾、点下载。没说要干什么，就告诉他里面大概是什么、问要不要下。" +
-            "结果里 need_login 为真，说一句要先在卡上点「去登录」登一次那家网盘；borrow 为真的几家会先临时放进他网盘里的「浮光临时」再删掉，提一句就好。" +
+            "结果里 need_login 为真，说一句要先在卡上点「登录并下载」登一次那家网盘；borrow 为真的几家会先临时存进他自己的网盘再删掉，提一句就好。" +
             "打不开时照结果里的原因说，提取码不对就问他要提取码。说现在卡上什么样，照工具结果里的 ui 说，不凭空描述。"
 
     private val said = HashMap<String, String>()
@@ -44,7 +44,7 @@ object PanTools {
 
     suspend fun run(n: String, a: JSONObject, onCard: (String) -> Unit): ToolOut {
         val text = a.optString("text").trim()
-        val it = PanStore.offer(text) ?: return ToolOut("这段文字里没认出网盘分享链接。认得：百度网盘、115、夸克、UC、阿里云盘、123 云盘、蓝奏云、移动云盘。")
+        val it = PanStore.offer(text) ?: return ToolOut("这段文字里没认出网盘分享链接。认得：百度网盘、115、夸克、UC、阿里云盘、123 云盘、蓝奏云、移动云盘、PikPak。")
         onCard(it.link)
         PanStore.open(it).await()
         if (it.stage == 2) return ToolOut(JSONObject().put("result", "打不开：" + (it.err?.why ?: "")).put("reason", it.err?.code ?: "").put("ui", ui(it)).toString())
@@ -64,7 +64,7 @@ object PanTools {
             val miss = pick.filter { p -> (find(it, p) ?: findDeep(it, p))?.let { d -> mark(d, true) } == null }
             if (miss.size == pick.size) return ToolOut("没找到这些：${miss.joinToString("、")}。先用 $OPEN 看看里面的名字。")
         } else it.nodes.forEach { d -> mark(d, true) }
-        if (PanStore.needLogin(it)) return ToolOut(JSONObject().put("result", "${it.share.disk.label}要先登录一次，卡上有「去登录」").put("ui", ui(it)).toString())
+        if (PanStore.needLogin(it)) return ToolOut(JSONObject().put("result", "${it.share.disk.label}要先登录一次，卡上按钮写着「登录并下载」").put("ui", ui(it)).toString())
         val job = PanStore.download(it, null)
         withTimeoutOrNull(90_000) { job.join() }
         synchronized(said) { said[n + text] = if (it.save == 2) "下好了「${it.title.take(14)}」" else if (it.save == 1) "开始下「${it.title.take(14)}」" else "没下成「${it.title.take(14)}」" }
@@ -81,7 +81,7 @@ object PanTools {
         it.save == 2 -> "卡上画了勾，写着下好了，有「打开」「在下载里看」"
         it.save == 1 -> "卡上正在下，${(it.frac * 100).toInt()}%"
         it.save == 3 -> "卡上写着没下成：${it.why?.why}"
-        PanStore.needLogin(it) -> "卡上有一行「去登录」，按钮写着先登录"
+        PanStore.needLogin(it) -> "卡上按钮写着「登录并下载」"
         else -> "卡片在聊天里，${PanStore.summary(it)}，还没下"
     }
 

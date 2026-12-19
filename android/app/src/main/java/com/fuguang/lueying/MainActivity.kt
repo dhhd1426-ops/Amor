@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
         // Telegram 模块已删：清掉它留在手机里的登录数据
         Thread { runCatching { java.io.File(filesDir, "tdlib").deleteRecursively() } }.start()
         PanAli.init(this)
+        PanPikpak.init(this)
         Pan123.init(this)
         Whale.init(this)
         val controller = WindowCompat.getInsetsController(window, window.decorView)

@@ -170,7 +170,15 @@ object InBrowser {
         if (here || (now != null && now.url.isEmpty())) { now!!.url = t; now.title = ""; now.state = null } else newTab(t)
         url = t; nonce++; cardHome.value = false
     }
-    fun close() { url = null; Magnet.ask = null; cardHome.value = false }
+    fun close() { url = null; Magnet.ask = null; PanWeb.link = null; cardHome.value = false }
+    /** 关掉 [gone] 那张标签页（网盘登录页），回到 [id] 那张原来的样子。 */
+    fun backTo(id: Int, gone: Int?, inCard: Boolean) {
+        if (gone != null) closeTab(gone)
+        val i = tabs.indexOfFirst { it.id == id }
+        if (i < 0) { close(); return }
+        cur = i; card = inCard; cardHome.value = false
+        url = tabs[i].url.ifEmpty { "about:blank" }
+    }
     /** ＋ › 浏览器：没有要开的网址，直接停在主页。 */
     var wantHome by mutableStateOf(false)
     fun openHome() { card = false; cardHome.value = false; wantHome = true; if (url == null) { if (tabs.isEmpty()) newTab(); url = "about:blank"; nonce++ } }
@@ -267,10 +275,12 @@ fun InBrowserLayer(card: Boolean = false) {
         when {
             full != null -> exitFull()
             dlOpen -> dlOpen = false
+            PanWeb.link != null -> PanWeb.link = null
             tabsOpen -> tabsOpen = false
             menu || shieldOpen -> { menu = false; shieldOpen = false }
             home && !blank -> home = false
             web?.canGoBack() == true -> web?.goBack()
+            PanStore.leaveLogin() -> {}
             else -> InBrowser.close()
         }
     }
@@ -308,6 +318,8 @@ fun InBrowserLayer(card: Boolean = false) {
         ResSheet(dlOpen, dlOne, { dlOpen = false }) { dlOpen = false; toast = it }
         // 磁力 / 种子
         MagnetSheet(Sniffer.found.size, onOnline = { openAll() }) { toast = it }
+        // 网盘分享
+        if (InBrowser.card == card) PanSheet(card)
         // 视频全屏
         full?.let { v ->
             FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); openAll() }, onDone = { finishFull() })
@@ -455,7 +467,8 @@ fun InBrowserLayer(card: Boolean = false) {
                                 override fun shouldOverrideUrlLoading(view: WebView?, req: WebResourceRequest?): Boolean {
                                     val u = req?.url ?: return false
                                     val s = u.scheme?.lowercase()
-                                    if (s == "http" || s == "https") return false
+                                    // 点到别家网盘的分享：不跳走，底下升起文件清单。跳转来的、网页自己跳的不接
+                                    if (s == "http" || s == "https") return req.isForMainFrame && req.hasGesture() && !req.isRedirect && PanWeb.grab(u.toString(), view?.url)
                                     // 磁力链接：不当成跳 App 拦掉，弹出磁力下载
                                     if (s == "magnet") { Magnet.ask = Magnet.Ask(u.toString(), view?.url.orEmpty()); return true }
                                     if (s == "tel" || s == "mailto" || s == "sms") { runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; return true }
@@ -514,7 +527,7 @@ fun InBrowserLayer(card: Boolean = false) {
             }
             // 底栏
             if (!card) Row(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.navigationBars).padding(vertical = 2.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceAround) {
-                IconBtn(BrIcons.back, "后退", canBack || (home && !blank)) { if (home) home = false else web?.goBack() }
+                IconBtn(BrIcons.back, "后退", canBack || PanStore.atLogin() || (home && !blank)) { if (home) home = false else if (web?.canGoBack() == true) web?.goBack() else PanStore.leaveLogin() }
                 // 主页：在主页时亮杏色；已经在主页再点，光标进搜索框
                 IconBtn(BrIcons.home, "主页", tint = if (home) Warm else null) { if (home) homeFocus++ else { home = true; homePlay++; menu = false; shieldOpen = false } }
                 IconBtn(BrIcons.fwd, "前进", canFwd && !home) { web?.goForward() }

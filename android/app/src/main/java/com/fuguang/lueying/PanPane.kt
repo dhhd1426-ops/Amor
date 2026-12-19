@@ -63,7 +63,7 @@ private val OnWarmInk: Color get() = Skin.onAccent
  * 主按钮四段反馈（照 dongxiaosheji 01-done-burst）：进度填满按钮 → 画 ✓ → 停一拍迸杏色光点 + 轻震 → 「打开 · 在下载里看」。
  */
 @Composable
-fun PanPane(it: PanItem, head: Boolean = true, onClose: () -> Unit) {
+fun PanPane(it: PanItem, head: Boolean = true, onWeb: (() -> Unit)? = null, onClose: () -> Unit) {
     val act = LocalContext.current.activity()
     val haptic = LocalHapticFeedback.current
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -82,10 +82,9 @@ fun PanPane(it: PanItem, head: Boolean = true, onClose: () -> Unit) {
             AnimatedContent(it.stage, transitionSpec = { fadeIn(tween(240, 60)) togetherWith fadeOut(tween(120)) }, label = "panStage") { st ->
                 when (st) {
                     0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { repeat(3) { i -> Box(Modifier.fillMaxWidth().height(32.dp).clip(RoundedCornerShape(9.dp)).background(veil(.06f - i * .015f))) } }
-                    2 -> Broken(it, onClose)
+                    2 -> Broken(it, onWeb, onClose)
                     else -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        if (PanStore.needLogin(it) && it.save != 2) LoginRow(it)
-                        if (it.share.disk.borrow && it.save == 0) Note("${it.share.disk.label}不让直接下。会先临时放进你网盘里的「浮光临时」，拿到地址就删，你不用管。")
+                        if (it.share.disk.borrow && it.share.disk != Disk.PIKPAK && it.save == 0) Note("${it.share.disk.label}不让直接下。会先临时放进你网盘里的「浮光临时」，拿到地址就删，你不用管。")
                         Files(it)
                         Foot(it, act)
                     }
@@ -134,7 +133,7 @@ private fun LoginRow(it: PanItem) {
 
 /** 打不开：按原因写一句 + 一件能做的事 + 灰色原因码。 */
 @Composable
-private fun Broken(it: PanItem, onClose: () -> Unit) {
+private fun Broken(it: PanItem, onWeb: (() -> Unit)?, onClose: () -> Unit) {
     val e = it.err
     var code by remember { mutableStateOf(it.share.code) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,6 +150,8 @@ private fun Broken(it: PanItem, onClose: () -> Unit) {
             PanError.Kind.GONE -> Row { PanSmall("好") { onClose() } }
             else -> Row { PanSmall("再试一次") { PanStore.open(it) } }
         }
+        onWeb?.let { go -> Row { PanSmall("打开网页") { go() } } }
+        if (it.share.disk == Disk.PIKPAK && e != null && e.kind != PanError.Kind.CODE && e.kind != PanError.Kind.LOGIN) DiagBox(PanPikpak.diag(e))
     }
 }
 
@@ -233,7 +234,7 @@ private fun Foot(it: PanItem, act: android.app.Activity?) {
             } else MainButton(it) {
                 when {
                     it.save == 1 -> PanStore.stop(it)
-                    PanStore.needLogin(it) -> PanStore.login(it)
+                    PanStore.mustLogin(it) -> PanStore.login(it, act, go = true)
                     else -> PanStore.download(it, act)
                 }
             }
@@ -244,6 +245,7 @@ private fun Foot(it: PanItem, act: android.app.Activity?) {
         if (it.save == 3) it.why?.let { e ->
             Txt(e.why, Bad, 12.sp, lineHeight = 17.sp, maxLines = 3)
             Txt(e.code, Page.muted.copy(alpha = .45f), 10.5.sp)
+            if (it.share.disk == Disk.PIKPAK && e.kind != PanError.Kind.LOGIN) DiagBox(PanPikpak.diag(e))
         }
     }
 }
@@ -262,8 +264,8 @@ private fun MainButton(it: PanItem, onClick: () -> Unit) {
                 when (s) {
                     1 -> { LoadRing(Warm, 13.dp); Spacer(Modifier.width(7.dp)); Txt(if (it.frac > 0f) "${(it.frac * 100).toInt()}%" + (if (it.speed > 0) " · " + rate(it.speed) else "") else it.step.ifBlank { "准备" }, ink, 13.sp, maxLines = 1) }
                     2 -> { DrawnCheck(Warm, 16.dp); Spacer(Modifier.width(5.dp)); Txt("下好了", Warm, 14.sp) }
-                    3 -> Txt("再试一次", ink, 14.sp)
-                    else -> Txt(if (PanStore.needLogin(it)) "先登录" else "下载", ink, 14.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    3 -> Txt(if (PanStore.mustLogin(it)) "登录并下载" else "再试一次", ink, 14.sp)
+                    else -> Txt(if (PanStore.mustLogin(it)) "登录并下载" else "下载", ink, 14.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 }
             }
         }
