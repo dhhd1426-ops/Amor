@@ -75,7 +75,7 @@ internal object InkPlan {
 }
 
 /**
- * 新对话正中那行杏色手写「Amor」：打开时按笔顺一笔一笔写出来，写完就停；点一下再写一遍。
+ * 新对话正中那行杏色手写「Amor」：打开时按笔顺一笔一笔写出来，写完就停；点一下、回到对话页、点新对话都再写一遍。
  * 做法：先在离屏层画出写到这一刻的笔（沿笔画中线的粗线），再用字形轮廓 SrcIn 染色，只露出写过的那部分字；写完后直接画整个字形。
  * 系统关了动画（动画时长 0）时直接整个出现。
  */
@@ -83,7 +83,10 @@ internal object InkPlan {
 internal fun AmorMark(width: Dp, color: Color, modifier: Modifier = Modifier) {
     val clock = remember { Animatable(0f) }
     var again by remember { mutableIntStateOf(0) }
-    LaunchedEffect(again) {
+    // 宽屏切到别的页时问候页还留在后面：回到对话页、点新对话都重写一遍
+    val onChat = Shell.tab == Shell.CHAT
+    LaunchedEffect(again, onChat, Chats.freshTick.intValue) {
+        if (!onChat) return@LaunchedEffect
         clock.snapTo(0f)
         clock.animateTo(InkPlan.total, tween(InkPlan.total.toInt(), easing = LinearEasing))
     }

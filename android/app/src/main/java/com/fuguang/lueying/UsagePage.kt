@@ -49,7 +49,17 @@ private fun money(currency: String, value: Double): String {
 }
 
 private fun count(n: Long) = NumberFormat.getIntegerInstance().format(n)
-private fun percent(fraction: Float) = "已用 ${(fraction * 100).roundToInt()}%"
+private fun percent(fraction: Float) = "剩余 ${((1f - fraction) * 100).roundToInt()}%"
+/** 余额条的颜色，按右边显示的剩余百分数分四档（用户定的）：90 以上蓝、60–89 绿、30–59 橙、29 以下红。 */
+private fun leftTint(left: Float): Color {
+    val pc = (left * 100).roundToInt()
+    return when {
+        pc < 30 -> usageWarning
+        pc < 60 -> mixOutput
+        pc < 90 -> mixInput
+        else -> mixCached
+    }
+}
 @Composable
 private fun UsageMeter(fraction: Float, modifier: Modifier = Modifier) {
     val tint = if (fraction >= .85f) usageWarning else Color(0xFF7FB88A)
@@ -111,11 +121,12 @@ internal fun MineUsageRow(store: AssistantStore, onOpen: () -> Unit) {
     }
 }
 
-/** 28dp 的小圈：一圈底、一段蓝弧是还剩的，中间写百分数。 */
+/** 28dp 的小圈：一圈底、一段弧是还剩的，颜色和余额条同一档（leftTint），中间写百分数。分成四段的样子试过，用户不要。 */
 @Composable
 private fun UsageRing(left: Float) {
     val shown by animateFloatAsState(left.coerceIn(0f, 1f), tween(460, easing = Curves.standard), label = "usageRing")
     val track = ShellUp
+    val tint by animateColorAsState(leftTint(left.coerceIn(0f, 1f)), tween(320), label = "usageRingTint")
     Box(Modifier.size(28.dp).semantics { progressBarRangeInfo = ProgressBarRangeInfo(left.coerceIn(0f, 1f), 0f..1f) }, contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
             val w = 2.2.dp.toPx()
@@ -123,7 +134,7 @@ private fun UsageRing(left: Float) {
             val at = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
             val sz = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
             drawArc(track, 0f, 360f, false, at, sz, style = st)
-            if (shown > 0f) drawArc(mixCached, -90f, 360f * shown, false, at, sz, style = st)
+            if (shown > 0f) drawArc(tint, -90f, 360f * shown, false, at, sz, style = st)
         }
         Txt("${(left.coerceIn(0f, 1f) * 100).roundToInt()}", Page.ink.copy(alpha = .8f), 10.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
     }
@@ -246,11 +257,11 @@ private fun BalanceCard(
                         account.fraction?.let { Txt(percent(it), Page.muted, 13.sp, Modifier.padding(bottom = 4.dp)) }
                     }
                     account.fraction?.let { f ->
-                        val shown by animateFloatAsState(f, tween(460, easing = Curves.standard), label = "usageBar")
-                        val low = account.full != null && account.remaining / account.full!! < .15
-                        val tint by animateColorAsState(if (low) usageWarning else Skin.accent, tween(320), label = "usageTint")
+                        // 横条画的是剩下的，花掉的那截空出来；颜色按剩下多少分四档（leftTint）
+                        val shown by animateFloatAsState(1f - f, tween(460, easing = Curves.standard), label = "usageBar")
+                        val tint by animateColorAsState(leftTint(1f - f), tween(320), label = "usageTint")
                         Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(veil(.08f))
-                            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(f, 0f..1f) }) {
+                            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(1f - f, 0f..1f) }) {
                             Box(Modifier.fillMaxSize().graphicsLayer { scaleX = shown; transformOrigin = TransformOrigin(0f, .5f) }.clip(RoundedCornerShape(50)).background(tint))
                         }
                     }
@@ -302,7 +313,7 @@ private fun ProviderBalances(store: AssistantStore, current: String, onPick: (St
                 }
                 account?.fraction?.let { f ->
                     Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(K.line)) {
-                        Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(50)).background(if (account.full != null && account.remaining / account.full!! < .15) usageWarning else Skin.accent))
+                        Box(Modifier.fillMaxWidth(1f - f).fillMaxHeight().clip(RoundedCornerShape(50)).background(leftTint(1f - f)))
                     }
                 }
             }

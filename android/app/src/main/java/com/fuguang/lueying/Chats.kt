@@ -35,7 +35,11 @@ object Chats {
     }
 
     /** 开新对话：手上这段她还在写，就留在后台写完。 */
+    /** 每点一次新对话加一：问候页的手写名字跟着重写一遍。 */
+    val freshTick = androidx.compose.runtime.mutableIntStateOf(0)
+
     fun fresh() {
+        freshTick.intValue++
         Shell.tab = Shell.CHAT; Shell.search = false
         val cur = current ?: return
         if (cur.busy) { park(cur); current = ChatState(cur.history) } else cur.reset()
