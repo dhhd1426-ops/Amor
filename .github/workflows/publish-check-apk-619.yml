@@ -1,0 +1,31 @@
+name: Publish check APK 619
+
+on:
+  push:
+    branches: [release/check-apk-619]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17312741551/zip" > artifact.zip
+          echo "2f8ec6c06df7c98e7cc391ba122f8c1b3edfd0269f1189bf8405bb489ff5908d  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-619.apk > amor-619.apk
+          test -s amor-619.apk
+          unzip -tq amor-619.apk
+          gh release delete app-build-619 --yes || true
+          gh release create app-build-619 amor-619.apk \
+            --target a9b01b31b4661f5706714a96aa9383e68301bd8d --prerelease \
+            --title "Amor 第 619 版" \
+            --notes "沿用 check 分支通过编译的 APK。键盘弹起时左侧导航栏不再被压扁。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50494436440"
