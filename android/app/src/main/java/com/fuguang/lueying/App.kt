@@ -167,7 +167,9 @@ fun FuguangApp(prefs: Prefs, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         val screenW = maxWidth
         val compact = screenW < 750.dp
         val tiny = maxWidth < 370.dp
-        val playing = !paused && foreground
+        // 网页盖着的时候壁纸停住：整屏浏览器底下的壁纸根本看不见，却还在一帧帧解码、磨砂，和网页抢显卡，滑动就掉帧
+        val webOver = InBrowser.url != null && (!InBrowser.card || (Shell.tab == Shell.SBX && Shell.web && !InBrowser.cardHome.value))
+        val playing = !paused && foreground && !webOver
 
         // 新对话还没聊：背景直接露出来；聊起来再虚化。沉浸时只看画面。
         val backBlur by androidx.compose.animation.core.animateDpAsState(

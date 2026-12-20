@@ -45,17 +45,20 @@ object Sniffer {
     /** 网页发出去的每个请求都过一遍（在后台线程）。 */
     fun saw(url: String, headers: Map<String, String>, pageUrl: String?) {
         val path = url.substringBefore('?').substringBefore('#').lowercase()
+        // 绝大多数请求（图片、脚本、样式）和视频无关：先认后缀，不相干的直接走，别给每个请求都抄一份请求头
+        val hls = path.endsWith(".m3u8"); val seg = path.endsWith(".m4s")
+        if (!hls && !seg && !(video.containsMatchIn(path) && !skip.containsMatchIn(path.substringAfterLast('/')))) return
         val ref = headers["Referer"] ?: headers["referer"] ?: pageUrl ?: page
         val h = headers.filterKeys { it.equals("Referer", true) || it.equals("User-Agent", true) || it.equals("Origin", true) }.toMutableMap()
         if (h.keys.none { it.equals("Referer", true) } && ref.isNotEmpty()) h["Referer"] = ref
         when {
-            path.endsWith(".m3u8") -> add(Media("hls", url, headers = h, page = page))
-            path.endsWith(".m4s") -> {
+            hls -> add(Media("hls", url, headers = h, page = page))
+            seg -> {
                 val key = path.substringAfterLast('/')
                 synchronized(m4s) { if (key !in m4s) m4s[key] = url to h }
                 pairDash()
             }
-            video.containsMatchIn(path) && !skip.containsMatchIn(path.substringAfterLast('/')) -> add(Media("file", url, headers = h, page = page, mime = "video/" + path.substringAfterLast('.')))
+            else -> add(Media("file", url, headers = h, page = page, mime = "video/" + path.substringAfterLast('.')))
         }
     }
 

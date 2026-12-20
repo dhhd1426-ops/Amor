@@ -207,6 +207,9 @@ private object BrIcons {
 
 internal fun Context.activity(): Activity? { var c: Context? = this; while (c is ContextWrapper) { if (c is Activity) return c; c = c.baseContext }; return null }
 
+/** 被拦的请求里算「跟踪」的那些（每个请求都要过，不能现编）。 */
+private val TRACKER = Regex("analytics|stat|track|log\\.|beacon|mmstat|cnzz|hm\\.baidu|tagmanager|clarity|hotjar|segment|mixpanel")
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun InBrowserLayer(card: Boolean = false) {
@@ -236,6 +239,8 @@ fun InBrowserLayer(card: Boolean = false) {
     var shieldOpen by remember { mutableStateOf(false) }
     val blocked = remember { intArrayOf(0, 0, 0) }    // 广告、跟踪、跳 App
     var blockedTick by remember { mutableIntStateOf(0) }
+    // 拦一个就刷一次数字的话，广告多的网页滑动时整个浏览器界面被连着重画；攒半秒刷一次
+    val tickDue = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     var full by remember { mutableStateOf<View?>(null) }
     var fullCb by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -458,9 +463,9 @@ fun InBrowserLayer(card: Boolean = false) {
                                     Sniffer.saw(u, r.requestHeaders.orEmpty(), null)
                                     if (r.isForMainFrame) return null
                                     if (AdBlock.blocks(u, host)) {
-                                        val k = if (Regex("analytics|stat|track|log\\.|beacon|mmstat|cnzz|hm\\.baidu|tagmanager|clarity|hotjar|segment|mixpanel").containsMatchIn(u)) 1 else 0
+                                        val k = if (TRACKER.containsMatchIn(u)) 1 else 0
                                         blocked[k]++
-                                        view?.post { blockedTick++ }
+                                        if (tickDue.compareAndSet(false, true)) view?.postDelayed({ tickDue.set(false); blockedTick++ }, 500)
                                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                     }
                                     return null

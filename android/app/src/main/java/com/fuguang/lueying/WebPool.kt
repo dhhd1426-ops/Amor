@@ -110,7 +110,8 @@ object WebPool {
         app.registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onConfigurationChanged(newConfig: Configuration) {}
             @Deprecated("Deprecated in Java") override fun onLowMemory() { clear() }
-            override fun onTrimMemory(level: Int) { if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) clear() }
+            // 人还在用、系统已经喊内存紧（RUNNING_LOW / CRITICAL）也要放：留着的后台网页最占内存，不放就是整机一起卡
+            @Suppress("DEPRECATION") override fun onTrimMemory(level: Int) { if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) clear() }
         })
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching {
