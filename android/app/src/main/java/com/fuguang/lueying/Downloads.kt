@@ -253,7 +253,8 @@ object Downloads {
                 if (d.media.kind == "pan") {
                     val name = d.media.name.ifBlank { d.title }
                     // 网盘：分块多路一起下（网盘按连接限速；百度普通账号只开一路）；不支持分段才走普通的
-                    val lanes = PanBaiduLocate.lanes(d.media.url) ?: 16
+                    // PikPak：16 路只跑到节点带宽的一半（实测 8 MB/s 对 150 Mbps），开到 32 路；它嫌多会回 403 / 429，路数自己降
+                    val lanes = PanBaiduLocate.lanes(d.media.url) ?: if ("pikpak" in FileName.host(d.media.url)) 32 else 16
                     val got = PanFetch.run(d, listOf(d.media.url) + d.media.alts, File(w, "a.bin"), lanes) { u, hh, r -> open(u, hh, r) }
                         ?: file(d, d.media.url, File(w, "a.bin"), share = 1f, base = 0f)
                     d.state = 2; d.speed = 0

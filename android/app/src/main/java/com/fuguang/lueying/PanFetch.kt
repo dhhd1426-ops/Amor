@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 /**
- * 网盘文件多路下（像 IDM / aria2）：切成 2 MB 一块，默认 16 路一起抢着下，谁空了就拿下一块；
+ * 网盘文件多路下（像 IDM / aria2）：切成 2 MB 一块，默认 16 路一起抢着下（PikPak 32 路），谁空了就拿下一块；
  * 百度普通账号只开一路、块切大（多开会被限得更狠，见 PanBaiduLocate.svip）；
  * 网盘给了几个服务器地址（百度 locatedownload 会给好几个），各路分着用。
  * 网盘按「一条连接」限速时，路数越多越快；它嫌连接太多回 403 / 429，那一路歇一下再试，连着不行就退出，路数自己降下来。
@@ -61,6 +61,8 @@ internal object PanFetch {
             var got = 0L
             try {
                 val c = open(url, h, "bytes=$from-$to")
+                // 读完整的一块不断开：流读到头关掉，连接回到池子里，下一块接着用。每块都断开的话每块都要重新握手、重新爬速，走代理时尤其亏
+                var whole = false
                 try {
                     if (c.responseCode != 206) return false
                     RandomAccessFile(dst, "rw").use { raf ->
@@ -72,9 +74,10 @@ internal object PanFetch {
                                 val k = ins.read(buf); if (k < 0) break
                                 raf.write(buf, 0, k); got += k; tick(k.toLong())
                             }
+                            whole = got == to - from + 1
                         }
                     }
-                } finally { c.disconnect() }
+                } finally { if (!whole) c.disconnect() }
                 if (got != to - from + 1) { have.addAndGet(-got); return false }
                 synchronized(marks) { marks.appendText("$i\n") }
                 return true
