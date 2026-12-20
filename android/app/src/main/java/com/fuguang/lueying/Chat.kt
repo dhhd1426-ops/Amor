@@ -1420,6 +1420,8 @@ private fun Conversation(
                 .verticalScroll(scroll).padding(top = 6.dp),
         ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
+                // 她先开口的对话，第一行是她的字，没有气泡撑开：和卡的上沿多留一截（原型 EkuW1rM2ENvUpBxWmDmpHk）
+                if (chat.messages.firstOrNull()?.role == "assistant") Spacer(Modifier.height(34.dp))
                 chat.messages.forEachIndexed { i, m ->
                     // 编辑重发时：那条自己变淡，后面的回复也变淡（发送后会被替换）
                     val dim by animateFloatAsState(

@@ -5,6 +5,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 
 /**
@@ -24,10 +27,13 @@ object Greet {
     /** 每位助理最近说过的几句，叫她别重复。 */
     private val said = HashMap<String, ArrayDeque<String>>()
 
+    /** 想好的那句只当天用：过了零点，「今天」「晚安」就不对了。 */
+    private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+
     /** 开新对话时拿一句。 */
     suspend fun line(p: Persona, store: AssistantStore, convs: ConvStore): String {
         val now = System.currentTimeMillis()
-        val got = ready.remove(p.id)?.takeIf { now - it.first < FRESH }?.second
+        val got = ready.remove(p.id)?.takeIf { now - it.first < FRESH && dayOf(it.first) == dayOf(now) }?.second
             ?: withTimeoutOrNull(WAIT) { ask(p, store, convs) }
             ?: spare(p)
         remember(p.id, got)
@@ -67,36 +73,30 @@ object Greet {
         said[p.id]?.takeIf { it.isNotEmpty() }?.let { sb.append("\n（你最近打招呼说过：").append(it.joinToString(" ")).append(" 这次换个说法。）") }
         sb.append("\n\n").append(who).append("刚来找你，还没开口。你先跟").append(who).append("打个招呼，只说一句：不超过十六个字，带标点，")
             .append("像你平时那样自然地说。语气成熟、温和，像知性的大姐姐，不撒娇，不卖萌，不用表情和颜文字。")
-            .append("可以从此刻、节令、").append(who).append("最近的事或你们上次聊的说起。只写这一句，不加引号。")
-        return sb.toString()
+            .append("可以从此刻、节令、").append(who).append("最近的事或你们上次聊的说起；日子照上面写的来，没到的节气节日不说成今天。只写这一句，不加引号。")
+        // 和聊天里一样带上此刻的时刻（手机的钟），同一个写法：她两边看到的是同一个今天
+        return sb.append("\n\n").append(AssistantExt.timeTag(System.currentTimeMillis())).toString()
     }
 
     /** 只留第一行、去掉引号；太长或空的不要；没有标点结尾补一个句号。 */
     private fun clean(raw: String?): String? {
-        var s = raw?.trim()?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim() ?: return null
+        var s = raw?.let { ToolText.clean(it) }?.trim()?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim() ?: return null
         s = s.trim('"', '“', '”', '「', '」', '『', '』', '\'', ' ')
         if (s.isEmpty() || s.length > 24) return null
         if (s.last() !in "。！？…，～.!?") s += "。"
         return s
     }
 
-    /** 这几天的节气、节日（节气按常见日期，前后一天都算）。 */
+    /** 这几天的节气、节日（节气见 SolarTerm：写清是今天、明天还是后天）。 */
     private fun season(): String? {
         val c = Calendar.getInstance()
         val m = c.get(Calendar.MONTH) + 1
         val d = c.get(Calendar.DAY_OF_MONTH)
         FESTIVALS[m * 100 + d]?.let { return "今天是$it" }
-        TERMS.firstOrNull { (mm, dd, _) -> mm == m && kotlin.math.abs(dd - d) <= 1 }?.let { return "这几天是${it.third}" }
-        return null
+        return SolarTerm.line(LocalDate.now())
     }
 
     private val FESTIVALS = mapOf(101 to "元旦", 214 to "情人节", 501 to "劳动节", 1001 to "国庆节", 1224 to "平安夜", 1225 to "圣诞节", 1231 to "一年的最后一天")
-    private val TERMS = listOf(
-        Triple(1, 5, "小寒"), Triple(1, 20, "大寒"), Triple(2, 4, "立春"), Triple(2, 19, "雨水"), Triple(3, 5, "惊蛰"), Triple(3, 20, "春分"),
-        Triple(4, 4, "清明"), Triple(4, 20, "谷雨"), Triple(5, 5, "立夏"), Triple(5, 21, "小满"), Triple(6, 5, "芒种"), Triple(6, 21, "夏至"),
-        Triple(7, 7, "小暑"), Triple(7, 22, "大暑"), Triple(8, 7, "立秋"), Triple(8, 23, "处暑"), Triple(9, 7, "白露"), Triple(9, 23, "秋分"),
-        Triple(10, 8, "寒露"), Triple(10, 23, "霜降"), Triple(11, 7, "立冬"), Triple(11, 22, "小雪"), Triple(12, 7, "大雪"), Triple(12, 21, "冬至"),
-    )
 
     /** 想不出来时（没网、没配好）：按情形从备用表里挑，口吻同上。{n} 是他的名字，没填名字时连逗号一起去掉。 */
     fun spare(p: Persona): String {
