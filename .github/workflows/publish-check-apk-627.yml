@@ -1,0 +1,31 @@
+name: Publish check APK 627
+
+on:
+  push:
+    branches: [release/check-apk-627]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17350142202/zip" > artifact.zip
+          echo "863a14dba451c90ebc3577a4cbb4f89ef738d3f2026422074b10b220d34bc99d  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-627.apk > amor-627.apk
+          test -s amor-627.apk
+          unzip -tq amor-627.apk
+          gh release delete app-build-627 --yes || true
+          gh release create app-build-627 amor-627.apk \
+            --target 032700bcdb152fbbea10fe73d765d774b9fd5626 --prerelease \
+            --title "Amor 第 627 版" \
+            --notes "沿用 check 分支通过编译的 APK。浏览器「更多」里加流畅度诊断。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50586708187"
