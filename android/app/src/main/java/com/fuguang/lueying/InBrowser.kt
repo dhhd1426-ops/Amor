@@ -161,11 +161,12 @@ object InBrowser {
         url = t; nonce++
     }
     /** 沙箱页的浏览器主页上搜索、开网址：开在内容卡里。卡里已经开着（停在主页）就开在当前标签页。 */
-    fun openCard(u: String) {
+    fun openCard(u: String, fresh: Boolean = false) {
         val t = u.trim()
         if (!t.startsWith("http://") && !t.startsWith("https://")) return
         val now = tab()
-        val here = card && url != null && now != null
+        // fresh：新开一张（网盘登录页），不盖掉他正在看的那页
+        val here = !fresh && card && url != null && now != null
         card = true
         if (here || (now != null && now.url.isEmpty())) { now!!.url = t; now.title = ""; now.state = null } else newTab(t)
         url = t; nonce++; cardHome.value = false
@@ -605,7 +606,7 @@ fun InBrowserLayer(card: Boolean = false) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 后退：看网页时退一页，退到头回主页；在主页时回到刚才那页
-                IconBtn(BrIcons.back, "后退", shown || back, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (!shown) home = false else if (web?.canGoBack() == true) web?.goBack() else InBrowser.close() }
+                IconBtn(BrIcons.back, "后退", shown || back, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (!shown) home = false else if (web?.canGoBack() == true) web?.goBack() else if (!PanStore.leaveLogin()) InBrowser.close() }
                 IconBtn(BrIcons.home, "主页", tint = if (shown) null else Warm, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (shown) { home = true; menu = false; shieldOpen = false } }
                 IconBtn(BrIcons.fwd, "前进", shown && canFwd, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { web?.goForward() }
                 Box {

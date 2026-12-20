@@ -202,7 +202,9 @@ object PanStore {
             val already = d == Disk.PIKPAK && PanPikpak.probe()
             var tab: Int? = null
             if (!already) {
-                InBrowser.open(u); tab = InBrowser.tab()?.id
+                // 人在 Code 页那张浏览器卡片里，就在卡片里开，不跳成全屏
+                if (inCard && InBrowser.url != null) InBrowser.openCard(u, fresh = true) else InBrowser.open(u)
+                tab = InBrowser.tab()?.id
                 if (from != null) { loginTab = tab; leave = { InBrowser.backTo(from, tab, inCard); reshow() } }
             }
             var ok = already
