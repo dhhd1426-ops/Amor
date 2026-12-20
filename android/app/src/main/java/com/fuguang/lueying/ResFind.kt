@@ -83,7 +83,10 @@ object ResFind {
             items.clear(); items.addAll(listOfNotNull(whole) + mine)
             if (items.isEmpty()) { phase = 3; delay(1800); if (id == run) phase = 0; return@launch }
             phase = 2
-            launch { measure(links, id) }
+            // 嗅探到的视频也要问：好几个同名的，靠大小才分得出哪个是正片
+            val ask2 = items.filter { !it.pick }.map { it.media }
+            ask2.forEach { m -> if (m.size > 0) sizes[m.url] = m.size }
+            launch { measure(ask2.filter { it.size <= 0 }, id) }
             // 等得久的那一个晚到：补在最前面
             if (whole == null && ask != null) ask.await()?.let { if (id == run) items.add(0, it) }
         }
@@ -91,7 +94,7 @@ object ResFind {
 
     private suspend fun js(web: WebView, code: String): String? = withTimeoutOrNull(3000) { suspendCancellableCoroutine { k -> web.evaluateJavascript(code) { if (k.isActive) k.resume(it) } } }
 
-    /** 问前 24 个链接有多大（HEAD，4 秒不回就算了）。 */
+    /** 问前 24 个有多大（先 HEAD，不给就只要第 1 个字节看 Content-Range；4 秒不回就算了）。 */
     private suspend fun measure(links: List<Sniffer.Media>, id: Int) {
         links.take(24).chunked(6).forEach { some ->
             if (id != run) return
@@ -99,13 +102,21 @@ object ResFind {
         }
     }
 
-    private fun head(m: Sniffer.Media): Long = runCatching {
+    private fun head(m: Sniffer.Media): Long = ask(m, true).takeIf { it > 0 } ?: ask(m, false)
+
+    /** 很多视频服务器不理 HEAD（405、403，或者不给长度），这时用 Range: bytes=0-0 问，总大小在 Content-Range 斜杠后面。 */
+    private fun ask(m: Sniffer.Media, head: Boolean): Long = runCatching {
         val c = URL(m.url).openConnection() as HttpURLConnection
         try {
-            c.requestMethod = "HEAD"; c.connectTimeout = 4000; c.readTimeout = 4000
+            c.requestMethod = if (head) "HEAD" else "GET"; c.connectTimeout = 4000; c.readTimeout = 4000
             m.headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             android.webkit.CookieManager.getInstance().getCookie(m.url)?.let { c.setRequestProperty("Cookie", it) }
-            if (c.responseCode == 200 && c.contentType?.startsWith("text/html") != true) c.contentLengthLong else 0L
+            if (!head) c.setRequestProperty("Range", "bytes=0-0")
+            val code = c.responseCode
+            if (c.contentType?.startsWith("text/html") == true) 0L
+            else if (code == 206) c.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull() ?: 0L
+            else if (code == 200) c.contentLengthLong   // 不认 Range 的也会先报整个长度，读到就断开
+            else 0L
         } finally { c.disconnect() }
     }.getOrDefault(0L)
 }
