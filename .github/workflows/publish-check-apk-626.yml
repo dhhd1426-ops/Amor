@@ -1,0 +1,31 @@
+name: Publish check APK 626
+
+on:
+  push:
+    branches: [release/check-apk-626]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17348805583/zip" > artifact.zip
+          echo "56813b8de7c7874121231fe5ac5d2fe0aab2b93eef5e20afdbbfbbcb5824bd50  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-626.apk > amor-626.apk
+          test -s amor-626.apk
+          unzip -tq amor-626.apk
+          gh release delete app-build-626 --yes || true
+          gh release create app-build-626 amor-626.apk \
+            --target 28bd5c500c0d6baac57122dada5f8e5d3f9204c9 --prerelease \
+            --title "Amor 第 626 版" \
+            --notes "沿用 check 分支通过编译的 APK。浏览网页更顺：网页盖着时壁纸停住，拦广告计数不再连着重画。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50582432999"
