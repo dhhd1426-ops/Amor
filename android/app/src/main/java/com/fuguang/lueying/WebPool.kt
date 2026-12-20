@@ -48,6 +48,8 @@ object WebPool {
     fun show(id: Int, w: WebView) { shown[id] = w }
     /** 正画着的这个标签页的 WebView。 */
     fun live(id: Int?): WebView? = shown[id]?.takeIf { it !in dead }
+    /** 后台留着没拆的有几个（诊断用）。 */
+    fun kept() = idle.size
 
     /** 这个标签页留着的 WebView；没有、或者是上一个界面留下的，返回 null。 */
     fun take(id: Int, c: Context): WebView? {

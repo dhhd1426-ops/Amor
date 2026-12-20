@@ -195,6 +195,7 @@ private object BrIcons {
     val fwd = Ic("M9.5 6l6 6-6 6")
     val share = Ic("M12 3.5v11M8 7.5l4-4 4 4M6 11v8.5h12V11")
     val more = Ic("M5 12h.01M12 12h.01M19 12h.01")
+    val pulse = Ic("M3 12h4l2.5-6 4 12 2.5-6h5")
     val shield = Ic("M12 3l7 3v5.5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5V6zM9 12l2 2 4-4")
     val lock = Ic("M5 11h14v10H5zM8 11V8a4 4 0 0 1 8 0v3")
     val reload = Ic("M19 8a7.5 7.5 0 1 0 1 5M19 4v4h-4")
@@ -307,6 +308,10 @@ fun InBrowserLayer(card: Boolean = false) {
     }
     LaunchedEffect(InBrowser.wantHome) { if (InBrowser.wantHome) { InBrowser.wantHome = false; home = true; homePlay++ } }
     LaunchedEffect(Unit) { AdBlock.refresh() }
+    // 流畅度诊断（BrPerf）
+    androidx.compose.runtime.SideEffect { if (BrPerf.on) BrPerf.recomposed++ }
+    fun perfStop() = BrPerf.stop(ctx, web, (if (AdBlock.on(host)) "去广告开，拦了 ${blocked.sum()} 个" else "去广告关") + " · " + if (card) "卡片里" else "整屏")
+    LaunchedEffect(target) { if (target == null) BrPerf.cancel() }
 
     // 视频网站（yt-dlp 认得的那些）：不等嗅探，直接问它
     fun vsite() = Regex("(^|\\.)(bilibili\\.com|b23\\.tv|youtube\\.com|youtu\\.be|douyin\\.com|weibo\\.(com|cn)|xiaohongshu\\.com|ixigua\\.com|kuaishou\\.com|acfun\\.cn|twitter\\.com|x\\.com|vimeo\\.com|tiktok\\.com|instagram\\.com|zhihu\\.com|youku\\.com|iqiyi\\.com|v\\.qq\\.com|mgtv\\.com|huya\\.com|douyu\\.com)$").containsMatchIn(host)
@@ -326,6 +331,7 @@ fun InBrowserLayer(card: Boolean = false) {
         MagnetSheet(Sniffer.found.size, onOnline = { openAll() }) { toast = it }
         // 网盘分享
         if (InBrowser.card == card) PanSheet(card)
+        if (InBrowser.card == card) PerfSheet()
         // 视频全屏
         full?.let { v ->
             FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); openAll() }, onDone = { finishFull() })
@@ -451,6 +457,7 @@ fun InBrowserLayer(card: Boolean = false) {
                                     if (AdBlock.on(host)) view?.evaluateJavascript(cosmeticJs(), null)
                                     view?.evaluateJavascript(Sniffer.PROBE) { r -> Sniffer.fromPage(r, u.orEmpty()) }
                                     view?.evaluateJavascript(VideoTouch.JS, null)
+                                    BrPerf.inject(view)
                                 }
                                 override fun doUpdateVisitedHistory(view: WebView?, u: String?, reload: Boolean) {
                                     canBack = view?.canGoBack() == true; canFwd = view?.canGoForward() == true
@@ -506,6 +513,7 @@ fun InBrowserLayer(card: Boolean = false) {
                             val st = tb?.state
                             if (kept == null || kept.url.isNullOrEmpty()) { if (st == null || restoreState(st) == null) tb?.url?.takeIf { it.isNotEmpty() }?.let { loadUrl(it) } }
                             web = this
+                            BrPerf.inject(this)
                         }
                     },
                     update = { wv ->
@@ -523,6 +531,7 @@ fun InBrowserLayer(card: Boolean = false) {
                     },
                     modifier = Modifier.fillMaxSize(),
                 ) }
+                if (InBrowser.card == card) PerfChip(Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { perfStop() }
                 // 右下角的胶囊：找这一页的资源
                 if (!home && !blank) ResPill(pillHid || !shown, Modifier.align(Alignment.BottomEnd).padding(14.dp).padding(bottom = if (card) 48.dp else 0.dp)) { if (ResFind.phase == 2) { dlOne = null; dlOpen = true } else find() }
                 // 主页盖在网页上：淡入淡出 260ms；搜或开网址就回到网页
@@ -674,6 +683,7 @@ fun InBrowserLayer(card: Boolean = false) {
                 val wv = web
                 if (wv == null) { InBrowser.close(); InBrowser.ask?.invoke(say) } else PageGrab.remember(wv) { InBrowser.close(); InBrowser.ask?.invoke(say) }
             }
+            MenuItem(BrIcons.pulse, if (BrPerf.on) "结束诊断" else "流畅度诊断") { menu = false; if (BrPerf.on) perfStop() else BrPerf.start(ctx.activity(), web) }
             MenuItem(BrIcons.out, "用系统浏览器打开") { menu = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
         }
 
