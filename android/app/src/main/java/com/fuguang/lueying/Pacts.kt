@@ -66,23 +66,45 @@ object Pacts {
             val a = JSONArray(p.string(KEY) ?: "[]")
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
-                val ds = o.optJSONArray("d")
-                all += Pact(
-                    o.getString("id"), o.optString("w"), o.optString("t"), o.optString("x"), o.optString("h"),
-                    if (ds == null) emptyList() else List(ds.length()) { ds.optInt(it) }, o.optString("dt"), o.optInt("i"), o.optLong("n"), o.optLong("m"), o.optString("l"),
-                    every = o.optInt("e"), from = o.optString("f"), to = o.optString("o"), raw = o.optBoolean("r"), on = o.optBoolean("on", true),
-                )
+                all += read(o)
             }
         }
         loaded = true
     }
 
+    private fun read(o: JSONObject): Pact {
+                val ds = o.optJSONArray("d")
+                return Pact(
+                    o.getString("id"), o.optString("w"), o.optString("t"), o.optString("x"), o.optString("h"),
+                    if (ds == null) emptyList() else List(ds.length()) { ds.optInt(it) }, o.optString("dt"), o.optInt("i"), o.optLong("n"), o.optLong("m"), o.optString("l"),
+                    every = o.optInt("e"), from = o.optString("f"), to = o.optString("o"), raw = o.optBoolean("r"), on = o.optBoolean("on", true),
+                )
+    }
+
+    internal fun json(p: Pact): JSONObject = JSONObject().put("id", p.id).put("w", p.who).put("t", p.title).put("x", p.what).put("h", p.time).put("d", JSONArray(p.days))
+                .put("dt", p.date).put("i", p.idle).put("n", p.next).put("m", p.missed).put("l", p.line)
+                .put("e", p.every).put("f", p.from).put("o", p.to).put("r", p.raw).put("on", p.on)
+
+    /** 单独导入一位（OnePack）：她名下的约定换成 [list]，闹钟跟着重定；已经过去的一次性约定不放。 */
+    internal fun swapOwn(who: String, list: List<JSONObject>) {
+        val ctx = app ?: return
+        of(who).forEach { cancel(ctx, it.id) }
+        all.removeAll { it.who == who }
+        val now = System.currentTimeMillis()
+        list.forEachIndexed { i, o ->
+            var p = read(o)
+            if (get(p.id) != null) p = p.copy(id = now.toString(36) + i + "x")
+            if (p.on && p.next <= now) { p = p.copy(next = nextOf(p, now), missed = 0L); if (p.next == 0L) return@forEachIndexed }
+            all += p
+            schedule(ctx, p)
+        }
+        save()
+    }
+
     private fun save() {
         val a = JSONArray()
         all.forEach { p ->
-            a.put(JSONObject().put("id", p.id).put("w", p.who).put("t", p.title).put("x", p.what).put("h", p.time).put("d", JSONArray(p.days))
-                .put("dt", p.date).put("i", p.idle).put("n", p.next).put("m", p.missed).put("l", p.line)
-                .put("e", p.every).put("f", p.from).put("o", p.to).put("r", p.raw).put("on", p.on))
+            a.put(json(p))
         }
         prefs?.putString(KEY, a.toString())
         app?.let { PactKeeper.sync(it) }

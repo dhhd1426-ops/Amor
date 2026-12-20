@@ -128,6 +128,15 @@ DO NOT GIVE ANSWERS OR DO HOMEWORK FOR THE USER. If the user asks a math or logi
     private fun save() { prefs?.putString(KEY, JSONArray(items.map { it.json() }).toString()) }
     private fun saveSel() { prefs?.putString(ASST_KEY, writeMap(asst)); prefs?.putString(CONV_KEY, writeMap(conv)) }
 
+    /** 单独导出 / 导入一位（OnePack）：这几段对话各自的勾选。 */
+    internal fun picksOf(convs: Set<String>): JSONObject = JSONObject(conv.filterKeys { it in convs }.mapValues { JSONArray(it.value) })
+    internal fun putPicks(o: JSONObject) {
+        o.keys().forEach { k -> o.optJSONArray(k)?.let { a -> conv[k] = (0 until a.length()).map { i -> a.getString(i) } } }
+        saveSel()
+    }
+    internal fun pickedBy(aid: String): List<String> = asst[aid].orEmpty()
+    internal fun pickFor(aid: String, ids: List<String>) { if (ids.isEmpty()) asst.remove(aid) else asst[aid] = ids; saveSel() }
+
     fun put(x: Injection) { val i = items.indexOfFirst { it.id == x.id }; if (i >= 0) items[i] = x else items += x; save() }
     fun remove(id: String) {
         items.removeAll { it.id == id }; save()
@@ -170,6 +179,12 @@ object ConvSkills {
         runCatching { val o = JSONObject(p.string(KEY) ?: "{}"); o.keys().forEach { k -> val a = o.getJSONArray(k); map[k] = (0 until a.length()).map { a.getString(it) } } }
     }
     private fun save() { prefs?.putString(KEY, JSONObject(map.mapValues { JSONArray(it.value) }).toString()) }
+    /** 单独导出 / 导入一位（OnePack）：这几段对话各自的勾选。 */
+    internal fun picksOf(convs: Set<String>): JSONObject = JSONObject(map.filterKeys { it in convs }.mapValues { JSONArray(it.value) })
+    internal fun putPicks(o: JSONObject) {
+        o.keys().forEach { k -> o.optJSONArray(k)?.let { a -> map[k] = (0 until a.length()).map { i -> a.getString(i) } } }
+        save()
+    }
     fun of(convId: String?): List<String>? = convId?.let { map[it] }
     fun set(convId: String, ids: List<String>?) { if (ids == null) map.remove(convId) else map[convId] = ids; save() }
 }
@@ -198,6 +213,10 @@ object CtxCut {
         prefs?.putString(KEY, JSONObject(cuts.toMap()).toString())
         prefs?.putString(OPS_KEY, JSONArray(ops.takeLast(200).map { JSONObject().put("c", it.conv).put("k", it.kind).put("at", it.at).put("i", it.info).put("cut", it.cut).put("prev", it.prevCut) }).toString())
     }
+
+    /** 单独导出 / 导入一位（OnePack）：这几段对话的清空点。 */
+    internal fun cutsOf(convs: Set<String>): JSONObject = JSONObject(cuts.filterKeys { it in convs })
+    internal fun putCuts(o: JSONObject) { o.keys().forEach { cuts[it] = o.optInt(it) }; save() }
 
     /** 从第几条起才发给模型（0 = 全发）。 */
     fun at(convId: String?): Int = convId?.let { cuts[it] } ?: 0

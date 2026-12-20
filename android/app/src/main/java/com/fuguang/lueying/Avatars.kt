@@ -53,6 +53,13 @@ object Avatars {
         cache[id] = bmp.asImageBitmap(); version++
     }
 
+    /** 单独导出 / 导入一位（OnePack）：头像的原始字节；null = 没有头像。 */
+    internal fun bytes(id: String): ByteArray? = file(id)?.takeIf { it.exists() }?.let { f -> runCatching { f.readBytes() }.getOrNull() }
+    internal fun put(id: String, b: ByteArray?) {
+        runCatching { if (b == null) file(id)?.delete() else file(id)?.writeBytes(b) }
+        cache.remove(id); version++
+    }
+
     fun clear(id: String) { file(id)?.delete(); cache[id] = null; version++ }
 
     /** 读相册里选的图：长边缩到 1600 以内，免得太占内存。 */

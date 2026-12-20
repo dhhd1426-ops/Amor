@@ -109,6 +109,13 @@ object WorldBooks {
     private fun saveConv() { prefs?.putString(CONV_KEY, JSONObject(conv.mapValues { JSONArray(it.value) }).toString()) }
     private fun saveState() { prefs?.putString(STATE_KEY, JSONObject(state.toMap()).toString()) }
 
+    /** 单独导出 / 导入一位（OnePack）：这几段对话各自的勾选。 */
+    internal fun picksOf(convs: Set<String>): JSONObject = JSONObject(conv.filterKeys { it in convs }.mapValues { JSONArray(it.value) })
+    internal fun putPicks(o: JSONObject) {
+        o.keys().forEach { k -> o.optJSONArray(k)?.let { a -> conv[k] = (0 until a.length()).map { i -> a.getString(i) } } }
+        saveConv()
+    }
+
     fun get(id: String) = books.firstOrNull { it.id == id }
     fun put(b: WorldBook) { val i = books.indexOfFirst { it.id == b.id }; if (i >= 0) books[i] = b else books += b; save() }
     fun remove(id: String) { books.removeAll { it.id == id }; collapsed.remove(id); save(); saveFold(); Novel.forget(id) }

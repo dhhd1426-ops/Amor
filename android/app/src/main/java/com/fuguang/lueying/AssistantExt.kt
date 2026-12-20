@@ -98,6 +98,10 @@ object AssistantExt {
         prefs?.putString(KEY, o.toString())
     }
 
+    /** 单独导出 / 导入一位（OnePack）。 */
+    internal fun json(id: String): JSONObject = write(of(id))
+    internal fun put(id: String, o: JSONObject?) { if (o == null) map.remove(id) else map[id] = read(o); save() }
+
     private fun write(x: AsstExt) = JSONObject().apply {
         x.maxTokens?.let { put("maxTokens", it) }
         put("useAvatar", x.useAvatar).put("useName", x.useName).put("stream", x.stream)

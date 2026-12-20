@@ -175,14 +175,27 @@ object Memory {
         entries += Entries.read(o.optJSONArray("e")); tidyAt = o.optLong("tidyAt"); tidyChats = o.optInt("tidyChats"); tidyDay = o.optString("tidyDay")
     }
 
+    /** 一位助理存成什么样、怎么读回来：[save] 和单独导出（OnePack）用同一份。 */
+    internal fun json(p: Persona): JSONObject {
+        val m = JSONArray()
+        p.items.forEach { m.put(memJson(it)) }
+        return JSONObject().put("id", p.id).put("name", p.name).put("sys", p.sys).put("on", p.memOn).put("lesson", p.lessonsOn).put("note", p.noteOn).put("fold", p.foldOn)
+            .put("first", p.firstAt).put("last", p.lastAt).put("chats", p.chats)
+            .put("tempOn", p.tempOn).put("temp", p.temp.toDouble()).put("topOn", p.topOn).put("top", p.top.toDouble()).put("limit", p.limit).put("m", m).put("e", Entries.write(p.entries)).put("tidyAt", p.tidyAt).put("tidyChats", p.tidyChats).put("tidyDay", p.tidyDay)
+    }
+    internal fun of(o: JSONObject): Persona = read(o)
+
+    /** 单独导入（OnePack）：已经有她就原地换掉，没有就接在最后。 */
+    internal fun place(p: Persona) {
+        val i = all.indexOfFirst { it.id == p.id }
+        if (i >= 0) all[i] = p else all.add(p)
+        save()
+    }
+
     fun save() {
         val a = JSONArray()
         all.forEach { p ->
-            val m = JSONArray()
-            p.items.forEach { m.put(memJson(it)) }
-            a.put(JSONObject().put("id", p.id).put("name", p.name).put("sys", p.sys).put("on", p.memOn).put("lesson", p.lessonsOn).put("note", p.noteOn).put("fold", p.foldOn)
-                .put("first", p.firstAt).put("last", p.lastAt).put("chats", p.chats)
-                .put("tempOn", p.tempOn).put("temp", p.temp.toDouble()).put("topOn", p.topOn).put("top", p.top.toDouble()).put("limit", p.limit).put("m", m).put("e", Entries.write(p.entries)).put("tidyAt", p.tidyAt).put("tidyChats", p.tidyChats).put("tidyDay", p.tidyDay))
+            a.put(json(p))
         }
         while (seen.size > 300) seen.remove(seen.keys.first())
         val s = JSONObject().apply { seen.forEach { (k, v) -> put(k, v) } }

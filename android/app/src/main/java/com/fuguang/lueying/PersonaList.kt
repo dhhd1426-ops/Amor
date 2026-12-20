@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -99,6 +100,7 @@ private val backIc = Ic("M14.5 6l-6 6 6 6")
 private val nextIc = Ic("M9.5 6l6 6-6 6")
 private val plusIc = Ic("M12 6v12M6 12h12")
 private val lidIc = Ic("M4.5 7h15M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7")
+private val outIc = Ic("M12 14.5V4.5M8 8.2l4-4 4 4M5 15.5v4h14v-4")
 private val canIc = Ic("M6.5 7l.8 11.3c.1 1 .9 1.7 1.9 1.7h5.6c1 0 1.8-.7 1.9-1.7L17.5 7M10.2 10.5v6M13.8 10.5v6")
 
 private const val ROW_H = 72
@@ -111,6 +113,7 @@ private const val ROW_GAP = 10
  * - 右上角 + 转 135° 淡出，垃圾桶带回弹长出来；有勾选时变红、盖子掀开 14°。没勾或全勾时按钮晃一下并提示（至少留一位）。
  * - 点垃圾桶：确认小卡从垃圾桶那里长出来，带回弹落在正中（k380 阻尼 .74），背后压暗；取消原路缩回（240ms accel）。
  * - 删除：选中的几行依次（间隔 40ms）往左收拢淡出，删完退出编辑，底下 4 秒可撤销。
+ * - 垃圾桶左边朝上的箭头（原型 Lqt555doLUmf8tmrK2CD3R）：把勾上的单独导出，一位一个文件（OnePack.kt），底下浮出一条进度；导入在「我的 → 备份 → 恢复」。
  * - 左上角返回变 ✕，点它或系统返回键退出编辑。
  */
 @Composable
@@ -127,13 +130,17 @@ internal fun ColumnScope.AssistantList(compact: Boolean, blur: Dp, nav: MineNav)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val shake = remember { Animatable(0f) }
+    val shakeOut = remember { Animatable(0f) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var export by remember { mutableStateOf<ExportPhase?>(null) }
+    var again by remember { mutableStateOf<List<Persona>>(emptyList()) }
 
     fun leave() { edit = false; sel.clear() }
     fun toggle(id: String) {
         if (id in sel) sel.remove(id) else sel.add(id)
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
-    fun nudge(msg: String) {
+    fun nudge(msg: String, shake: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>) {
         hint = msg; undo = null
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         val d = density.density
@@ -147,6 +154,26 @@ internal fun ColumnScope.AssistantList(compact: Boolean, blur: Dp, nav: MineNav)
             })
         }
     }
+    fun startExport(who: List<Persona>) {
+        if (who.isEmpty() || export is ExportPhase.Work) return
+        val name = if (who.size == 1) who[0].name else "${who.size} 位助理"
+        again = who; undo = null; hint = null
+        export = ExportPhase.Work(name, 0)
+        scope.launch {
+            delay(420)
+            export = runCatching {
+                // 每一步至少停一会儿，让人看得见
+                val r = OnePack.export(ctx, who) { s -> export = ExportPhase.Work(name, s + 1); delay(420) }
+                ExportPhase.Done(name, r)
+            }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ExportPhase.Fail(name, if (e is Backup.NoRoom) "空间不够，还差 ${Backup.mb(e.short)}" else e.message?.take(40) ?: "出了点问题", OnePack.diag("导出 $name", e))
+            }
+        }
+    }
+    // 长按进选择：上一次导出留下的那条收掉
+    LaunchedEffect(edit) { if (edit && export !is ExportPhase.Work) export = null }
     androidx.activity.compose.BackHandler(enabled = edit && !asking) { leave() }
     LaunchedEffect(undo) { if (undo != null) { delay(4000); undo = null } }
     LaunchedEffect(hint) { if (hint != null) { delay(1600); hint = null } }
@@ -183,12 +210,22 @@ internal fun ColumnScope.AssistantList(compact: Boolean, blur: Dp, nav: MineNav)
             tween(220), label = "disc",
         )
         val ic by animateColorAsState(when { armed || asking -> Skin.danger; edit -> Page.muted; else -> Skin.accent }, tween(220), label = "ic")
+        if (edit || m > .02f) Pressable(
+            { if (edit) { if (sel.isEmpty()) nudge("先勾选要导出的助理", shakeOut) else { val who = Memory.all.filter { it.id in sel }; leave(); startExport(who) } } },
+            Modifier.padding(end = 12.dp).graphicsLayer { translationX = shakeOut.value + 16.dp.toPx() * (1f - m); alpha = m.coerceIn(0f, 1f); val k = .6f + .4f * m; scaleX = k; scaleY = k },
+            label = "导出选中的助理",
+        ) { p ->
+            val k by animateFloatAsState(if (p) .9f else 1f, if (p) tween(70) else spring(dampingRatio = .5f, stiffness = 600f), label = "outPress")
+            val fill by animateColorAsState(if (armed) Skin.accent.copy(alpha = .18f) else veil(.08f), tween(220), label = "outDisc")
+            val ink by animateColorAsState(if (armed) Skin.accent else Page.muted, tween(220), label = "outInk")
+            Box(Modifier.size(36.dp).graphicsLayer { scaleX = k; scaleY = k }.background(fill, CircleShape), contentAlignment = Alignment.Center) { SvgIcon(outIc, ink, 19.dp, stroke = 1.7f) }
+        }
         Pressable(
             {
                 when {
                     !edit -> { val n = Memory.create(); nav.open(n.id, 0) }
-                    sel.isEmpty() -> nudge("先勾选要删的助理")
-                    sel.size >= Memory.all.size -> nudge("至少要留一位助理")
+                    sel.isEmpty() -> nudge("先勾选要删的助理", shake)
+                    sel.size >= Memory.all.size -> nudge("至少要留一位助理", shake)
                     else -> { hint = null; asking = true }
                 }
             },
@@ -254,7 +291,16 @@ internal fun ColumnScope.AssistantList(compact: Boolean, blur: Dp, nav: MineNav)
         val endRef = rememberUpdatedState<() -> Unit>({ end() })
         val editRef = rememberUpdatedState(edit)
 
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        val listScroll = rememberScrollState()
+        // 刚导进来的那位：滚到她那张卡，亮一下
+        LaunchedEffect(OnePack.lit) {
+            val at = OnePack.lit?.let { id -> Memory.all.indexOfFirst { it.id == id } } ?: return@LaunchedEffect
+            delay(260)
+            if (at >= 0) listScroll.animateScrollTo((step * (at - 1)).toInt().coerceAtLeast(0))
+            delay(1300)
+            OnePack.lit = null
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(listScroll)) {
             list.forEachIndexed { i, p ->
                 key(p.id) {
                     val vis = remember(p.id) { MutableTransitionState(p.id !in fresh) }
@@ -354,6 +400,11 @@ internal fun ColumnScope.AssistantList(compact: Boolean, blur: Dp, nav: MineNav)
             Spacer(Modifier.height(8.dp))
         }
 
+        ExportStrip(
+            export, Modifier.align(Alignment.BottomCenter).widthIn(max = 620.dp).padding(bottom = 8.dp),
+            onShare = { OnePack.share(ctx, it) }, onAgain = { startExport(again) }, onClose = { export = null },
+        )
+
         // 底下的提示条：删完 4 秒可撤销；没勾 / 全勾时一句提示
         val msg = undo?.let { u -> if (u.size == 1) "已删除 ${u[0].first.name} 和她的对话" else "已删除 ${u.size} 位助理和她们的对话" } ?: hint
         androidx.compose.animation.AnimatedVisibility(
@@ -410,8 +461,13 @@ private fun PersonaCard(p: Persona, i: Int, edit: Boolean, selected: Boolean, pr
         tween(if (pressed) 80 else 220), label = "fill",
     )
     val on = p.id == Memory.activeId
+    val glow = remember { Animatable(0f) }
+    val lit = OnePack.lit == p.id
+    LaunchedEffect(lit) { if (lit) { delay(260); glow.animateTo(.2f, tween(230)); glow.animateTo(0f, tween(1050, easing = Curves.standard)) } else glow.snapTo(0f) }
+    val warm = Skin.accent
     Row(
-        Modifier.fillMaxWidth().height(ROW_H.dp).block(RoundedCornerShape(20.dp), blur, fill).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().height(ROW_H.dp).block(RoundedCornerShape(20.dp), blur, fill)
+            .drawBehind { if (glow.value > 0f) drawRoundRect(warm.copy(alpha = glow.value), cornerRadius = androidx.compose.ui.geometry.CornerRadius(20.dp.toPx())) }.padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Initial(p.name, 44.dp)

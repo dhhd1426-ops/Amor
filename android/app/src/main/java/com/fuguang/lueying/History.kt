@@ -41,28 +41,7 @@ class ConvStore(private val prefs: Prefs) {
             val arr = JSONArray(file.takeIf { it.exists() }?.readText() ?: prefs.string(KEY) ?: return@runCatching)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val ms = o.optJSONArray("m") ?: JSONArray()
-                all += Conv(
-                    id = o.getString("id"),
-                    title = o.optString("t"),
-                    created = o.optLong("c"),
-                    updated = o.optLong("u"),
-                    pinned = o.optBoolean("p"),
-                    msgs = List(ms.length()) { k ->
-                        val m = ms.getJSONObject(k)
-                        ChatMsg(m.optString("r"), m.optString("x"), m.optString("k"), m.optJSONArray("i")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(), m.optLong("t"),
-                            m.optJSONArray("w")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
-                            m.optJSONArray("s")?.let { a -> List(a.length()) { a.getJSONObject(it).let { s -> ToolStep(s.optInt("a"), s.optString("n"), s.optString("t"), s.optString("d")) } } } ?: emptyList(),
-                            m.optJSONArray("v")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
-                            m.optJSONArray("f")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
-                            m.optJSONArray("wa")?.let { a -> List(a.length()) { a.optInt(it) } } ?: emptyList(),
-                            m.optString("pv"), m.optLong("tm"), lesson = m.optString("ls"), pact = m.optString("pc"), interrupted = m.optBoolean("ip"), by = m.optString("by"))
-                    },
-                    who = o.optString("a"),
-                    gist = o.optString("g"),
-                    gistAt = o.optLong("ga"),
-                    fold = FoldData.of(o.optJSONObject("fd")),
-                )
+                all += read(o)
             }
         }
         // 以前的对话没记归属：归到现在选着的那一位；助理已经删掉的，她的对话也一起清掉
@@ -127,6 +106,13 @@ class ConvStore(private val prefs: Prefs) {
         persist()
     }
 
+    /** 单独导入一位（OnePack）：把 [who] 名下的对话整个换成 [list]；空的就是都拿走。 */
+    internal fun swapOwn(who: String, list: List<Conv>) {
+        all.removeAll { it.who == who }
+        all.addAll(list)
+        persist()
+    }
+
     fun togglePin(id: String) {
         val i = all.indexOfFirst { it.id == id }
         if (i < 0) return
@@ -165,9 +151,7 @@ class ConvStore(private val prefs: Prefs) {
         Saver.put(f) {
             val arr = JSONArray()
             snap.sortedByDescending { it.updated }.forEach { c ->
-                val ms = JSONArray()
-                c.msgs.forEach { m -> ms.put(JSONObject().put("r", m.role).put("x", m.text).apply { if (m.think.isNotEmpty()) put("k", m.think); if (m.imgs.isNotEmpty()) put("i", JSONArray(m.imgs)); if (m.works.isNotEmpty()) put("w", JSONArray(m.works)); if (m.workAt.isNotEmpty()) put("wa", JSONArray(m.workAt)); if (m.clips.isNotEmpty()) put("v", JSONArray(m.clips)); if (m.files.isNotEmpty()) put("f", JSONArray(m.files)); if (m.steps.isNotEmpty()) put("s", JSONArray(m.steps.map { s -> JSONObject().put("a", s.at).put("n", s.name).put("t", s.title).put("d", s.detail) })); if (m.at > 0) put("t", m.at); if (m.pid.isNotEmpty()) put("pv", m.pid); if (m.thinkMs > 0) put("tm", m.thinkMs); if (m.lesson.isNotEmpty()) put("ls", m.lesson); if (m.pact.isNotEmpty()) put("pc", m.pact); if (m.interrupted) put("ip", true); if (m.by.isNotEmpty()) put("by", m.by) }) }
-                arr.put(JSONObject().put("id", c.id).put("t", c.title).put("c", c.created).put("u", c.updated).put("p", c.pinned).put("a", c.who).put("m", ms).apply { if (c.gist.isNotEmpty()) put("g", c.gist).put("ga", c.gistAt); c.fold?.let { put("fd", it.json()) } })
+                arr.put(json(c))
             }
             arr.toString()
         }
@@ -227,6 +211,36 @@ class ConvStore(private val prefs: Prefs) {
         private const val FILE = "chat-history.json"
         /** 这次打开以来写过一次文件了：设置里的旧副本只清一次。 */
         @Volatile private var migrated = false
+        /** 一段对话存成什么样、怎么读回来：存盘和单独导出（OnePack）用同一份。 */
+        internal fun json(c: Conv): JSONObject {
+            val ms = JSONArray()
+            c.msgs.forEach { m -> ms.put(JSONObject().put("r", m.role).put("x", m.text).apply { if (m.think.isNotEmpty()) put("k", m.think); if (m.imgs.isNotEmpty()) put("i", JSONArray(m.imgs)); if (m.works.isNotEmpty()) put("w", JSONArray(m.works)); if (m.workAt.isNotEmpty()) put("wa", JSONArray(m.workAt)); if (m.clips.isNotEmpty()) put("v", JSONArray(m.clips)); if (m.files.isNotEmpty()) put("f", JSONArray(m.files)); if (m.steps.isNotEmpty()) put("s", JSONArray(m.steps.map { s -> JSONObject().put("a", s.at).put("n", s.name).put("t", s.title).put("d", s.detail) })); if (m.at > 0) put("t", m.at); if (m.pid.isNotEmpty()) put("pv", m.pid); if (m.thinkMs > 0) put("tm", m.thinkMs); if (m.lesson.isNotEmpty()) put("ls", m.lesson); if (m.pact.isNotEmpty()) put("pc", m.pact); if (m.interrupted) put("ip", true); if (m.by.isNotEmpty()) put("by", m.by) }) }
+            return JSONObject().put("id", c.id).put("t", c.title).put("c", c.created).put("u", c.updated).put("p", c.pinned).put("a", c.who).put("m", ms).apply { if (c.gist.isNotEmpty()) put("g", c.gist).put("ga", c.gistAt); c.fold?.let { put("fd", it.json()) } }
+        }
+        internal fun read(o: JSONObject): Conv {
+            val ms = o.optJSONArray("m") ?: JSONArray()
+            return Conv(
+                id = o.getString("id"),
+                title = o.optString("t"),
+                created = o.optLong("c"),
+                updated = o.optLong("u"),
+                pinned = o.optBoolean("p"),
+                msgs = List(ms.length()) { k ->
+                    val m = ms.getJSONObject(k)
+                    ChatMsg(m.optString("r"), m.optString("x"), m.optString("k"), m.optJSONArray("i")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(), m.optLong("t"),
+                        m.optJSONArray("w")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
+                        m.optJSONArray("s")?.let { a -> List(a.length()) { a.getJSONObject(it).let { s -> ToolStep(s.optInt("a"), s.optString("n"), s.optString("t"), s.optString("d")) } } } ?: emptyList(),
+                        m.optJSONArray("v")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
+                        m.optJSONArray("f")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
+                        m.optJSONArray("wa")?.let { a -> List(a.length()) { a.optInt(it) } } ?: emptyList(),
+                        m.optString("pv"), m.optLong("tm"), lesson = m.optString("ls"), pact = m.optString("pc"), interrupted = m.optBoolean("ip"), by = m.optString("by"))
+                },
+                who = o.optString("a"),
+                gist = o.optString("g"),
+                gistAt = o.optLong("ga"),
+                fold = FoldData.of(o.optJSONObject("fd")),
+            )
+        }
         fun clock(t: Long): String = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(t))
     }
 }

@@ -89,17 +89,22 @@ private sealed interface Phase {
     /** 恢复：看完了，等你点「恢复并重启」。 */
     data class Confirm(val s: Backup.Staged) : Phase
     /** 恢复：这份读不了。 */
-    data class Bad(val why: String) : Phase
+    data class Bad(val why: String, val diag: String = "") : Phase
+    /** 选的是单独导出的一位助理（OnePack.kt）：看完了，等你定；正在放；放好了。都不用重启。 */
+    data class One(val s: Backup.Staged, val who: OnePack.Info) : Phase
+    data class OneWork(val who: OnePack.Info, val step: Int) : Phase
+    data class OneDone(val who: OnePack.Info, val undo: OnePack.Undo) : Phase
 }
 
 /**
  * 「我的」卡片里的「备份」行。点一下，从这一行上方长出一条和它一样宽的扁长条：左「备份数据」右「打包」。
  * 选一块：另一块退开，换成一行进度圈 + 步骤字 → 走满画出 ✓、轻弹，停一拍杏色光点迸开、轻震 → 写「存在 下载/Amor」+「发给… / 好」。
  * 点「好」或空白：长条缩回这一行，副标题换成「刚刚备份 · 3.8 MB」。
+ * 选的要是单独导出的一位助理：她不在就「导入」，她还在就「两个都留 / 换成这份」，当场放好，能撤销、能去看看（原型 Lqt555doLUmf8tmrK2CD3R）。
  * 第三格「恢复」（第 561 版，原型 Sd6NmbsWgxfupqEukqnAet）：选一份 .fgly 或打包的 .zip → 读出是哪天的、多大 →「恢复并重启」（Backup.stage / commit）。
  */
 @Composable
-internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
+internal fun BackupRow(i: Int, t: Float, flat: Boolean = false, /** 导入一位助理后「去看看」：去助理列表。 */ onSee: () -> Unit = {}) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -108,17 +113,17 @@ internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
     var line by remember { mutableStateOf(if (FgApp.restored) "已恢复到选的那份备份" else Backup.lastLine()) }
     var sizes by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var rowW by remember { mutableStateOf(0) }
-    val working = phase is Phase.Work || phase is Phase.Reading
+    val working = phase is Phase.Work || phase is Phase.Reading || phase is Phase.OneWork
 
-    fun close() { if (!working) { if (phase is Phase.Confirm) Backup.discard(ctx); shown.targetState = false } }
+    fun close() { if (!working) { if (phase is Phase.Confirm || phase is Phase.One) Backup.discard(ctx); shown.targetState = false } }
     // 恢复：系统的文件选择（.fgly 没有专门的类型，所以什么文件都让选，选错了读的时候会说）
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             phase = Phase.Reading
             scope.launch {
                 delay(300)
-                phase = runCatching { Phase.Confirm(Backup.stage(ctx, uri)) }.getOrElse { e ->
-                    Phase.Bad(if (e is Backup.NotBackup) "这不是 Amor 的备份" else "读不了：${e.message?.take(18) ?: "出了点问题"}")
+                phase = runCatching { val s = Backup.stage(ctx, uri); s.one?.let { Phase.One(s, it) } ?: Phase.Confirm(s) }.getOrElse { e ->
+                    if (e is Backup.NotBackup) Phase.Bad("这不是 Amor 的备份") else Phase.Bad("读不了：${e.message?.take(18) ?: "出了点问题"}", OnePack.diag("读备份", e))
                 }
                 if (phase is Phase.Bad) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             }
@@ -152,6 +157,19 @@ internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
         }
     }
 
+    // 把选中的这位放进来：她还在时 both = 两个都留，否则换成这份
+    fun bring(p: Phase.One, both: Boolean) {
+        phase = Phase.OneWork(p.who, 0)
+        scope.launch {
+            delay(420)
+            phase = runCatching {
+                val u = OnePack.bring(ctx, p.who, both) { phase = Phase.OneWork(p.who, 1); delay(420) }
+                Phase.OneDone(p.who, u)
+            }.getOrElse { e -> if (e is kotlinx.coroutines.CancellationException) throw e; Backup.discard(ctx); Phase.Bad("没放进来：${e.message?.take(24) ?: "出了点问题"}", OnePack.diag("导入 ${p.who.name}", e)) }
+            if (phase is Phase.Bad) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
     Box(Modifier.onSizeChanged { rowW = it.width }) {
         MineRow(i, t, "备份", "", {
             if (shown.targetState) close()
@@ -182,7 +200,13 @@ internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
                 onDismissRequest = { close() },
                 properties = PopupProperties(focusable = true, clippingEnabled = false),
             ) {
-                BackupStrip(shown, phase, sizes, with(d) { rowW.toDp() }, onPick = ::start, onClose = ::close, onAgain = { if (phase is Phase.Confirm) Backup.discard(ctx); phase = Phase.Choose }, onShare = { r -> Backup.share(ctx, r) }, onRestore = { Backup.commit(ctx) })
+                BackupStrip(shown, phase, sizes, with(d) { rowW.toDp() }, onPick = ::start, onClose = ::close, onAgain = { if (phase is Phase.Confirm || phase is Phase.One) Backup.discard(ctx); phase = Phase.Choose }, onShare = { r -> Backup.share(ctx, r) }, onRestore = { Backup.commit(ctx) },
+                    onOne = { both -> (phase as? Phase.One)?.let { bring(it, both) } },
+                    onUndo = { u ->
+                        runCatching { OnePack.undo(u) }.onSuccess { shown.targetState = false }
+                            .onFailure { e -> phase = Phase.Bad("没撤销成：${e.message?.take(24) ?: "出了点问题"}", OnePack.diag("撤销导入 ${u.name}", e)) }
+                    },
+                    onSee = { u -> OnePack.lit = u.id; shown.targetState = false; onSee() })
             }
         }
     }
@@ -192,6 +216,7 @@ internal fun BackupRow(i: Int, t: Float, flat: Boolean = false) {
 private fun BackupStrip(
     shown: MutableTransitionState<Boolean>, phase: Phase, sizes: Pair<Long, Long>?, width: androidx.compose.ui.unit.Dp,
     onPick: (Int) -> Unit, onClose: () -> Unit, onAgain: () -> Unit, onShare: (Backup.Result) -> Unit, onRestore: () -> Unit,
+    onOne: (Boolean) -> Unit, onUndo: (OnePack.Undo) -> Unit, onSee: (OnePack.Undo) -> Unit,
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     var burstAt by remember { mutableStateOf<Offset?>(null) }
@@ -211,13 +236,18 @@ private fun BackupStrip(
                         if (choosing) Tiles(sizes, onPick)
                         else WorkLine(phase, onCheck = { burstAt = it - origin })
                     }
-                    val end = phase is Phase.Done || phase is Phase.Fail || phase is Phase.Confirm || phase is Phase.Bad
+                    val end = phase is Phase.Done || phase is Phase.Fail || phase is Phase.Confirm || phase is Phase.Bad || phase is Phase.One || phase is Phase.OneDone
+                    if (phase is Phase.Bad && phase.diag.isNotEmpty()) Column(Modifier.padding(top = 6.dp)) { DiagBox(phase.diag) }
                     AnimatedVisibility(end, enter = fadeIn(tween(260, 160)) + expandVertically(tween(280, 80, Curves.standard)), exit = fadeOut(tween(120))) {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             when (phase) {
                                 is Phase.Done -> { Pill("发给…", false, Modifier.weight(1f)) { onShare(phase.r) }; Pill("好", true, Modifier.weight(1f), onClose) }
                                 is Phase.Fail -> { Pill("算了", false, Modifier.weight(1f), onClose); Pill("再试一次", true, Modifier.weight(1f), onAgain) }
                                 is Phase.Confirm -> { Pill("不了", false, Modifier.weight(1f), onAgain); Pill("恢复并重启", true, Modifier.weight(1f), onRestore) }
+                                is Phase.One ->
+                                    if (phase.who.here) { Pill("两个都留", false, Modifier.weight(1f)) { onOne(true) }; Pill("换成这份", true, Modifier.weight(1f)) { onOne(false) } }
+                                    else { Pill("不了", false, Modifier.weight(1f), onAgain); Pill("导入", true, Modifier.weight(1f)) { onOne(false) } }
+                                is Phase.OneDone -> { Pill("撤销", false, Modifier.weight(1f)) { onUndo(phase.undo) }; Pill("去看看", true, Modifier.weight(1f)) { onSee(phase.undo) } }
                                 is Phase.Bad -> { Pill("算了", false, Modifier.weight(1f), onClose); Pill("换一份", true, Modifier.weight(1f), onAgain) }
                                 else -> {}
                             }
@@ -281,11 +311,17 @@ private fun WorkLine(phase: Phase, onCheck: (Offset) -> Unit) {
             "$day · ${Backup.mb(phase.s.bytes)}" to "恢复后，这台手机上现在的内容会被换掉"
         }
         is Phase.Bad -> "读不了" to phase.why
+        is Phase.One -> {
+            val day = if (phase.s.at > 0) " · " + java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(phase.s.at)) else ""
+            phase.who.name + day to phase.who.sub
+        }
+        is Phase.OneWork -> "导入 ${phase.who.name}" to (if (phase.step == 0) "放回照片和作品" else "放回对话和记忆")
+        is Phase.OneDone -> (if (phase.undo.swapped) "已换成这份 ${phase.undo.name}" else "${phase.undo.name} 回来了") to phase.who.sub
         else -> "" to ""
     }
     val restoring = phase is Phase.Reading || phase is Phase.Confirm || phase is Phase.Bad
     val failed = phase is Phase.Fail || phase is Phase.Bad
-    val frac = when (phase) { is Phase.Work -> (phase.step + 1f) / steps.size; is Phase.Reading -> .5f; is Phase.Fail, is Phase.Bad -> .55f; else -> 1f }
+    val frac = when (phase) { is Phase.Work -> (phase.step + 1f) / steps.size; is Phase.Reading -> .5f; is Phase.OneWork -> .4f + .5f * phase.step; is Phase.Fail, is Phase.Bad -> .55f; else -> 1f }
     val shake = remember { Animatable(0f) }
     LaunchedEffect(failed) {
         if (failed) shake.animateTo(0f, keyframes { durationMillis = 360; -5f at 70; 4f at 160; -2f at 250; 0f at 360 })
@@ -294,7 +330,8 @@ private fun WorkLine(phase: Phase, onCheck: (Offset) -> Unit) {
         Modifier.fillMaxWidth().heightIn(min = 46.dp).graphicsLayer { translationX = shake.value * density }.padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(if (restoring) up else if (pack) box else doc)
+        val who = when (phase) { is Phase.One -> phase.who.name; is Phase.OneWork -> phase.who.name; is Phase.OneDone -> phase.who.name; else -> null }
+        if (who != null) Initial(who, 32.dp) else Glyph(if (restoring) up else if (pack) box else doc)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             AnimatedContent(title, transitionSpec = { fadeIn(tween(220, 60)) togetherWith fadeOut(tween(120)) }, label = "t") { Txt(it, Page.ink, 14.sp, maxLines = 1) }
@@ -305,7 +342,7 @@ private fun WorkLine(phase: Phase, onCheck: (Offset) -> Unit) {
             ) { Txt(it, Page.muted, 11.5.sp, maxLines = 2) }
         }
         Spacer(Modifier.width(8.dp))
-        Ring(frac, phase is Phase.Done, failed, onCheck)
+        if (phase !is Phase.One) Ring(frac, phase is Phase.Done || phase is Phase.OneDone, failed, onCheck)
     }
 }
 
@@ -347,5 +384,60 @@ private fun Ring(frac: Float, done: Boolean, failed: Boolean, onCheck: (Offset) 
 private fun Pill(text: String, main: Boolean, modifier: Modifier, onClick: () -> Unit) {
     PressSurface(onClick, modifier.height(38.dp), fill = if (main) warm else veil(.07f), pressedFill = if (main) warm.copy(alpha = .85f) else veil(.12f), pressScale = .96f, label = text) {
         Txt(text, if (main) Skin.onAccent else Page.ink.copy(alpha = .86f), 13.5.sp)
+    }
+}
+
+/* ---------- 单独导出（助理列表底下那一条） ---------- */
+
+/** 导出进行到哪：[name] 是谁或几位；step 0 对话和记忆、1 照片和作品、2 存进下载。 */
+internal sealed interface ExportPhase {
+    val name: String
+    data class Work(override val name: String, val step: Int) : ExportPhase
+    data class Done(override val name: String, val files: List<Backup.Result>) : ExportPhase
+    data class Fail(override val name: String, val why: String, val diag: String) : ExportPhase
+}
+
+/** 助理列表里点了导出：从底下浮出一条，进度圈 → ✓ 迸光点 →「发给… / 好」；没存成给诊断框。null = 收着。 */
+@Composable
+internal fun ExportStrip(phase: ExportPhase?, modifier: Modifier, onShare: (List<Backup.Result>) -> Unit, onAgain: () -> Unit, onClose: () -> Unit) {
+    var kept by remember { mutableStateOf<ExportPhase?>(null) }
+    if (phase != null) kept = phase
+    AnimatedVisibility(
+        phase != null, modifier,
+        enter = slideInVertically(spring(dampingRatio = .806f, stiffness = 260f)) { it } + fadeIn(tween(200)),
+        exit = slideOutVertically(tween(240, easing = Curves.accel)) { it } + fadeOut(tween(180)),
+    ) {
+        val p = kept ?: return@AnimatedVisibility
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        var burstAt by remember { mutableStateOf<Offset?>(null) }
+        Box(Modifier.onGloballyPositioned { origin = it.boundsInRoot().topLeft }) {
+            Column(Modifier.fillMaxWidth().background(stripFill, RoundedCornerShape(20.dp)).padding(6.dp).animateContentSize(spring(dampingRatio = .9f, stiffness = 500f))) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Initial(p.name, 32.dp)
+                    Spacer(Modifier.width(10.dp))
+                    val (title, sub) = when (p) {
+                        is ExportPhase.Work -> "导出 ${p.name}" to listOf("整理对话和记忆", "带上照片和作品", "存进下载")[p.step.coerceIn(0, 2)]
+                        is ExportPhase.Done -> "导出好了" to "下载/${Backup.FOLDER} · ${Backup.mb(p.files.sumOf { it.bytes })}"
+                        is ExportPhase.Fail -> "没存成" to p.why
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Txt(title, Page.ink, 14.sp, maxLines = 1)
+                        AnimatedContent(
+                            sub,
+                            transitionSpec = { (fadeIn(tween(240, 60)) + slideInVertically(tween(280, 60, Curves.standard)) { it / 2 }) togetherWith (fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 2 }) },
+                            label = "exportSub",
+                        ) { Txt(it, Page.muted, 11.5.sp, maxLines = 2) }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Ring(if (p is ExportPhase.Work) (p.step + 1) / 3f else if (p is ExportPhase.Fail) .55f else 1f, p is ExportPhase.Done, p is ExportPhase.Fail) { burstAt = it - origin }
+                }
+                if (p is ExportPhase.Fail) Column(Modifier.padding(top = 6.dp)) { DiagBox(p.diag) }
+                if (p !is ExportPhase.Work) Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (p is ExportPhase.Done) { Pill("发给…", false, Modifier.weight(1f)) { onShare(p.files) }; Pill("好", true, Modifier.weight(1f), onClose) }
+                    else { Pill("算了", false, Modifier.weight(1f), onClose); Pill("再试一次", true, Modifier.weight(1f), onAgain) }
+                }
+            }
+            burstAt?.let { Burst(it, Modifier.matchParentSize()) { burstAt = null } }
+        }
     }
 }

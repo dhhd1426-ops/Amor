@@ -153,16 +153,16 @@ object Backup {
     // ---------- 恢复 ----------
 
     /** 暂存好的一份备份：多少个文件、多大、里面有没有对话记录。 */
-    class Staged(val files: Int, val bytes: Long, val prefs: Int, val at: Long)
+    class Staged(val files: Int, val bytes: Long, val prefs: Int, val at: Long, /** 不是整份备份，是单独导出的一位助理（OnePack.kt）。 */ val one: OnePack.Info? = null)
     class NotBackup : Exception("这不是 Amor 的备份")
 
-    private fun stageDir(ctx: Context) = File(ctx.applicationInfo.dataDir, STAGE)
+    internal fun stageDir(ctx: Context) = File(ctx.applicationInfo.dataDir, STAGE)
 
     /** 把选中的 .fgly 或打包的 .zip 解到暂存目录（还没换进去）。打包的 zip 里那个安装包跳过。 */
     suspend fun stage(ctx: Context, uri: Uri): Staged = withContext(Dispatchers.IO) {
         val dir = stageDir(ctx)
         dir.deleteRecursively(); dir.mkdirs()
-        var files = 0; var bytes = 0L; var prefs = 0; var mark = false; var at = 0L
+        var files = 0; var bytes = 0L; var prefs = 0; var mark = false; var at = 0L; var one = false
         fun take(z: java.util.zip.ZipInputStream) {
             while (true) {
                 val e = z.nextEntry ?: break
@@ -170,6 +170,8 @@ object Backup {
                 if (e.isDirectory) continue
                 if (n == "fgly.txt") { mark = true; at = z.readBytes().toString(Charsets.UTF_8).lines().getOrNull(1)?.trim()?.toLongOrNull() ?: 0L; continue }
                 if (n.endsWith(".fgly")) { take(java.util.zip.ZipInputStream(NoCloseIn(z))); continue }
+                // 单独导出的一位助理：整个放进暂存目录，认出来以后走 OnePack，不重启
+                if (n == OnePack.JSON) { one = true; File(dir, n).outputStream().use { o -> bytes += z.copyTo(o) }; files++; continue }
                 val top = n.substringBefore('/')
                 if (top !in setOf("shared_prefs", "files", "no_backup", "webview")) continue
                 val out = File(dir, n)
@@ -183,6 +185,7 @@ object Backup {
         try {
             ctx.contentResolver.openInputStream(uri)!!.use { ins -> java.util.zip.ZipInputStream(ins.buffered(1 shl 16)).use { take(it) } }
         } catch (e: Throwable) { dir.deleteRecursively(); throw e }
+        if (mark && one) return@withContext runCatching { Staged(files, bytes, prefs, at, OnePack.peek(dir)) }.getOrElse { dir.deleteRecursively(); throw it }
         if (!mark || prefs == 0) { dir.deleteRecursively(); throw NotBackup() }
         Staged(files, bytes, prefs, at)
     }

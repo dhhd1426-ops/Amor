@@ -29,6 +29,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -55,6 +58,10 @@ internal fun ChatHello(compact: Boolean, store: AssistantStore, chat: ChatState)
     var line by remember(her.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(her.id) { line = Greet.line(her, store, chat.history) }
     val still = Toy.still()
+    // 标志和问候此刻在窗口的哪儿：你开口时从这里飞上去（HelloLand.kt）。键盘升降时逐帧更新，不引起重组
+    val place = remember(her.id) { HelloAt() }
+    // 上次打出来、你没接话的那句作废：新的一句还没出来你就开口，不把旧的算进来
+    androidx.compose.runtime.DisposableEffect(chat, her.id) { chat.hello = null; onDispose { } }
     // 打字开始后过了多少毫秒；-1 = 还没开始。只在绘制里读
     val clock = remember { mutableLongStateOf(-1L) }
     LaunchedEffect(line) {
@@ -62,6 +69,8 @@ internal fun ChatHello(compact: Boolean, store: AssistantStore, chat: ChatState)
         clock.longValue = -1L
         delay(((InkPlan.total * .82f).toLong() - (System.currentTimeMillis() - born)).coerceAtLeast(0L))
         Whale.say(text)
+        // 从这一刻起她算说过这句了：你一开口，它就成为对话的第一条
+        chat.hello = Greeting(her.id, text, System.currentTimeMillis(), place)
         val end = text.length * CHAR + HALF * 4
         if (still) { clock.longValue = end; return@LaunchedEffect }
         val t0 = withFrameMillis { it }
@@ -87,18 +96,19 @@ internal fun ChatHello(compact: Boolean, store: AssistantStore, chat: ChatState)
     ) {
         // 三段空白按比例分：stage=0 时上下各半、中间没有（居中）；stage=1 时全给中间（一上一下）
         Spacer(Modifier.weight(1.001f - stage))
-        AmorMark(minOf(big + (small - big) * stage, room).dp, Skin.accent)
+        AmorMark(minOf(big + (small - big) * stage, room).dp, Skin.accent, Modifier.onGloballyPositioned { place.mark = it.boundsInWindow() })
         Spacer(Modifier.height(6.dp))
         Spacer(Modifier.weight(.001f + 2f * stage))
         val text = line.orEmpty()
         val base = if (compact) 23f else 26f
         // 长一点的句子字号往下收，始终一行
         val fs = if (text.length > 10) maxOf(base - 6f, base - (text.length - 10) * 1.1f) else base
+        androidx.compose.runtime.SideEffect { place.size = fs }
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
         val caret = Skin.accent
         BasicText(
             text,
-            Modifier.drawWithContent {
+            Modifier.onGloballyPositioned { place.line = it.positionInWindow() }.drawWithContent {
                 val t = clock.longValue
                 if (t < 0L || text.isEmpty()) return@drawWithContent
                 val n = text.length

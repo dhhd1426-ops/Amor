@@ -13,6 +13,7 @@ import java.util.Calendar
  * 口吻是她自己的（成熟、温和，不撒娇），一句不超过十六个字、带标点。
  * 开新对话时：手上有刚想好的（一个半小时内）就直接用，没有就当场问她（最多等 [WAIT] 毫秒），再不行用备用表。
  * 用掉一句后，后台接着想下一句。
+ * 你一开口，这句就存成这段对话的第一条，算她说的（ChatState.send；原型 EkuW1rM2ENvUpBxWmDmpHk）：往回翻看得到，她也知道是自己先开的口。没开口就不存，不会多出空对话。
  */
 object Greet {
     private const val WAIT = 2600L
@@ -33,6 +34,14 @@ object Greet {
         scope.launch { ask(p, store, convs)?.let { ready[p.id] = System.currentTimeMillis() to it } }
         return got
     }
+
+    /**
+     * 对话是她先开口的（问候、按约定来找你的那句）：发给模型的第一条必须是用户的，有的供应商还不收连着两条同一边的，
+     * 所以最前面垫一句说明。只改发出去的那份；每轮一样，能缓存。[whole] 这段是从第一条发起的（没清空、没折成前情）。
+     */
+    fun opened(history: List<ChatMsg>, whole: Boolean, who: String): List<ChatMsg> =
+        if (!whole || history.firstOrNull()?.role != "assistant") history
+        else listOf(ChatMsg("user", "（这段对话刚打开，${who}还没开口，你先说的话。下面第一句就是你自己说的。）", at = history[0].at)) + history
 
     private fun remember(id: String, s: String) {
         val q = said.getOrPut(id) { ArrayDeque() }

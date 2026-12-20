@@ -175,6 +175,10 @@ class ChatState(val history: ConvStore) {
     var draft by mutableStateOf("")
     /** 输入框里排着要发的照片、文件（Attach.kt 的引用）。 */
     val atts = mutableStateListOf<String>()
+    /** 新对话正中那句问候（ChatHello 打出来时记下）：是谁说的、哪句、什么时候；你一开口就成为这段对话的第一条。 */
+    var hello: Greeting? = null
+    /** 你刚开口：那句问候正从正中飞到对话最上面（HelloLand.kt）；飞完清掉。 */
+    var landing by mutableStateOf<HelloAt?>(null)
     /** 每发一条消息加一，用来触发“把这条消息滑到屏幕上方”。 */
     var sent by mutableIntStateOf(0)
     private var streamDone = false
@@ -198,7 +202,7 @@ class ChatState(val history: ConvStore) {
         messages.clear(); queue.clear(); partial = ""; shown = 0f; busy = false; thinking = false; thinkText = ""; error = null; needsSetup = false
         convId = null
         project = null
-        roster.clear(); turnWho = ""; turnDiag = ""; hushing = false
+        roster.clear(); turnWho = ""; turnDiag = ""; hushing = false; landing = null
     }
 
     /** 打开记录里的一段对话。 */
@@ -206,6 +210,7 @@ class ChatState(val history: ConvStore) {
         // 对话只属于一位助理：打开别人的对话，就换到她那边
         if (c.who.isNotEmpty() && c.who != Memory.activeId) Memory.get(c.who)?.let { Memory.use(it) }
         reset()
+        hello = null
         messages.addAll(c.msgs)
         convId = c.id
         project = Projects.of(c.id)
@@ -254,10 +259,13 @@ class ChatState(val history: ConvStore) {
         if (correcting) slips += Lessons.CORRECT
         if (editing in messages.indices) { slips += Lessons.REDO; while (messages.size > editing) messages.removeAt(messages.lastIndex) }
         editing = -1
+        // 新对话的第一句：她那句问候先进对话，算她说的
+        if (messages.isEmpty()) hello?.takeIf { it.who == Memory.activeId }?.let { h -> messages.add(ChatMsg("assistant", h.text, at = h.at)); landing = h.place }
+        hello = null
         // 文字里有抖音链接：卡片挂在这条消息下面（先是「正在认」，认出了就填满）
         messages.add(ChatMsg("user", AssistantExt.applyRegex(AssistantExt.of(Memory.active), text, false, AssistantExt.Target.PERSIST), clips = listOfNotNull(VideoStore.offer(text)?.link, PanStore.offer(text)?.link), files = atts.toList()))
         atts.clear()
-        Memory.touch(newChat = messages.size == 1)
+        Memory.touch(newChat = messages.count { it.role == "user" } == 1)
         // 每天第一次来找她：后台把之前没理过的记忆理一遍、过完的周月年收拢（MemoryLearn.kt）
         Reflect.daily(Memory.active)
         persist()
@@ -482,7 +490,7 @@ class ChatState(val history: ConvStore) {
                         m.copy(text = t)
                     } else if (m.role == "assistant") m.copy(text = AssistantExt.applyRegex(ax, m.text, true, AssistantExt.Target.SEND)) else m
                 }
-                val heard = if (grouped) GroupTalk.view(shaped, who.id, hostId, { t -> ToolText.clean(t) }) { id -> Groups.nameOf(id, cur) } else shaped
+                val heard = Greet.opened(if (grouped) GroupTalk.view(shaped, who.id, hostId, { t -> ToolText.clean(t) }) { id -> Groups.nameOf(id, cur) } else shaped, sent0.firstOrNull() == history.firstOrNull(), Memory.userCall)
                 val woven = Entries.weave(who, heard, (Lessons.aside(shownLessons, slips) + Fold.note(conv0).let { if (it.isEmpty()) "" else "\n$it" }).trim())
                 val withPresets = ax.presets.map { ChatMsg(it.role, it.text, at = woven.firstOrNull()?.at ?: System.currentTimeMillis()) } + woven
                 val lore = WorldBooks.inject(who, cur, sysBase, withPresets, ax.perConvInject)
@@ -1361,14 +1369,18 @@ private fun Conversation(
         FoldUi.glow = null
     }
 
+    // 她先开口的对话，你的第一句不往上滑：一滑，她那句刚落下就被推出屏幕（她开头说得长、你那句已经在下面的照旧滑）
+    val opening = lastUser > 0 && chat.messages.take(lastUser).none { it.role == "user" }
+    val stay = opening && lastUserTop < viewport * .4f
+    fun restAt() = if (opening && lastUserTop < viewport * .4f) 0 else (lastUserTop - gapPx).toInt().coerceAtLeast(0)
     // 发出一条消息后，把它滑到屏幕上方（之后回复写出来时屏幕不动）
     LaunchedEffect(chat.sent) {
         if (chat.sent == 0) return@LaunchedEffect
         repeat(3) { withFrameNanos { } }
-        scroll.animateScrollTo((lastUserTop - gapPx).toInt().coerceAtLeast(0))
+        scroll.animateScrollTo(restAt())
     }
     // 打开时停在最新处
-    LaunchedEffect(Unit) { withFrameNanos { }; withFrameNanos { }; scroll.scrollTo((lastUserTop - gapPx).toInt().coerceAtLeast(0)) }
+    LaunchedEffect(Unit) { withFrameNanos { }; withFrameNanos { }; scroll.scrollTo(restAt()) }
     // 刚有人进来或离开：那一行要是落在屏幕下面，滑下去露出来
     LaunchedEffect(notes.size) {
         if (notes.isEmpty() || System.currentTimeMillis() - notes.last().at > 1200) return@LaunchedEffect
@@ -1379,7 +1391,7 @@ private fun Conversation(
 
     // 最后一条你的消息下面留足空白，让它能滑到屏幕上方；回答越长空白越少，屏幕位置不变
     // 滑到最末，最后一行停在胶囊上方 50dp（tailPx），不落进底下的渐隐里
-    val spacerPx = if (lastUser < 0) tailPx else max(tailPx, viewport - (endY - lastUserTop) - with(density) { 22.dp.toPx() })
+    val spacerPx = if (lastUser < 0) tailPx else max(tailPx, viewport - (endY - if (stay) 0f else lastUserTop) - with(density) { 22.dp.toPx() })
 
     // 两头渐隐，不被一刀切开（docs/界面.md）。顶上：字滑上去慢慢淡掉，淡的高度跟着滑动距离长到 40dp，还在最顶上时第一行不淡（原型 XYDpQVepjD8DweQeihE8EX）。
     // 底下：对话垫到输入胶囊身后，从胶囊上沿往上 40dp 起淡，到这一块的下沿（胶囊中线）淡完；只淡字和卡片，壁纸不压暗（原型 HvP3Z9jwvvRDhj6xciZhyR）。
@@ -1449,7 +1461,7 @@ private fun Conversation(
                         // 连着两条回复之间空 20dp；上面刚有一行「进来了」就只空 10dp
                         SpeakerTag(multi, GroupTalk.speaker(m, hostId), chat.convId, if (notes.any { it.at > prevAt && it.at <= m.at }) 10.dp else if (i > 0 && chat.messages[i - 1].role != "user") 20.dp else 0.dp)
                         if (m.pact.isNotEmpty()) PactTag(m.pact) else ThinkRow(m.think, m.steps, live = false, summary = ThinkTidy.summaryStyle(m.pid.ifEmpty { store.activeProvider }), thinkMs = m.thinkMs, fetch = i == chat.landed) { onThink(i) }
-                        Box(Modifier.fillMaxWidth().longPressMsg(i, pressed == i, onLong)) {
+                        Box(Modifier.fillMaxWidth().then(if (i == 0) Modifier.helloLand(chat, replyStyle) else Modifier).longPressMsg(i, pressed == i, onLong)) {
                             ReplyFlow(remember(m.text) { ToolText.clean(m.text) }, m.works, m.workAt, null, false, onWork, chat, store) { t, f -> Reply(t, compact, f) }
                         }
                         UsedSkills(m.steps)

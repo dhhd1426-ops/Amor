@@ -191,6 +191,15 @@ object MemK {
         prefs?.putString(KEY, o.toString())
     }
 
+    /** 单独导出 / 导入一位（OnePack）：这几段对话整理到第几条、摘要写到第几条。 */
+    internal fun progress(convs: Set<String>): JSONObject =
+        JSONObject().put("m", JSONObject(marks.filterKeys { it in convs } as Map<*, *>)).put("s", JSONObject(sums.filterKeys { it in convs } as Map<*, *>))
+    internal fun putProgress(o: JSONObject) {
+        o.optJSONObject("m")?.let { m -> m.keys().forEach { k -> marks[k] = m.optInt(k, -1) } }
+        o.optJSONObject("s")?.let { m -> m.keys().forEach { k -> sums[k] = m.optInt(k) } }
+        save()
+    }
+
     /* ---------- 查 ---------- */
 
     private val ORDER = compareBy<KMem>({ if (it.global) 0 else 1 }, { it.created }, { it.id })

@@ -244,7 +244,7 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
         }
     }
     MineGroup(6, t) {
-        Column(Modifier.spot("backup")) { BackupRow(0, 1f, flat = true) }
+        Column(Modifier.spot("backup")) { BackupRow(0, 1f, flat = true) { onGo("assistant") } }
         MineRow(0, 1f, "关于 Amor", "", { onGo("about") }, glyph = { SvgIcon(Icons.spark, ico, 21.dp, stroke = 1.2f) }, flat = true) {}
     }
 }

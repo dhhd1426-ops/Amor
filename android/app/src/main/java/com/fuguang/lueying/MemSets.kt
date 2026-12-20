@@ -79,9 +79,7 @@ object MemSets {
                 val aid = e.optString("aid")
                 // 收着的是别人写的那套：上次换回原来以后留给撤销的，撤销的机会过去了，不再留
                 if (aid.isEmpty() || e.optBoolean("fake")) continue
-                val her = e.optJSONArray("her")?.let { h -> (0 until h.length()).mapNotNull { h.optJSONObject(it) }.map { Memory.memOf(it) } }.orEmpty()
-                val k = e.optJSONArray("k")?.let { h -> (0 until h.length()).mapNotNull { h.optJSONObject(it) }.mapNotNull { MemK.entryOf(it) } }.orEmpty()
-                kept[aid] = Kept(e.optString("by"), e.optLong("at"), false, her, k)
+                kept[aid] = unpack(e)
                 live[aid] = e.optString("by")
             }
         } catch (e: Exception) {
@@ -91,14 +89,29 @@ object MemSets {
         }
     }
 
+    private fun pack(aid: String, s: Kept) =
+        JSONObject().put("aid", aid).put("by", s.by).put("at", s.at).put("fake", s.fake)
+            .put("her", JSONArray().apply { s.her.forEach { put(Memory.memJson(it)) } })
+            .put("k", JSONArray().apply { s.k.forEach { put(MemK.entryJson(it)) } })
+
+    private fun unpack(e: JSONObject): Kept {
+        val her = e.optJSONArray("her")?.let { h -> (0 until h.length()).mapNotNull { h.optJSONObject(it) }.map { Memory.memOf(it) } }.orEmpty()
+        val k = e.optJSONArray("k")?.let { h -> (0 until h.length()).mapNotNull { h.optJSONObject(it) }.mapNotNull { MemK.entryOf(it) } }.orEmpty()
+        return Kept(e.optString("by"), e.optLong("at"), false, her, k)
+    }
+
+    /** 单独导出 / 导入一位（OnePack）：她正用着别人写的那套时，收着的原来那套也跟着走；null = 没有收着的。 */
+    internal fun json(aid: String): JSONObject? = kept[aid]?.takeIf { !it.fake && on(aid) }?.let { pack(aid, it) }
+    internal fun put(aid: String, o: JSONObject?) {
+        if (o == null) { if (kept.remove(aid) == null && !live.containsKey(aid)) return; live.remove(aid) }
+        else { kept[aid] = unpack(o); live[aid] = o.optString("by") }
+        save()
+    }
+
     private fun save() {
         val a = JSONArray()
         kept.forEach { (aid, s) ->
-            a.put(
-                JSONObject().put("aid", aid).put("by", s.by).put("at", s.at).put("fake", s.fake)
-                    .put("her", JSONArray().apply { s.her.forEach { put(Memory.memJson(it)) } })
-                    .put("k", JSONArray().apply { s.k.forEach { put(MemK.entryJson(it)) } }),
-            )
+            a.put(pack(aid, s))
         }
         prefs?.putString(KEY, JSONObject().put("sets", a).toString())
     }

@@ -28,31 +28,42 @@ object Groups {
         val f = File(ctx.filesDir, "groups.json").also { file = it }
         runCatching {
             if (!f.exists()) return@runCatching
-            val o = JSONObject(f.readText())
-            o.optJSONObject("g")?.let { g ->
-                g.keys().forEach { k ->
-                    val a = g.optJSONArray(k) ?: JSONArray()
-                    val ids = List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() }
-                    if (ids.isNotEmpty()) guests[k] = ids
-                }
+            load(JSONObject(f.readText()))
+        }
+    }
+
+    private fun load(o: JSONObject) {
+        o.optJSONObject("g")?.let { g ->
+            g.keys().forEach { k ->
+                val a = g.optJSONArray(k) ?: JSONArray()
+                val ids = List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() }
+                if (ids.isNotEmpty()) guests[k] = ids
             }
-            o.optJSONObject("e")?.let { e ->
-                e.keys().forEach { k ->
-                    val a = e.optJSONArray(k) ?: JSONArray()
-                    val log = List(a.length()) { a.getJSONObject(it).let { x -> Event(x.optLong("t"), x.optString("w"), x.optString("n"), x.optBoolean("j")) } }
-                    if (log.isNotEmpty()) events[k] = log
-                }
+        }
+        o.optJSONObject("e")?.let { e ->
+            e.keys().forEach { k ->
+                val a = e.optJSONArray(k) ?: JSONArray()
+                val log = List(a.length()) { a.getJSONObject(it).let { x -> Event(x.optLong("t"), x.optString("w"), x.optString("n"), x.optBoolean("j")) } }
+                if (log.isNotEmpty()) events[k] = log
             }
         }
     }
 
+    /** 单独导出 / 导入一位（OnePack）：这几段对话里拉进过谁。 */
+    internal fun jsonOf(convs: Set<String>): JSONObject = json { it in convs }
+    internal fun put(o: JSONObject) { load(o); persist() }
+
     private fun persist() {
         val f = file ?: return
-        val g = JSONObject(); guests.forEach { (k, v) -> g.put(k, JSONArray(v)) }
-        val e = JSONObject()
-        events.forEach { (k, v) -> e.put(k, JSONArray(v.map { x -> JSONObject().put("t", x.at).put("w", x.who).put("n", x.name).put("j", x.joined) })) }
-        val text = JSONObject().put("g", g).put("e", e).toString()
+        val text = json { true }.toString()
         ConvStore.Saver.put(f) { text }
+    }
+
+    private fun json(keep: (String) -> Boolean): JSONObject {
+        val g = JSONObject(); guests.filterKeys(keep).forEach { (k, v) -> g.put(k, JSONArray(v)) }
+        val e = JSONObject()
+        events.filterKeys(keep).forEach { (k, v) -> e.put(k, JSONArray(v.map { x -> JSONObject().put("t", x.at).put("w", x.who).put("n", x.name).put("j", x.joined) })) }
+        return JSONObject().put("g", g).put("e", e)
     }
 
     /** 现在在这段对话里的助理：它自己的那位排第一，后面按进群先后；已经删掉的助理不算。 */
