@@ -1,0 +1,31 @@
+name: Publish check APK 625
+
+on:
+  push:
+    branches: [release/check-apk-625]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17347772850/zip" > artifact.zip
+          echo "7c07b44a6f643785feefc3b54a8e676cec890698347c18876fcc3e020cb41b98  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-625.apk > amor-625.apk
+          test -s amor-625.apk
+          unzip -tq amor-625.apk
+          gh release delete app-build-625 --yes || true
+          gh release create app-build-625 amor-625.apk \
+            --target 6edebb319295523638f2b3b9d5d084451a375a06 --prerelease \
+            --title "Amor 第 625 版" \
+            --notes "沿用 check 分支通过编译的 APK。网盘下载提速：连接复用，PikPak 开到 32 路。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50581163469"
