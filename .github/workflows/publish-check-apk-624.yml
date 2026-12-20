@@ -1,0 +1,31 @@
+name: Publish check APK 624
+
+on:
+  push:
+    branches: [release/check-apk-624]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17337908605/zip" > artifact.zip
+          echo "35bf37b96b16ab62ea8b0c8c5d22f8c99e1143a9b6bfd3b6da5b6f7753680227  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-624.apk > amor-624.apk
+          test -s amor-624.apk
+          unzip -tq amor-624.apk
+          gh release delete app-build-624 --yes || true
+          gh release create app-build-624 amor-624.apk \
+            --target fc6b40aef3923992bfd6cb13f56a8bcae4a62ef6 --prerelease \
+            --title "Amor 第 624 版" \
+            --notes "沿用 check 分支通过编译的 APK。资源列表显示视频大小；在 Code 页卡片里登录网盘不再跳全屏。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50558055614"
