@@ -1,0 +1,31 @@
+name: Publish check APK 628
+
+on:
+  push:
+    branches: [release/check-apk-628]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17352135800/zip" > artifact.zip
+          echo "4f56cae3a79558cda035bc25bd02ee210c297d9e2ff3a47e0c31e0a594d3bbd2  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-628.apk > amor-628.apk
+          test -s amor-628.apk
+          unzip -tq amor-628.apk
+          gh release delete app-build-628 --yes || true
+          gh release create app-build-628 amor-628.apk \
+            --target 8fd7759fed97668d7c90b401949a4811e6799426 --prerelease \
+            --title "Amor 第 628 版" \
+            --notes "沿用 check 分支通过编译的 APK。助理能单独导出和导入；新对话的问候成为她说的第一句。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50591043823"
