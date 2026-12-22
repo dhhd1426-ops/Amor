@@ -112,13 +112,13 @@ fun ProjectsLayer(history: ConvStore) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // 添加内容：系统相册 / 相机 / 选文件，跟聊天的加号一样不要权限
+    // 添加内容：系统相册 / 相机 / 选文件，跟聊天的加号一样，只有拍照要权限
     var shot by remember { mutableStateOf<java.io.File?>(null) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(9)) { us ->
         val pid = Projects.showing ?: return@rememberLauncherForActivityResult
         scope.launch { us.forEach { Projects.add(ctx, pid, it, image = true) } }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+    val camera = rememberCamera { ok ->
         val f = shot; shot = null
         val pid = Projects.showing
         if (f != null) scope.launch { if (ok && pid != null) Attach.fromCamera(f)?.let { Projects.addRef(pid, it) } else runCatching { f.delete() } }
@@ -204,7 +204,7 @@ fun ProjectsLayer(history: ConvStore) {
         // 添加内容
         Sheet(adding, onDismiss = { adding = false }) {
             AddOpt(ProjIcons.upload, "从设备上传") { adding = false; runCatching { files.launch(arrayOf("*/*")) } }
-            AddOpt(ProjIcons.camera, "拍照") { adding = false; runCatching { val (f, u) = Attach.cameraTarget(ctx); shot = f; camera.launch(u) } }
+            AddOpt(ProjIcons.camera, "拍照") { adding = false; runCatching { val (f, u) = Attach.cameraTarget(ctx); shot = f; camera(u) } }
             AddOpt(ProjIcons.image, "选择图片") { adding = false; runCatching { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
             AddOpt(SideIcons.pen, "新建文档") { adding = false; sub = "doc" }
         }

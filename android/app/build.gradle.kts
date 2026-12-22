@@ -65,7 +65,7 @@ android {
     sourceSets {
         getByName("main") {
             // 与网站共用同一份背景视频、静帧与掠影内容
-            assets.srcDirs("../../public/assets", "../../public/content", "build/turn-assets")
+            assets.srcDirs("../../public/assets", "../../public/content", "build/turn-assets", "build/duo-assets")
         }
     }
 }
@@ -106,7 +106,24 @@ if (!turnModel.exists() || sha256(turnModel) != turnSha) {
     tmp.renameTo(turnModel)
 }
 
+// 双机互联：scrcpy 的服务端（Genymobile/scrcpy，Apache-2.0），官方 Releases 原样，校验 sha256，打进 assets/duo/。换版本要连 DuoLink.kt 的 SCRCPY 一起换
+val scrcpyServer = file("build/duo-assets/duo/scrcpy-server")
+val scrcpySha = "7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739"
+if (!scrcpyServer.exists() || sha256(scrcpyServer) != scrcpySha) {
+    scrcpyServer.parentFile.mkdirs()
+    val tmp = File(scrcpyServer.path + ".part")
+    URI("https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-server-v5.1").toURL().openStream().use { i -> tmp.outputStream().use { i.copyTo(it) } }
+    check(sha256(tmp) == scrcpySha) { "scrcpy-server 校验不对" }
+    tmp.renameTo(scrcpyServer)
+}
+
 dependencies {
+    // 双机互联：和自己配对无线调试（libadb-android 的源码在 io/github/muntashirakon/adb，改了一处）要的加密库、签证书、扫码
+    implementation("com.github.MuntashirAkon.spake2-java:spake2-android:2.2.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.81")
+    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation(files(sherpaAar))
     implementation(files(ortAar))
     implementation("androidx.core:core-ktx:1.15.0")

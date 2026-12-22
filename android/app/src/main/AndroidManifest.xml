@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 打开时检查网上有没有新的掠影和留言 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -28,6 +29,12 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 桌宠：鲸鱼娘浮在别的 App 上（DeskPet.kt） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 双机互联（DuoLink.kt）：扫主机上的码；主机熄着屏时不让无线网睡；无线调试被系统关掉后自己开回来（这个要配对后用 shell 授予，装上时没有） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
@@ -160,6 +167,31 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="助理按用户定下的约定到点主动发消息，需要常驻等待定时" />
         </service>
+
+        <!-- 双机互联：放兜里这台等对面连（DuoHost）、虚拟屏上的桌面（DuoDesk，只有 shell 打得开）、拿手上这台的画面（DuoView） -->
+        <service
+            android:name=".DuoHost"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="双机互联：本机熄屏放着，把独立虚拟屏送到用户的另一台手机上使用，需要常驻等待连接" />
+        </service>
+        <activity
+            android:name=".DuoDesk"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.fuguang.lueying.duodesk"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Fuguang" />
+        <activity
+            android:name=".DuoView"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Fuguang" />
 
         <!-- 手机操控（PhoneSvc.kt）：读屏幕上的控件、替人点按输入。要用户自己去系统「无障碍」里打开 -->
         <service

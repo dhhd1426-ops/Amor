@@ -63,7 +63,23 @@ import kotlinx.coroutines.withContext
 private val Warm: Color get() = Skin.accent
 private val FileIc = Ic("M7 3.5h7l4 4V20.5H7zM14 3.5v4h4")
 
-/** ＋ 工具面板的三格接到系统：0 照片（系统相册，不要权限）、1 拍照（系统相机）、2 文件（系统选文件）。选好的存进来排进输入框。 */
+/** 打开系统相机。清单里写了 CAMERA（双机互联扫码用），没授予时系统会拒绝拍照请求，所以先要到权限再开；不给就当没拍。 */
+@Composable
+internal fun rememberCamera(onDone: (Boolean) -> Unit): (android.net.Uri) -> Unit {
+    val ctx = LocalContext.current
+    var to by remember { mutableStateOf<android.net.Uri?>(null) }
+    val shoot = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { onDone(it) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val u = to; to = null
+        if (!ok || u == null || runCatching { shoot.launch(u) }.isFailure) onDone(false)
+    }
+    return { u ->
+        if (ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) shoot.launch(u)
+        else { to = u; ask.launch(android.Manifest.permission.CAMERA) }
+    }
+}
+
+/** ＋ 工具面板的三格接到系统：0 照片（系统相册，不要权限）、1 拍照（系统相机，第一次要相机权限）、2 文件（系统选文件）。选好的存进来排进输入框。 */
 @Composable
 fun rememberAttachPick(chat: ChatState): (Int) -> Unit {
     val ctx = LocalContext.current
@@ -72,7 +88,7 @@ fun rememberAttachPick(chat: ChatState): (Int) -> Unit {
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(9)) { us ->
         scope.launch { us.forEach { u -> Attach.save(ctx, u, asImage = false)?.let { chat.atts.add(it); Novel.maybeOffer(it) } } }
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+    val camera = rememberCamera { ok ->
         val f = shot; shot = null
         if (f != null) scope.launch { if (ok) Attach.fromCamera(f)?.let { chat.atts.add(it) } else runCatching { f.delete() } }
     }
@@ -83,7 +99,7 @@ fun rememberAttachPick(chat: ChatState): (Int) -> Unit {
         runCatching {
             when (k) {
                 0 -> photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                1 -> { val (f, u) = Attach.cameraTarget(ctx); shot = f; camera.launch(u) }
+                1 -> { val (f, u) = Attach.cameraTarget(ctx); shot = f; camera(u) }
                 else -> files.launch(arrayOf("*/*"))
             }
         }

@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
         PactRun.ready = true
         Pacts.catchUp(this)
         PactKeeper.sync(this)
+        DuoHost.sync(this)
         ModelFit.init(prefs)
         WebSearch.init(prefs)
         Skin.init(prefs)

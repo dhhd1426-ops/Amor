@@ -128,7 +128,7 @@ class MineNav {
             screen.startsWith("provider/") -> providerFrom.ifEmpty { "providers" }.also { providerFrom = "" }
             screen.startsWith("search/") -> "search"
             screen.startsWith("gallery/") -> "gallery"
-            screen == "search" || screen == "skills" || screen == "gallery" || screen == "gpt" || screen == "phone" -> "features"
+            screen == "search" || screen == "skills" || screen == "gallery" || screen == "gpt" || screen == "phone" || screen == "duo" -> "features"
             screen.startsWith("skills/") -> "skills"
             screen.startsWith("letter/") -> letterFrom.ifEmpty { "memories" }.also { letterFrom = "" }
             screen == "memories" || screen == "memset" || screen == "chatmodel" -> "persona"

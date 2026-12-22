@@ -1,0 +1,280 @@
+package com.fuguang.lueying
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.journeyapps.barcodescanner.BarcodeView
+import com.journeyapps.barcodescanner.DefaultDecoderFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal val duoIc = Ic("M5.5 3.5h6A1.5 1.5 0 0 1 13 5v3M8 17.5H5.5A1.5 1.5 0 0 1 4 16V5a1.5 1.5 0 0 1 1.5-1.5M12.500 8h6A1.5 1.5 0 0 1 20 9.5v9.500a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 11 19V9.5A1.5 1.5 0 0 1 12.500 8M14.700 17.800h1.600")
+private val keyIc = Ic("M11.200 12.300L20 3.500M16 7.500l3 3", circles = listOf(floatArrayOf(8f, 15.500f, 4.500f)))
+private val phoneIc = Ic("M8.500 3h7A1.5 1.5 0 0 1 17 4.500v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.500v-15A1.5 1.5 0 0 1 8.500 3M11 18h2")
+
+/**
+ * 「我的 › 功能 › 双机互联」（原型 Xo9MTQTXF9uYcrFaV2f3Tz）：先选这台放兜里还是拿手上。
+ * 放兜里：授权无线调试 → 亮码 → 等用 / 正在用（收回）。拿手上：扫码 → 进入。
+ */
+@Composable
+internal fun DuoPage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    remember { Duo.init(ctx); 0 }
+    val step = when {
+        Duo.role == "" -> "pick"
+        Duo.role == "screen" -> if (Duo.peer.isEmpty()) "scan" else "enter"
+        Duo.live -> "live"
+        !Duo.granted -> "grant"
+        Duo.peer.isEmpty() -> "code"
+        else -> "ready"
+    }
+    Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
+        CardPageHead("双机互联", onBack = {
+            // 还没配上时，返回先回到「选哪台」
+            if (step == "scan" || step == "grant" || step == "code") { DuoHost.stop(ctx); Duo.pick("") } else onBack()
+        })
+        AnimatedContent(step, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn(tween(260, 60)) togetherWith fadeOut(tween(180)) }, label = "duo") { s ->
+            when (s) {
+                "pick" -> Pick(ctx)
+                "scan" -> Scan()
+                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                    when (s) {
+                        "grant" -> Grant(ctx)
+                        "code" -> Code()
+                        "enter" -> Enter(ctx)
+                        "live" -> {
+                            Art("pocket-in", Modifier.height(260.dp))
+                            Big("正在 ${Duo.peer} 上使用")
+                            LiquidPill("收回", duoIc, { DuoHost.go(ctx, "end") })
+                        }
+                        else -> {
+                            Art("pocket", Modifier.height(260.dp))
+                            Spacer(Modifier.height(18.dp))
+                            Line(phoneIc, Duo.peer) { Dot(); Txt("已配对", Page.muted, 13.sp) }
+                            Forget { DuoHost.stop(ctx); Duo.forget() }
+                        }
+                    }
+                    if (Duo.role == "host" && Duo.log.isNotEmpty()) Log(ctx)
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pick(ctx: Context) {
+    Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
+        Tile("放兜里", "pocket", Modifier.weight(1f)) { Duo.pick("host"); DuoHost.go(ctx) }
+        Spacer(Modifier.height(10.dp))
+        Tile("拿手上", "hand", Modifier.weight(1f)) { Duo.pick("screen") }
+    }
+}
+
+@Composable
+private fun Tile(name: String, art: String, modifier: Modifier, onClick: () -> Unit) {
+    PressSurface(onClick, modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), pressScale = .975f, label = name) {
+        Art(art, Modifier.align(Alignment.BottomEnd).padding(end = 26.dp, top = 14.dp).fillMaxHeight())
+        Txt(name, Page.ink, 24.sp, Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = 20.dp), weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Art(name: String, modifier: Modifier) {
+    val ctx = LocalContext.current
+    Crossfade(name, modifier.aspectRatio(200f / 276f), tween(420), label = "art") { n ->
+        val bmp = remember(n) {
+            runCatching {
+                val svg = com.caverock.androidsvg.SVG.getFromAsset(ctx.assets, "duo/$n.svg")
+                svg.setDocumentWidth("600"); svg.setDocumentHeight("828")
+                Bitmap.createBitmap(600, 828, Bitmap.Config.ARGB_8888).also { svg.renderToCanvas(android.graphics.Canvas(it)) }.asImageBitmap()
+            }.getOrNull()
+        }
+        if (bmp != null) Image(bmp, null, Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun Big(text: String) = Txt(text, Page.ink, 20.sp, Modifier.fillMaxWidth().padding(vertical = 18.dp), weight = FontWeight.SemiBold, align = TextAlign.Center)
+
+@Composable
+private fun Dot() { Box(Modifier.size(6.dp).background(Color(0xFF3FA35E), CircleShape)); Spacer(Modifier.width(7.dp)) }
+
+@Composable
+private fun Line(icon: Ic, title: String, end: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).background(CardBlock, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        SvgIcon(icon, Skin.accent, 20.dp, stroke = 1.6f)
+        Spacer(Modifier.width(12.dp))
+        Txt(title, Page.ink, 15.sp, Modifier.weight(1f), maxLines = 1)
+        end()
+    }
+}
+
+@Composable
+private fun Forget(onClick: () -> Unit) {
+    PressSurface(onClick, Modifier.padding(top = 14.dp), fill = Color.Transparent, label = "解除配对") { Txt("解除配对", Page.muted, 14.sp, Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
+}
+
+/** 授权：配对码在系统设置里，切走就没了，所以在通知里填。通知没开先要通知。 */
+@Composable
+private fun Grant(ctx: Context) {
+    fun toSettings() {
+        DuoHost.go(ctx, "pair")
+        val key = "toggle_adb_wireless"
+        val i = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(":settings:fragment_args_key", key).putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) })
+        val dev = Settings.Global.getInt(ctx.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        // 开发者选项还没开：先去「关于手机」连点版本号
+        if (!dev || runCatching { ctx.startActivity(i) }.isFailure) {
+            Duo.pairNote = "先连点 7 下「编译编号」打开开发者选项"
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) toSettings() else Duo.pairNote = "要允许通知，配对码在通知里填" }
+    Art("pocket", Modifier.height(260.dp))
+    Spacer(Modifier.height(18.dp))
+    Line(keyIc, "无线调试授权") {
+        PressSurface({
+            if (Build.VERSION.SDK_INT < 30) Duo.pairNote = "这台系统太旧，要安卓 11 以上"
+            else if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else toSettings()
+        }, fill = Skin.accent, pressedFill = Skin.accent, label = "去授权") { Txt("去授权", Skin.onAccent, 13.5.sp, Modifier.padding(horizontal = 16.dp, vertical = 9.dp), weight = FontWeight.SemiBold) }
+    }
+    if (Duo.pairNote.isNotEmpty()) Txt(Duo.pairNote, Page.muted, 13.5.sp, Modifier.padding(top = 14.dp), align = TextAlign.Center)
+}
+
+@Composable
+private fun Code() {
+    // 换了网络地址会变：隔几秒重出一张
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(Duo.port) { while (true) { text = withContext(Dispatchers.IO) { if (Duo.port > 0) Duo.code() else "" }; delay(4000) } }
+    val bmp = remember(text) {
+        if (text.isEmpty()) null else runCatching {
+            val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L, EncodeHintType.CHARACTER_SET to "UTF-8"))
+            val k = 12
+            Bitmap.createBitmap(m.width * k, m.height * k, Bitmap.Config.ARGB_8888).apply { for (y in 0 until height) for (x in 0 until width) setPixel(x, y, if (m[x / k, y / k]) 0xFF111111.toInt() else -1) }.asImageBitmap()
+        }.getOrNull()
+    }
+    Box(Modifier.padding(top = 26.dp).size(270.dp).background(Color.White, RoundedCornerShape(24.dp)).padding(18.dp), contentAlignment = Alignment.Center) {
+        if (bmp != null) Image(bmp, "配对二维码", Modifier.fillMaxSize()) else LoadRing(Color(0xFF111111), 26.dp)
+    }
+    Big("用另一台扫一扫")
+}
+
+@Composable
+private fun Scan() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ok by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    var note by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok = it; if (!it) note = "要允许相机才能扫码" }
+    LaunchedEffect(Unit) { if (!ok) ask.launch(Manifest.permission.CAMERA) }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.padding(top = 26.dp).size(300.dp).clip(RoundedCornerShape(26.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+            if (ok) {
+                val cam = remember { BarcodeView(ctx).apply { decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE)) } }
+                DisposableEffect(cam) {
+                    cam.decodeContinuous { r ->
+                        val t = r.text ?: return@decodeContinuous
+                        if (busy) return@decodeContinuous
+                        busy = true; note = "正在配对"
+                        scope.launch {
+                            val got = withContext(Dispatchers.IO) { runCatching { DuoView.pair(t) } }
+                            got.onSuccess { Duo.link(it) }.onFailure { note = "没连上：" + DuoHost.why(it); delay(1800); busy = false }
+                        }
+                    }
+                    cam.resume()
+                    onDispose { cam.pauseAndWait() }
+                }
+                AndroidView({ cam }, Modifier.fillMaxSize())
+            }
+            if (busy) LoadRing(Color.White, 30.dp)
+        }
+        Big("扫另一台上的码")
+        if (note.isNotEmpty()) Txt(note, Page.muted, 13.5.sp, align = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun Enter(ctx: Context) {
+    Art("hand", Modifier.height(300.dp))
+    Big(Duo.peer)
+    LiquidPill("进入", duoIc, { DuoView.open(ctx) })
+    Forget { DuoView.bye(); Duo.forget() }
+}
+
+/** 主机最近一场的记录：测熄屏时看黑没黑过，能整段复制。 */
+@Composable
+private fun Log(ctx: Context) {
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
+    Column(Modifier.padding(top = 18.dp).fillMaxWidth().background(CardBlock, RoundedCornerShape(16.dp)).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Txt("最近一次", Page.ink, 15.sp, Modifier.weight(1f))
+            PressSurface({ (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("双机互联", Duo.log)); copied = true }, fill = Color.Transparent, label = "复制记录") {
+                Txt(if (copied) "已复制" else "复制", Skin.accent, 13.5.sp, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            }
+        }
+        Txt(Duo.log.trim().lines().takeLast(12).joinToString("\n"), Page.muted, 12.sp, Modifier.padding(end = 6.dp), lineHeight = 19.sp)
+    }
+}

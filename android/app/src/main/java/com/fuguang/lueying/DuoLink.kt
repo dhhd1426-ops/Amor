@@ -1,0 +1,246 @@
+package com.fuguang.lueying
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.math.BigInteger
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.Socket
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
+
+/**
+ * 双机互联（最小版）：一台放兜里当主机，另一台显示它的独立虚拟屏并操作。
+ *
+ * 主机这边：Amor 用无线调试和自己配对（DuoAdb），拿到 shell 权限后启动 scrcpy-server 5.1，它开虚拟屏、录屏、录声音、注入触摸（DuoHost）。
+ * 屏幕这边：扫主机上的码，走 TLS 直连主机的 Amor，解码显示、播声音、回传触摸（DuoView）。
+ * 两台之间的证书是主机自己签的，指纹和口令都在二维码里：别的设备连不上，路上也看不见内容。
+ *
+ * 这里放两边共用的：身份、配对信息、连接、状态。只存本机（单独一个设置文件，不进备份：换了手机要重新配对）。
+ */
+object Duo {
+    const val SERVICE = "_amorduo._tcp."
+    const val SCRCPY = "5.1"
+    private const val PORT = 47510
+    private lateinit var app: Context
+    private val sp by lazy { app.getSharedPreferences("duo", Context.MODE_PRIVATE) }
+
+    /** "" 没选、host 放兜里、screen 拿手上。 */
+    var role by mutableStateOf("")
+        private set
+    /** 主机：已经给自己授权过无线调试。 */
+    var granted by mutableStateOf(false)
+        private set
+    /** 对面那台的名字；空的就是还没配对。 */
+    var peer by mutableStateOf("")
+        private set
+    /** 主机：正在被对面使用。 */
+    var live by mutableStateOf(false)
+    /** 主机：监听端口，0 是还没起来。 */
+    var port by mutableStateOf(0)
+    /** 主机：授权走到哪一步，界面上显示。 */
+    var pairNote by mutableStateOf("")
+    /** 主机：最近一次的记录，一行一条。 */
+    var log by mutableStateOf("")
+        private set
+
+    fun init(ctx: Context) {
+        if (::app.isInitialized) return
+        app = ctx.applicationContext
+        role = sp.getString("role", "").orEmpty()
+        granted = sp.getBoolean("granted", false)
+        peer = sp.getString("peer", "").orEmpty()
+        log = runCatching { logFile.readText() }.getOrDefault("")
+    }
+
+    fun pick(r: String) { role = r; sp.edit().putString("role", r).apply() }
+    fun grant(v: Boolean) { granted = v; sp.edit().putBoolean("granted", v).apply() }
+    fun link(name: String) { peer = name; sp.edit().putString("peer", name).apply() }
+    fun get(k: String): String = sp.getString(k, "").orEmpty()
+    fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
+
+    /** 解除配对：口令换新的，旧的那台再也连不上。 */
+    fun forget() {
+        sp.edit().remove("role").remove("peer").remove("token").remove("code").apply()
+        role = ""; peer = ""
+    }
+
+    val myName: String get() = Build.MODEL.let { m -> runCatching { android.provider.Settings.Global.getString(app.contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: m }
+
+    // ---- 记录 ----
+
+    private val logFile get() = File(app.filesDir, "duo-log.txt")
+    private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    @Synchronized fun logStart() { log = "" }
+    @Synchronized fun note(s: String) {
+        log = (log + clock.format(Date()) + "  " + s + "\n").takeLast(24_000)
+        runCatching { logFile.writeText(log) }
+    }
+
+    // ---- 身份 ----
+
+    class Identity(val key: PrivateKey, val cert: X509Certificate)
+
+    private val pass = "amor-duo".toCharArray()
+    val identity: Identity by lazy {
+        val f = File(app.noBackupFilesDir, "duo.p12")
+        val ks = KeyStore.getInstance("PKCS12")
+        val old = runCatching {
+            f.inputStream().use { ks.load(it, pass) }
+            Identity(ks.getKey("duo", pass) as PrivateKey, ks.getCertificate("duo") as X509Certificate)
+        }.getOrNull()
+        old ?: run {
+            val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, SecureRandom()) }.generateKeyPair()
+            val who = X500Name("CN=Amor")
+            val now = System.currentTimeMillis()
+            val b = JcaX509v3CertificateBuilder(who, BigInteger(64, SecureRandom()).add(BigInteger.ONE), Date(now - 86_400_000L), Date(now + 20L * 365 * 86_400_000L), who, pair.public)
+            val cert = JcaX509CertificateConverter().getCertificate(b.build(JcaContentSignerBuilder("SHA256withRSA").build(pair.private)))
+            ks.load(null, null)
+            ks.setKeyEntry("duo", pair.private, pass, arrayOf(cert))
+            f.outputStream().use { ks.store(it, pass) }
+            // 身份换了，以前的授权和配对都不算数
+            grant(false)
+            Identity(pair.private, cert)
+        }
+    }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+    fun finger(c: X509Certificate) = hex(MessageDigest.getInstance("SHA-256").digest(c.encoded))
+    val token: String get() = get("token").ifEmpty { hex(ByteArray(16).also { SecureRandom().nextBytes(it) }).also { put("token", it) } }
+    fun tokenOk(t: String) = MessageDigest.isEqual(t.toByteArray(), token.toByteArray())
+
+    fun serverContext(): SSLContext {
+        val ks = KeyStore.getInstance("PKCS12").apply { load(null, null); setKeyEntry("duo", identity.key, pass, arrayOf(identity.cert)) }
+        val km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, pass) }
+        return SSLContext.getInstance("TLS").apply { init(km.keyManagers, null, SecureRandom()) }
+    }
+
+    // ---- 二维码 ----
+
+    /** 这台手机在局域网（或自己开的热点）里的地址。 */
+    fun myIps(): List<String> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.name.startsWith("rmnet") && !it.name.startsWith("tun") && !it.name.startsWith("dummy") }
+            .sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }
+            .flatMap { n -> n.inetAddresses.toList().filter { it is Inet4Address && it.isSiteLocalAddress }.mapNotNull { it.hostAddress } }
+    }.getOrDefault(emptyList())
+
+    /** 主机的码：地址、端口、证书指纹、口令、名字。 */
+    fun code(): String = JSONObject().put("amor", 1).put("ip", myIps().joinToString(",")).put("port", port)
+        .put("fp", finger(identity.cert)).put("t", token).put("n", myName).toString()
+
+    fun parse(text: String): JSONObject? = runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.optInt("amor") == 1 && it.optString("fp").length == 64 && it.optString("t").isNotEmpty() }
+
+    // ---- 连接 ----
+
+    fun bindPort(ctx: SSLContext): java.net.ServerSocket =
+        runCatching { ctx.serverSocketFactory.createServerSocket(PORT) }.getOrElse { ctx.serverSocketFactory.createServerSocket(0) }
+
+    /** 屏幕这边连主机，先试记着的地址，不通再在局域网里找（路由器换了地址）。[hello] 是第一行。 */
+    fun dial(host: JSONObject, hello: JSONObject): SSLSocket {
+        val fp = host.getString("fp")
+        val spots = host.optString("ip").split(',').filter { it.isNotBlank() }.map { it to host.getInt("port") }
+        var err: Exception? = null
+        for ((ip, p) in spots) try { return open(ip, p, fp, host, hello) } catch (e: Exception) { err = e }
+        val found = find(fp) ?: throw (err ?: java.io.IOException("找不到主机"))
+        val s = open(found.first, found.second, fp, host, hello)
+        // 记下新地址
+        host.put("ip", found.first).put("port", found.second)
+        if (get("code").isNotEmpty()) put("code", host.toString())
+        return s
+    }
+
+    private fun open(ip: String, port: Int, fp: String, host: JSONObject, hello: JSONObject): SSLSocket {
+        val raw = Socket()
+        try {
+            raw.connect(InetSocketAddress(ip, port), 2500)
+            raw.tcpNoDelay = true
+            val s = clientContext(fp).socketFactory.createSocket(raw, ip, port, true) as SSLSocket
+            s.soTimeout = 8000
+            s.startHandshake()
+            s.soTimeout = 0
+            hello.put("t", host.getString("t"))
+            s.outputStream.apply { write((hello.toString() + "\n").toByteArray()); flush() }
+            return s
+        } catch (e: Exception) { runCatching { raw.close() }; throw e }
+    }
+
+    /** 只认二维码里那张证书。 */
+    @android.annotation.SuppressLint("CustomX509TrustManager")
+    private fun clientContext(fp: String) = SSLContext.getInstance("TLS").apply {
+        init(null, arrayOf(object : X509TrustManager {
+            override fun checkClientTrusted(c: Array<X509Certificate>, a: String) { throw CertificateException() }
+            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) { if (c.isEmpty() || finger(c[0]) != fp) throw CertificateException("不是配对过的那台") }
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }), SecureRandom())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun find(fp: String): Pair<String, Int>? {
+        val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
+        val got = AtomicReference<Pair<String, Int>?>(null)
+        val done = CountDownLatch(1)
+        val l = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(t: String) {}
+            override fun onDiscoveryStopped(t: String) {}
+            override fun onStartDiscoveryFailed(t: String, e: Int) { done.countDown() }
+            override fun onStopDiscoveryFailed(t: String, e: Int) {}
+            override fun onServiceLost(i: NsdServiceInfo) {}
+            override fun onServiceFound(i: NsdServiceInfo) {
+                if (!i.serviceName.startsWith(nsdName(fp))) return
+                nsd.resolveService(i, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(i: NsdServiceInfo, e: Int) {}
+                    override fun onServiceResolved(i: NsdServiceInfo) { i.host?.hostAddress?.let { got.set(it to i.port) }; done.countDown() }
+                })
+            }
+        }
+        runCatching { nsd.discoverServices(SERVICE, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { return null }
+        done.await(5, TimeUnit.SECONDS)
+        runCatching { nsd.stopServiceDiscovery(l) }
+        return got.get()
+    }
+
+    fun nsdName(fp: String) = "amor-" + fp.take(16)
+
+    /** 一个字节一个字节读到换行：后面紧跟着的是音视频原始数据，不能多读。 */
+    fun line(i: InputStream): String? {
+        val b = java.io.ByteArrayOutputStream()
+        while (true) {
+            val c = i.read()
+            if (c < 0) return null
+            if (c == '\n'.code) return b.toString("UTF-8")
+            if (b.size() > 4096) return null
+            b.write(c)
+        }
+    }
+
+    fun pump(i: InputStream, o: java.io.OutputStream) {
+        val b = ByteArray(64 * 1024)
+        while (true) { val n = i.read(b); if (n < 0) return; if (n > 0) { o.write(b, 0, n); o.flush() } }
+    }
+}

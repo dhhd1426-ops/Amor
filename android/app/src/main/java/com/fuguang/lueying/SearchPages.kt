@@ -49,7 +49,7 @@ private val play = Ic("M8 5.5v13l10.5-6.5Z")
 
 /** 「我的 → 功能」：她会的本事。现在只有联网搜索，以后新加的也放这一页。 */
 @Composable
-internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: () -> Unit, onSkills: () -> Unit, onGpt: () -> Unit, onSandbox: () -> Unit, onPhone: () -> Unit) {
+internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: () -> Unit, onSkills: () -> Unit, onGpt: () -> Unit, onSandbox: () -> Unit, onPhone: () -> Unit, onDuo: () -> Unit) {
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
         CardPageHead("功能", onBack = onBack)
         val src = WebSearch.source(WebSearch.use)
@@ -102,10 +102,20 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
         }
         }
         Spacer(Modifier.height(6.dp))
+        // 双机互联（DuoLink.kt）：一台放兜里当主机，另一台显示它的虚拟屏
+        Column(Modifier.spot("duo")) {
+        MineRow(5, 1f, "双机互联", Duo.peer, onDuo, glyph = { SvgIcon(duoIc, warm, 19.dp, stroke = 1.6f) }) {
+            if (Duo.peer.isNotEmpty()) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
+            Txt(if (Duo.live) "使用中" else if (Duo.peer.isNotEmpty()) "已配对" else "未连接", Page.muted, 13.sp)
+            Spacer(Modifier.width(4.dp))
+            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+        }
+        }
+        Spacer(Modifier.height(6.dp))
         // 书源（BookUi.kt）：找书下书用的 Legado 书源；点开那层里「＋」贴网上别人整理的合集链接或 JSON，「仓库」是自带的几份
         val srcOn = BookStore.onCount()
         Column(Modifier.spot("booksource")) {
-        MineRow(5, 1f, "书源", if (BookStore.count() == 0) "还没有 · 贴链接导入" else "$srcOn 个在用", { BookUi.openSources() }, glyph = { SvgIcon(KI.book, warm, 19.dp, stroke = 1.6f) }) {
+        MineRow(6, 1f, "书源", if (BookStore.count() == 0) "还没有 · 贴链接导入" else "$srcOn 个在用", { BookUi.openSources() }, glyph = { SvgIcon(KI.book, warm, 19.dp, stroke = 1.6f) }) {
             if (srcOn > 0) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
             Txt(if (BookStore.count() == 0) "未添加" else "${BookStore.count()} 个", Page.muted, 13.sp)
             Spacer(Modifier.width(4.dp))
