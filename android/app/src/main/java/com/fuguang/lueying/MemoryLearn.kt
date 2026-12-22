@@ -104,7 +104,7 @@ object Reflect {
     }
 
     /** 给记忆模型看的类别名。旧版里 know 和 talk 都叫「聊过的」；三层记忆里 know 是「了解的」，单独一类。 */
-    private fun kindZh(m: Mem): String = if (MemK.legacy || m.span) MemTree.kindZh(m.kind) else when (Mem3.sub(m)) { Mem3.PROMISE -> "答应的"; Mem3.KNOW -> "了解的"; Mem3.ME -> "身份"; else -> "聊过的" }
+    private fun kindZh(m: Mem): String = if (MemK.legacy || m.span) MemTree.kindZh(m.kind) else when (Mem3.sub(m)) { Mem3.PROMISE -> "答应的"; Mem3.KNOW -> "了解的"; Mem3.ME -> "自我认知"; else -> "聊过的" }
 
     /** 记忆模型读的写法、回的格式、看的最上层：三层记忆时写法后面接一句「这一本只记四小类」，格式和最上层都只算她这一层。 */
     private fun style(): String = if (MemK.legacy) MemModel.text else MemModel.text + "\n\n" + Mem3.scope(Memory.userCall)

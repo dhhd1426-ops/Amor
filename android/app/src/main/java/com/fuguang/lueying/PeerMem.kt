@@ -78,11 +78,11 @@ object PeerMem {
         if (others.isEmpty() || MemK.legacy) return emptyList()
         val who = Memory.userCall
         val whomArg = "assistant" to s("动谁记着的事，写名字：" + others.joinToString("、"))
-        val kinds = "talk 聊过的事 / promise 对方答应过${who}的 / know 对方对${who}的了解 / me 对方的身份（对自己的认知：年龄、职业、经历、喜好和讨厌的、心里的吐槽）"
+        val kinds = "talk 聊过的事 / promise 对方答应过${who}的 / know 对方对${who}的了解 / me 对方的自我认知（年龄、职业、经历、喜好和讨厌的、心里的吐槽）"
         return listOf(
             fn(
                 READ,
-                "看另一位记着的事（${others.joinToString("、")}）。回给你的分三层：对方自己记下的（聊过的事、答应过${who}的、对${who}的了解、对方自己的身份）、${who}的偏好、关于${who}的基本情况；每条前面方括号里是编号。" +
+                "看另一位记着的事（${others.joinToString("、")}）。回给你的分三层：对方自己记下的（聊过的事、答应过${who}的、对${who}的了解、对方的自我认知）、${who}的偏好、关于${who}的基本情况；每条前面方括号里是编号。" +
                     "只有${who}让你去看、去动别人记着的事时才用。第一次动某一位之前，${who}会先被问一句同不同意；${who}不同意，就照实说没动，不要再试。",
                 listOf(whomArg), listOf("assistant"),
             ),
@@ -250,7 +250,7 @@ object PeerMem {
         for (sub in Mem3.SUBS) {
             val list = her.filter { Mem3.sub(it) == sub }.sortedByDescending { it.at }
             if (list.isEmpty()) continue
-            sb.append("\n").append(when (sub) { Mem3.PROMISE -> "答应过${who}的"; Mem3.KNOW -> "对${who}的了解"; Mem3.ME -> "身份"; else -> "聊过的事" }).append("：")
+            sb.append("\n").append(when (sub) { Mem3.PROMISE -> "答应过${who}的"; Mem3.KNOW -> "对${who}的了解"; Mem3.ME -> "自我认知"; else -> "聊过的事" }).append("：")
             list.take(60).forEach { m ->
                 sb.append("\n- [").append(m.code).append("] ").append(MemTree.date(m)).append(" · ").append(m.text)
                 val b = Mem3.body(m)

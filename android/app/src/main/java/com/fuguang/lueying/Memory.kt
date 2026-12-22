@@ -12,7 +12,7 @@ import org.json.JSONObject
 /**
  * 记下的一件事：一句话 + 细节 + 来自哪段对话。
  * kind 分三本：
- *  - 她的记忆：talk 你们聊过的事，promise 她答应过你的，know 她对你的了解，me 她自己的身份
+ *  - 她的记忆：talk 你们聊过的事，promise 她答应过你的，know 她对你的了解，me 她的自我认知
  *  - about 关于你：你的基本情况
  *  - pref 你的偏好：你喜欢她怎么说话、你的喜好和习惯
  *  - lesson 她记的：做事出过的岔子，她自己记的一句（Lessons.kt）
@@ -396,7 +396,7 @@ object Memory {
                 "目录里已经有说同一件事的，用 edit 改那条，不另添。改和删填目录里方括号中的编号。",
             JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("add", "edit", "delete"))).put("description", "add 添 / edit 改 / delete 删"))
-                .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(listOf(Mem3.ME, Mem3.PROMISE, Mem3.KNOW, Mem3.TALK))).put("description", "me 你的身份：你是谁、喜好、心里话 / promise 你答应${who}的 / know 你对${who}的了解 / talk 聊过的事。添的时候必填"))
+                .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(listOf(Mem3.ME, Mem3.PROMISE, Mem3.KNOW, Mem3.TALK))).put("description", "me 你的自我认知：你是谁、喜好、心里话 / promise 你答应${who}的 / know 你对${who}的了解 / talk 聊过的事。添的时候必填"))
                 .put("title", JSONObject().put("type", "string").put("description", "一句话的标题，说清这条是关于什么的。添的时候必填"))
                 .put("body", JSONObject().put("type", "string").put("description", "正文，用「我」来写；提到“明天”“周四”写成具体日期"))
                 .put("id", JSONObject().put("type", "string").put("description", "要改或删的那条的编号；添的时候不填"))

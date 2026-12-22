@@ -357,10 +357,10 @@ object MemK {
 
     /**
      * 谁的事记在谁名下（2026-12 真机：她把自己的年龄、喜好写成 identity，全进了「关于你的基本情况」）。
-     * Kelivo 的记忆里只有用户，identity 没说是谁的身份；Amor 的她也有自己的「身份」，得明说分界。
+     * Kelivo 的记忆里只有用户，identity 没说是谁的身份；Amor 的她也有自己的「自我认知」，得明说分界。
      */
     private const val WHOSE_ZH = "写记忆先看这件事说的是谁。memory_update 和 <user_memory> 只装用户的事，identity 指的是用户的身份，不是你的。" +
-        "你自己的事（你的年龄、职业、经历、喜好、讨厌的、心里话）一律用 my_memory 写进你自己那本，kind 用 me；用户给你定下的身份也算你的。一件事只写一处。"
+        "你自己的事（你的年龄、职业、经历、喜好、讨厌的、心里话）一律用 my_memory 写进你自己那本，kind 用 me（页面上叫「自我认知」）；用户给你定下的也算你的。一件事只写一处。"
     private const val WHOSE_EN = "Before writing, decide who the fact is about. memory_update and <user_memory> hold facts about the user only; identity means the user's identity, not yours. " +
         "Facts about yourself (your age, job, history, likes, dislikes, inner thoughts), including ones the user decided for you, go into your own book with my_memory, kind me. Write each fact in one place only."
     /** 聊完提取时补的一条：同一个分界（EXTRACT 原文不手改）。 */

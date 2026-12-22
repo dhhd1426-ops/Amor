@@ -20,7 +20,7 @@ class Mem3Test {
         assertEquals(listOf("聊了壁纸", "八点报天气", "他怕吵", "我二十六岁"), Mem3.own(items).map { it.text })
     }
 
-    /** 小类：答应的、了解的、身份各一类；聊过的、周月年那几份、认不出的类别都算聊过的事。 */
+    /** 小类：答应的、了解的、自我认知各一类；聊过的、周月年那几份、认不出的类别都算聊过的事。 */
     @Test fun everyEntryFallsIntoOneOfFourSubs() {
         assertEquals(Mem3.PROMISE, Mem3.sub(mem("promise", "x")))
         assertEquals(Mem3.KNOW, Mem3.sub(mem("know", "x")))
@@ -54,7 +54,7 @@ class Mem3Test {
         assertTrue(c, c.indexOf("【答应过阿远的】") < c.indexOf("【对阿远的了解】") && c.indexOf("【对阿远的了解】") < c.indexOf("【最近聊过的】"))
     }
 
-    /** 身份：排在最前，正文每次都带着，她随时知道自己是谁；只写了标题的不重复；页面上在第四格。 */
+    /** 自我认知：排在最前，正文每次都带着，她随时知道自己是谁；只写了标题的不重复；页面上在第四格。 */
     @Test fun identityIsCarriedWhole() {
         val me = mem("me", "我二十六岁，开花店", "最烦别人催我；心里常想：又来了")
         val bare = mem("me", "讨厌香菜")
@@ -62,11 +62,11 @@ class Mem3Test {
         assertTrue(c, c.contains("[${me.code}] 某日 · 我二十六岁，开花店\n  最烦别人催我；心里常想：又来了"))
         assertEquals(1, Regex("讨厌香菜").findAll(c).count())
         assertTrue(c, c.indexOf("【你自己】") in 0 until c.indexOf("【答应过阿远的】"))
-        assertEquals("身份", Mem3.subZh(Mem3.SUBS.last()))
+        assertEquals("自我认知", Mem3.subZh(Mem3.SUBS.last()))
         assertEquals(listOf(bare.id, me.id), Mem3.list(listOf(me, bare), Mem3.ME).map { it.id })
     }
 
-    /** 吐槽越攒越多：他写的身份再早也带正文，她自己写的只带最近 24 条的正文，再早的留标题。 */
+    /** 吐槽越攒越多：他写的自我认知再早也带正文，她自己写的只带最近 24 条的正文，再早的留标题。 */
     @Test fun oldGrumblesKeepOnlyTitles() {
         val set = mem("me", "我二十六岁", "他定的年龄", by = "you")
         val c = catalog(listOf(set) + (1..30).map { mem("me", "吐槽$it", "心里话第${it}句") })
