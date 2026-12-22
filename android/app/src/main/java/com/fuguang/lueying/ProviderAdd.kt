@@ -64,7 +64,7 @@ private fun AddProviderForm(store: AssistantStore, onAdded: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         KButton("取消", Modifier.weight(1f)) { AppSheet.close() }
         KButton("添加", Modifier.weight(1f), primary = true) {
-            val url = base.ifBlank { defBase }.trimEnd('/')
+            val url = ApiBase.clean(base.ifBlank { defBase })
             if (!Regex("^https?://[^\\s/]+\\.[^\\s]+$").matches(url)) { err = "Base Url 要以 http:// 或 https:// 开头"; return@KButton }
             val id = store.addProvider(kind, name, key, url, if (kind == "openai") path else "", on)
             AppSheet.close()

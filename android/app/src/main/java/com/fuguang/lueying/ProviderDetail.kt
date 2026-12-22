@@ -137,9 +137,13 @@ private fun ConfigPane(state: ProviderCardState, store: AssistantStore, p: Provi
                         // 千问没开放列型号的接口：拉不到就拿第一个型号真发一句试
                         val listed = AssistantApi.models(p, cfg)
                         val r = if (listed.isFailure && p.id == "qwen" && cfg.models.isNotEmpty())
-                            AssistantApi.ping(p, cfg, cfg.models.first()).map { cfg.models }
+                            AssistantApi.ping(p, cfg, cfg.models.first()).map { cfg.base to cfg.models }
                         else listed
-                        r.onSuccess { result = true to (if (listed.isSuccess) "连接成功，可用 ${it.size} 个模型" else "连接成功，${cfg.models.first()} 能用") }
+                        r.onSuccess { (base, list) ->
+                            // 没写 /v1 的补上了：填进框里，跟着「保存」一起存
+                            state.draft = (state.draft ?: cfg).copy(base = base)
+                            result = true to (if (listed.isSuccess) "连接成功，可用 ${list.size} 个模型" else "连接成功，${cfg.models.first()} 能用")
+                        }
                             .onFailure {
                                 val k = cfg.key.trim()
                                 result = false to (

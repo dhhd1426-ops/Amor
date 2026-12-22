@@ -40,7 +40,7 @@ data class KMem(
     val global: Boolean get() = scope == "global"
     val active: Boolean get() = status == "active"
     /** 全局的大家都看得见——正用着别人写的一整套记忆的那位除外（MemSets）：她只看得见记在她自己名下的，那一套都记在她名下。 */
-    fun seenBy(assistant: String): Boolean = if (global) !MemSets.on(assistant) else aid == assistant
+    fun seenBy(assistant: String): Boolean = if (global) !MemK.alone(assistant) else aid == assistant
 }
 
 /** 用户画像的一个字段（lib/core/models/user_profile_field.dart）。source：manual 手动 / tool 她用工具写的 / distilled 蒸馏。 */
@@ -225,7 +225,7 @@ object MemK {
     fun create(scope: String, aid: String, type: String, content: String, source: String, mig: String? = null): KMem {
         val now = System.currentTimeMillis()
         // 正用着别人写的那一套（MemSets）：新写的只记在她自己名下，跟着那一套走，不落进大家共用的里
-        val sc = if (aid.isNotEmpty() && MemSets.on(aid)) "assistant" else scope
+        val sc = if (aid.isNotEmpty() && MemK.alone(aid)) "assistant" else scope
         val m = KMem(newId(), sc, if (sc == "assistant") aid else "", type, content.trim(), source = source, created = now, updated = now, mig = listOfNotNull(mig))
         items.add(m)
         save()
@@ -243,7 +243,7 @@ object MemK {
     fun updateContent(id: String, content: String): KMem? = swap(id) { it.copy(content = content.trim(), updated = System.currentTimeMillis()) }
     fun updateType(id: String, type: String): KMem? = swap(id) { it.copy(type = type, updated = System.currentTimeMillis()) }
     fun updateScope(id: String, scope: String, aid: String): KMem? {
-        val sc = if (aid.isNotEmpty() && MemSets.on(aid)) "assistant" else scope
+        val sc = if (aid.isNotEmpty() && MemK.alone(aid)) "assistant" else scope
         return swap(id) { it.copy(scope = sc, aid = if (sc == "assistant") aid else "", updated = System.currentTimeMillis()) }
     }
     fun archive(id: String): Boolean = swap(id) { if (it.active) it.copy(status = "archived", updated = System.currentTimeMillis()) else it } != null
@@ -358,7 +358,7 @@ object MemK {
     /** 放进 system 的那一段：记忆规则 + 整份快照（照 buildFullSnapshotPrefix）。每轮重拼，所以总是最新的。 */
     fun system(p: Persona): String =
         (if (zh) MemKText.RULES_ZH else MemKText.RULES_EN) + "\n\n" + (if (zh) ASK_ZH else ASK_EN) + "\n\n" + obey() + "\n\n" + (if (zh) MemKText.INTRO_ZH else MemKText.INTRO_EN) + "\n" +
-            (if (MemSets.on(p.id)) "<user_profile/>\n" else profileBlock()) + block(p.id, AssistantExt.of(p).fullTypes.toList()) + "\n"
+            (if (MemK.alone(p.id)) "<user_profile/>\n" else profileBlock()) + block(p.id, AssistantExt.of(p).fullTypes.toList()) + "\n"
 
     /**
      * Amor 接在 Kelivo 那段规则后面的一句。Kelivo 的原文只交代「这是系统给的记忆」，没有一个字说要照做；
@@ -446,6 +446,9 @@ object MemK {
         return if (s in TYPES) s to true else null to false
     }
 
+    /** 她只看得见记在自己名下的：新建的助理（AsstExt.own），或者正用着别人写的一整套（MemSets）。读写共用记忆的地方都问这一句。 */
+    fun alone(aid: String): Boolean = MemSets.on(aid) || AssistantExt.own(aid)
+
     fun writeScope(policy: String, arg: String?): String = when (policy) {
         "alwaysAssistant" -> "assistant"
         "toolDefaultGlobal" -> if (arg == "assistant") "assistant" else "global"
@@ -458,7 +461,7 @@ object MemK {
     suspend fun runTool(p: Persona, name: String, a: JSONObject): ToolOut {
         val x = AssistantExt.of(p)
         when (name) {
-            PROFILE -> return if (MemSets.on(p.id)) err("profile_unavailable", "The user profile cannot be changed right now. Use memory_update instead.", PROFILE) else runProfile(a)
+            PROFILE -> return if (MemK.alone(p.id)) err("profile_unavailable", "The user profile cannot be changed right now. Use memory_update instead.", PROFILE) else runProfile(a)
             READ -> {
                 val (type, ok) = typeArg(a)
                 if (!ok) return err("invalid_memory_type", "type must be one of: identity, workflow, voice, instruction.", READ)
@@ -502,7 +505,7 @@ object MemK {
                 if (type == null) return err("invalid_memory_type", "type is required and must be one of: identity, workflow, voice, instruction.", UPDATE)
                 val content = a.optString("content")
                 if (content.isBlank()) return err("invalid_memory_content", "Memory content must not be empty.", UPDATE)
-                val scope = if (MemSets.on(p.id)) "assistant" else writeScope(x.writeScope, if (a.has("scope") && !a.isNull("scope")) a.optString("scope") else null)
+                val scope = if (MemK.alone(p.id)) "assistant" else writeScope(x.writeScope, if (a.has("scope") && !a.isNull("scope")) a.optString("scope") else null)
                 val r = addOne(Item(type, content, scope, if (scope == "assistant") p.id else ""), p.id, "tool", ::ask)
                 return ToolOut(r.json().toString())
             }
@@ -562,7 +565,7 @@ object MemK {
     }
 
     internal suspend fun distill(aid: String): Boolean {
-        if (MemSets.on(aid)) return false
+        if (MemK.alone(aid)) return false
         val identity = visible(aid, "identity")
         if (identity.isEmpty()) return true
         val prompt = (if (zh) MemKText.DISTILL_ZH else MemKText.DISTILL_EN)
@@ -892,7 +895,7 @@ object MemK {
         val found = parseExtract(extractRaw) ?: return fail(key, conv, win.end, "extract_parse_failed:${extractRaw.take(300)}")
         if (found.isNotEmpty()) {
             val list = found.map { (type, content, scopeAttr) ->
-                val s = if (MemSets.on(p.id)) "assistant" else writeScope(x.writeScope, scopeAttr)
+                val s = if (MemK.alone(p.id)) "assistant" else writeScope(x.writeScope, scopeAttr)
                 Item(type, content, s, if (s == "assistant") p.id else "")
             }
             val res = addMany(list, p.id, "extracted", x.smartMode, ::ask)

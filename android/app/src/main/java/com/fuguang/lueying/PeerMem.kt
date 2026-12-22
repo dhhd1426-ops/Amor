@@ -78,11 +78,11 @@ object PeerMem {
         if (others.isEmpty() || MemK.legacy) return emptyList()
         val who = Memory.userCall
         val whomArg = "assistant" to s("动谁记着的事，写名字：" + others.joinToString("、"))
-        val kinds = "talk 聊过的事 / promise 对方答应过${who}的 / know 对方对${who}的了解"
+        val kinds = "talk 聊过的事 / promise 对方答应过${who}的 / know 对方对${who}的了解 / me 对方的身份（对自己的认知：年龄、职业、经历、喜好和讨厌的、心里的吐槽）"
         return listOf(
             fn(
                 READ,
-                "看另一位记着的事（${others.joinToString("、")}）。回给你的分三层：对方自己记下的（聊过的事、答应过${who}的、对${who}的了解）、${who}的偏好、关于${who}的基本情况；每条前面方括号里是编号。" +
+                "看另一位记着的事（${others.joinToString("、")}）。回给你的分三层：对方自己记下的（聊过的事、答应过${who}的、对${who}的了解、对方自己的身份）、${who}的偏好、关于${who}的基本情况；每条前面方括号里是编号。" +
                     "只有${who}让你去看、去动别人记着的事时才用。第一次动某一位之前，${who}会先被问一句同不同意；${who}不同意，就照实说没动，不要再试。",
                 listOf(whomArg), listOf("assistant"),
             ),
@@ -95,7 +95,7 @@ object PeerMem {
                     "action" to en("add 添 / edit 改 / delete 删", "add", "edit", "delete"),
                     "layer" to en("哪一层：her 对方自己记下的 / pref ${who}的偏好 / about 关于${who}的基本情况", "her", "pref", "about"),
                     "id" to s("要改或删的那条的编号（方括号里的）；添的时候不填"),
-                    "kind" to en("layer 是 her 时填：$kinds", "talk", "promise", "know"),
+                    "kind" to en("layer 是 her 时填：$kinds", "talk", "promise", "know", "me"),
                     "title" to s("layer 是 her 时填：一句话的标题，说清这条是关于什么的"),
                     "content" to s("正文。her：用对方的口吻、第一人称写这件事；pref、about：一句完整的话"),
                 ),
@@ -112,7 +112,7 @@ object PeerMem {
                             "items",
                             JSONObject().put("type", "object").put(
                                 "properties",
-                                JSONObject().put("kind", en(kinds, "talk", "promise", "know")).put("title", s("一句话的标题"))
+                                JSONObject().put("kind", en(kinds, "talk", "promise", "know", "me")).put("title", s("一句话的标题"))
                                     .put("body", s("正文：用对方的口吻、第一人称，写清时间、地点和经过")).put("date", s("这件事是哪天的，YYYY-MM-DD；不填算今天")),
                             ).put("required", JSONArray(listOf("kind", "title", "body"))),
                         ),
@@ -241,7 +241,7 @@ object PeerMem {
         val vis = MemK.visible(t.id)
         val pref = vis.filter { Mem3.layer(it.type) == Mem3.PREF }
         val about = vis.filter { Mem3.layer(it.type) == Mem3.ABOUT }
-        val fields = if (MemSets.on(t.id)) emptyList() else MemK.profileFields()
+        val fields = if (MemK.alone(t.id)) emptyList() else MemK.profileFields()
         val sb = StringBuilder()
         sb.append(name).append(" 记着的事，分三层。方括号里是编号，改或删的时候用。")
         if (MemSets.on(t.id)) sb.append("现在用的是").append(Memory.get(MemSets.by(t.id))?.name?.trim().orEmpty().ifEmpty { "别人" }).append("写的一套，原来那套收着。")
@@ -250,7 +250,7 @@ object PeerMem {
         for (sub in Mem3.SUBS) {
             val list = her.filter { Mem3.sub(it) == sub }.sortedByDescending { it.at }
             if (list.isEmpty()) continue
-            sb.append("\n").append(when (sub) { Mem3.PROMISE -> "答应过${who}的"; Mem3.KNOW -> "对${who}的了解"; else -> "聊过的事" }).append("：")
+            sb.append("\n").append(when (sub) { Mem3.PROMISE -> "答应过${who}的"; Mem3.KNOW -> "对${who}的了解"; Mem3.ME -> "身份"; else -> "聊过的事" }).append("：")
             list.take(60).forEach { m ->
                 sb.append("\n- [").append(m.code).append("] ").append(MemTree.date(m)).append(" · ").append(m.text)
                 val b = Mem3.body(m)

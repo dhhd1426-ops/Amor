@@ -706,8 +706,13 @@ internal fun MemKPage(p: Persona, x: AsstExt, nav: MineNav, sheet: KSheetState) 
                 }
             }
             MkDivider()
-            MkNavRow(MKI.earth, "记忆写入范围", "新记忆默认写入的位置", MK.SCOPES.firstOrNull { it.first == x.writeScope }?.second ?: "一律全局") {
-                sheet.mkPicker("记忆写入范围", MK.SCOPES, x.writeScope) { x.writeScope = it; save() }
+            // 新建的助理默认关（AsstExt.own）；来回拨不删任何一条
+            MkSwitchRow(MKI.earth, "和其他助理共用", "开着时，你的偏好和基本情况和其他助理共用一份；关着时只归她自己", !x.own) { x.own = !it; save() }
+            MkFold(!x.own) {
+                MkDivider()
+                MkNavRow(MKI.earth, "记忆写入范围", "新记忆默认写入的位置", MK.SCOPES.firstOrNull { it.first == x.writeScope }?.second ?: "一律全局") {
+                    sheet.mkPicker("记忆写入范围", MK.SCOPES, x.writeScope) { x.writeScope = it; save() }
+                }
             }
         }
         MkDivider()

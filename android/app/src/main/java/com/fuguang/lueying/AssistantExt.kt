@@ -48,6 +48,8 @@ class AsstExt {
     val fullTypes = mutableStateListOf<String>().apply { addAll(MemK.TYPES) }
     var smartMode by mutableStateOf("batched")
     var writeScope by mutableStateOf("alwaysGlobal")
+    /** 记忆只归她自己：大家共用的偏好、基本情况、画像她看不见，新记的只记在她名下（MemK.alone）。新建的助理默认开，原来那几位不变。 */
+    var own by mutableStateOf(false)
     var genSummary by mutableStateOf(false)
     var sumEvery by mutableStateOf(5)
 
@@ -83,6 +85,8 @@ object AssistantExt {
     }
 
     fun of(p: Persona): AsstExt = of(p.id)
+    /** 只看不建：没有设置过的就是和大家共用。 */
+    fun own(id: String): Boolean = map[id]?.own == true
     fun of(id: String): AsstExt = map.getOrPut(id) { AsstExt().apply { toolsOff.addAll(LocalTools.NEW_DEFAULT_OFF) } }
 
     /** 删了某个自建供应商：设了它的助理退回「使用全局默认」。 */
@@ -112,7 +116,7 @@ object AssistantExt {
         put("presets", JSONArray(x.presets.map { JSONObject().put("role", it.role).put("text", it.text) }))
         put("perConvSys", x.perConvSys).put("perConvInject", x.perConvInject)
         put("autoOrganize", x.autoOrganize).put("organizeEvery", x.organizeEvery)
-        put("fullTypes", JSONArray(x.fullTypes.toList())).put("fullAll", true).put("smartMode", x.smartMode).put("writeScope", x.writeScope).put("genSummary", x.genSummary).put("sumEvery", x.sumEvery)
+        put("fullTypes", JSONArray(x.fullTypes.toList())).put("fullAll", true).put("smartMode", x.smartMode).put("writeScope", x.writeScope).put("own", x.own).put("genSummary", x.genSummary).put("sumEvery", x.sumEvery)
         put("toolsOff", JSONArray(x.toolsOff.toList())).put("allSkills", x.allSkills).put("skills", JSONArray(x.skills.toList()))
         put("mcpPerConv", x.mcpPerConv)
         x.mcpIds?.let { put("mcpIds", JSONArray(it)) }
@@ -143,6 +147,7 @@ object AssistantExt {
         if (o.optBoolean("fullAll")) { fullTypes.clear(); fullTypes.addAll(strings(o.optJSONArray("fullTypes")).filter { it in MemK.TYPES }) }
         smartMode = if (o.optString("smartMode") == "perItem") "perItem" else "batched"
         writeScope = o.optString("writeScope").let { if (it == "alwaysAssistant" || it == "toolDefaultGlobal" || it == "toolDefaultAssistant") it else "alwaysGlobal" }
+        own = o.optBoolean("own")
         genSummary = o.optBoolean("genSummary"); sumEvery = o.optInt("sumEvery", 5).coerceAtLeast(1)
         toolsOff.addAll(strings(o.optJSONArray("toolsOff"))); allSkills = o.optBoolean("allSkills", true); skills.addAll(strings(o.optJSONArray("skills")))
         mcpPerConv = o.optBoolean("mcpPerConv")

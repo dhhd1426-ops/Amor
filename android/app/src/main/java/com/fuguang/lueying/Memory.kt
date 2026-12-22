@@ -12,7 +12,7 @@ import org.json.JSONObject
 /**
  * 记下的一件事：一句话 + 细节 + 来自哪段对话。
  * kind 分三本：
- *  - 她的记忆：talk 你们聊过的事，promise 她答应过你的，know 她对你的了解
+ *  - 她的记忆：talk 你们聊过的事，promise 她答应过你的，know 她对你的了解，me 她自己的身份
  *  - about 关于你：你的基本情况
  *  - pref 你的偏好：你喜欢她怎么说话、你的喜好和习惯
  *  - lesson 她记的：做事出过的岔子，她自己记的一句（Lessons.kt）
@@ -204,10 +204,12 @@ object Memory {
 
     fun get(id: String): Persona? = all.firstOrNull { it.id == id }
 
-    /** 新来一位助理，带着默认的系统提示词。 */
+    /** 新来一位助理，带着默认的系统提示词；记忆是空的（AsstExt.own）。 */
     fun create(): Persona {
         val p = Persona("${System.currentTimeMillis()}-p", "新的助理", DEFAULT_SYS)
         all += p; save()
+        // 新来的什么都不知道：别的助理记下的偏好和基本情况不带给她
+        AssistantExt.of(p).own = true; AssistantExt.save()
         return p
     }
 
@@ -387,7 +389,7 @@ object Memory {
     fun ownSpecs(p: Persona): List<ToolSpec> = if (Mem3.top(p.items).isEmpty()) emptyList() else listOf(
         ToolSpec(
             READ,
-            "翻你自己记下的事：按目录里方括号中的编号拿到那几条的正文。「答应过${who}的」正文已经在你身上，不用翻；其余只有标题，$who 这句话和某件事直接有关时才翻。周、月、年那几份翻开后还能看到下面挂着的编号，不够细再往下翻。",
+            "翻你自己记下的事：按目录里方括号中的编号拿到那几条的正文。「你自己」和「答应过${who}的」正文已经在你身上，不用翻；其余只有标题，$who 这句话和某件事直接有关时才翻。周、月、年那几份翻开后还能看到下面挂着的编号，不够细再往下翻。",
             JSONObject().put("type", "object").put("properties", JSONObject()
                 .put("ids", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "目录里方括号中的编号，一次最多 6 个"))
             ).put("required", JSONArray(listOf("ids"))),

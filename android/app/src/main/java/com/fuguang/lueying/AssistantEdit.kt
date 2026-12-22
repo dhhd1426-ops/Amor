@@ -60,7 +60,8 @@ internal fun ColumnScope.AssistantEditScreen(store: AssistantStore, p: Persona, 
     Spacer(Modifier.height(10.dp))
     Box(Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(pager, Modifier.fillMaxSize(), verticalAlignment = Alignment.Top, beyondViewportPageCount = 1, pageSpacing = 16.dp) { page ->
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            // 基础设置滑到哪记在 nav 里：去「聊天模型」再回来还停在原处
+            Column(Modifier.fillMaxSize().verticalScroll(if (page == 0) nav.basic else rememberScrollState()).padding(bottom = 24.dp)) {
                 when (page) {
                     0 -> BasicPage(store, p, x, blur, sheet, nav)
                     1 -> PromptPage(p, x, blur, sheet)
@@ -133,24 +134,8 @@ private fun BasicPage(store: AssistantStore, p: Persona, x: AsstExt, blur: Dp, s
     }
     KCard {
         val label = x.chatModel?.let { s -> s.split("|", limit = 2).let { (pid, m) -> "${provider(pid).name} · $m" } } ?: "使用全局默认"
-        KRow("聊天模型", KI.chat, "为该助手设置默认聊天模型（未设置时使用全局默认）", label, onClick = {
-            // 和聊天里同一套两页（ModelPicker.kt 的 ModelPages）：第一页一家的型号，点标题去「所有模型」换家、填 Key、添加供应商
-            sheet.openBare {
-                var more by remember { mutableStateOf(false) }
-                var find by remember { mutableStateOf("") }
-                var view by remember { mutableStateOf(x.chatModel?.substringBefore('|')?.takeIf { id -> PROVIDERS.any { it.id == id } } ?: store.activeProvider) }
-                ModelPages(
-                    store, more, view, find,
-                    onFind = { find = it }, onMore = { more = it }, onView = { view = it },
-                    onPick = { pid, m -> x.chatModel = "$pid|$m"; saveX(); if (Memory.active.id == p.id) store.use(pid, m); sheet.close() },
-                    onSetup = { id -> sheet.close(); nav.screen = if (id != null) "provider/$id" else "providers" },
-                    modifier = Modifier.weight(1f, fill = false),
-                    sel = x.chatModel,
-                    header = { FollowGlobalRow(x.chatModel == null) { x.chatModel = null; saveX(); sheet.close() } },
-                    onAdd = { openAddProvider(store) { id -> sheet.close(); nav.screen = "provider/$id" } },
-                )
-            }
-        })
+        // 点进去是一整页（ChatModelPage.kt）
+        KRow("聊天模型", KI.chat, "为该助手设置默认聊天模型（未设置时使用全局默认）", label, onClick = { nav.screen = "chatmodel" })
     }
     val ctx = LocalContext.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->

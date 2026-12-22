@@ -87,7 +87,7 @@ private fun depth(s: String) = when {
     s.startsWith("worldbook/") -> 2
     s == "persona" || s == "voice/api" || s.startsWith("mcp/") || s == "search" || s == "skills" || s == "gallery" || s == "gpt" || s == "phone" -> 2
     s.startsWith("search/") || s.startsWith("skills/") || s.startsWith("gallery/") -> 3
-    s == "providers" || s == "memories" || s == "fold" -> 3
+    s == "providers" || s == "memories" || s == "fold" || s == "chatmodel" -> 3
     s == "memprompt" -> 5
     else -> 4
 }
@@ -104,7 +104,7 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
                 else -> nav.screen != "mine" && nav.back()
             }
         },
-        onClosed = { nav.screen = "mine"; nav.persona = ""; nav.entry = "" },
+        onClosed = { nav.screen = "mine"; nav.persona = ""; nav.entry = ""; nav.providerFrom = "" },
         above = { MemoryCardHost(); AvatarCropHost(); IconCropHost() },
         // 第 1 级和用量页：页面是更深的底，上面一张张卡（毛玻璃主题没有实心的底，照旧）
         ground = { s -> if ((s == "mine" || s == "usage") && !Skin.frost) Page.ground else null },
@@ -198,7 +198,8 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
     MineGroup(1, t) {
         val me = Memory.userName.trim()
         MineRow(
-            0, 1f, me.ifEmpty { "你" },
+            // 用户定的字；他的名字还在名片里改（Memory.userName），她照旧那样叫他
+            0, 1f, "你的Amor",
             if (her.firstAt > 0L) "和 ${her.name} 认识 ${((System.currentTimeMillis() - her.firstAt) / 86_400_000L).toInt() + 1} 天" else "",
             onWho,
             glyph = { Box(Modifier.padding(vertical = 6.dp)) { AvatarFace(Avatars.ME, me.takeLast(1).ifEmpty { "你" }, Brush.linearGradient(listOf(warm, Color(0xFFB97F62))), 40.dp) } },

@@ -91,10 +91,10 @@ fun ModelsPane(store: AssistantStore, p: Provider, onPicked: () -> Unit) {
                 fetching = true; status = null
                 scope.launch {
                     AssistantApi.models(p, store.config(p.id))
-                        .onSuccess { list ->
+                        .onSuccess { (base, list) ->
                             val now = store.config(p.id)
                             val added = list.filter { it !in now.models }
-                            store.update(p.id, now.copy(models = now.models + added))
+                            store.update(p.id, now.copy(base = base, models = now.models + added))
                             status = true to if (added.isEmpty()) "没有新模型" else "新增 ${added.size} 个模型"
                         }
                         .onFailure { status = false to (if (p.id == "qwen") "千问没开放型号列表，常用的已经内置，别的型号名手动加" else it.message ?: "获取失败") }

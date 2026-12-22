@@ -103,7 +103,11 @@ class MineNav {
     var mcpTab by mutableStateOf(0)
     /** 从周月年那份信纸点进下面一份：返回时回到那份信纸。 */
     var letterFrom by mutableStateOf("")
-    fun open(id: String, t: Int) { persona = id; tab = t; screen = "persona" }
+    /** 供应商配置页从哪进来的：从「聊天模型」点进去的，返回时回那一页。 */
+    var providerFrom by mutableStateOf("")
+    /** 助理设置「基础设置」滑到哪：进二级页再回来不跳回顶上。 */
+    var basic by mutableStateOf(androidx.compose.foundation.ScrollState(0))
+    fun open(id: String, t: Int) { if (id != persona) basic = androidx.compose.foundation.ScrollState(0); persona = id; tab = t; screen = "persona" }
     /**
      * 从聊天里直接打开的那一页（世界书卡、长按世界书 / 技能、「这次用了」、去设置模型、助理列表）。
      * 在这一页按返回就回聊天，不退到「我的」；从「我的」一层层点进来的不受影响。
@@ -121,13 +125,13 @@ class MineNav {
     fun back(): Boolean {
         if (leave()) return true
         screen = when {
-            screen.startsWith("provider/") -> "providers"
+            screen.startsWith("provider/") -> providerFrom.ifEmpty { "providers" }.also { providerFrom = "" }
             screen.startsWith("search/") -> "search"
             screen.startsWith("gallery/") -> "gallery"
             screen == "search" || screen == "skills" || screen == "gallery" || screen == "gpt" || screen == "phone" -> "features"
             screen.startsWith("skills/") -> "skills"
             screen.startsWith("letter/") -> letterFrom.ifEmpty { "memories" }.also { letterFrom = "" }
-            screen == "memories" || screen == "memset" -> "persona"
+            screen == "memories" || screen == "memset" || screen == "chatmodel" -> "persona"
             screen == "memprofile" || screen == "memlegacy" -> "memset"
             screen == "memmodel" -> if (persona.isNotEmpty() && Memory.get(persona) != null) "memories" else "mine"
             screen == "memprompt" -> "memmodel"
@@ -153,6 +157,7 @@ class MineNav {
 internal fun ColumnScope.MineSub(store: AssistantStore, screen: String, compact: Boolean, blur: Dp, nav: MineNav) {
     when {
         screen == "persona" -> Memory.get(nav.persona)?.let { AssistantEditScreen(store, it, compact, blur, nav) } ?: AssistantScreen(compact, blur, nav)
+        screen == "chatmodel" -> { val p = Memory.get(nav.persona); if (p != null) ChatModelScreen(store, p, compact, nav) else LaunchedEffect(screen) { nav.back() } }
         screen == "providers" -> ProvidersScreen(store, compact, blur, nav)
         screen.startsWith("provider/") -> ProviderScreen(store, provider(screen.removePrefix("provider/")), compact, blur, nav)
         screen == "usage" -> UsagePage(store, compact) { nav.back() }
@@ -1268,7 +1273,7 @@ private fun ColumnScope.ProviderScreen(store: AssistantStore, p: Provider, compa
     Title(saved.name, compact, onBack = { nav.back() }) {
         BalanceTag(store.balances[p.id])
         // 自己加的供应商可以删（照 Kelivo provider_detail_page 的删除供应商）
-        if (p.custom) Pressable({ confirmRemoveProvider(store, p.id) { nav.screen = "providers" } }, label = "删除供应商") { _ ->
+        if (p.custom) Pressable({ confirmRemoveProvider(store, p.id) { nav.screen = nav.providerFrom.ifEmpty { "providers" }; nav.providerFrom = "" } }, label = "删除供应商") { _ ->
             SvgIcon(KI.trash, K.danger, 20.dp, modifier = Modifier.padding(10.dp))
         }
     }
@@ -1350,8 +1355,9 @@ private fun ConfigTab(store: AssistantStore, p: Provider, blur: Dp) {
         scope.launch {
             val k = draft.key.trim()
             AssistantApi.models(p, draft).fold(
-                { list ->
-                    draft = draft.copy(enabled = true, balance = p.hasBalance, models = list.ifEmpty { draft.models })
+                { (base, list) ->
+                    // 地址按试通的那个存（没写 /v1 的补上了）
+                    draft = draft.copy(base = base, enabled = true, balance = p.hasBalance, models = list.ifEmpty { draft.models })
                     store.update(p.id, draft)
                     fresh = true; open = true; state = 2
                     if (p.hasBalance) AssistantApi.balance(p, draft).onSuccess { store.balances[p.id] = it }

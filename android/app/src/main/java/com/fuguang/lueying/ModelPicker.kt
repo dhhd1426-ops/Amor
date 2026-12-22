@@ -146,7 +146,7 @@ fun ModelPages(
     onSearchFocus: (Boolean) -> Unit = {},
     /** 打勾的是哪个「供应商|型号」；聊天里是正在用的，助理设置里是她的默认模型（null = 跟随全局，谁都不打勾）。 */
     sel: String? = "${store.activeProvider}|${store.activeModel}",
-    /** 第一页标题上面多放的一行（助理设置的「使用全局默认」）。 */
+    /** 第一页标题上面多放的一行。 */
     header: (@Composable () -> Unit)? = null,
     /** 第二页最底下的「添加供应商」。 */
     onAdd: (() -> Unit)? = null,
@@ -405,13 +405,5 @@ private fun PickRow(text: String, tags: String, sel: Boolean, dim: Boolean = fal
             }
             if (sel) SvgIcon(tick, Skin.accent.copy(alpha = 1f), 18.dp, stroke = 1.8f)
         }
-    }
-}
-
-/** 助理设置里第一页最上面那行「使用全局默认」：和型号行一个样子，选中时淡暖色块 + 勾。 */
-@Composable
-fun FollowGlobalRow(sel: Boolean, onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
-        PickRow("使用全局默认", "", sel, q = "", onClick = onClick)
     }
 }

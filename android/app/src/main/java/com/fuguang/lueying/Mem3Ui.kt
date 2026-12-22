@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -75,7 +78,7 @@ import java.util.Locale
 /*
  * 助理设置 › 记忆 里的三层（原型 https://claude.ai/artifact/4ofDmBVPaWG9ShHeNm91Je 样式 1；不碰界面的逻辑在 Mem3.kt）。
  * 三张大卡，点哪张哪张展开，一次只开一张：
- *   她的记忆 —— 记忆本（Memory.kt）：分三小类，平时只露标题和时间，点一条展开正文，正文下面是改、删两枚图标。
+ *   她的记忆 —— 记忆本（Memory.kt）：分四小类，平时只露标题和时间，点一条展开正文，正文下面是改、删两枚图标。
  *   你的偏好、关于你的基本情况 —— MemK：一句一行，点一行从底下升起编辑层；基本情况前面先列用户画像的字段。
  * 卡片上不放类型、范围的小标签：分区自己说明。只有「只有她知道」的那几条带一个标记。
  *
@@ -124,14 +127,14 @@ internal fun Mem3Layers(p: Persona) {
     val mine = MemK.visible(p.id)
     val pref = mine.filter { Mem3.layer(it.type) == Mem3.PREF }.sortedByDescending { it.updated }
     val about = mine.filter { Mem3.layer(it.type) == Mem3.ABOUT }.sortedByDescending { it.updated }
-    // 她正用着别的助理写的一整套（MemSets）：名片和画像是大家共用的，不在那一套里，这一页也不列
-    val fields = if (MemSets.on(p.id)) emptyList() else MemK.profileFields()
+    // 记忆只归她自己（MemK.alone：新建的助理，或者正用着别人写的一整套）：画像是大家共用的，这一页也不列
+    val fields = if (MemK.alone(p.id)) emptyList() else MemK.profileFields()
 
     if (MemSets.diag.isNotEmpty()) DiagBox(MemSets.diag)
     M3SwapRow(p, st)
     M3Layer(p.name.ifBlank { "她" } + " 的记忆", M3.HER_SAY, her.size, st.open == Mem3.HER, { st.toggle(Mem3.HER) }, { m3HerEdit(p, st, null) }) {
         if (Reflect.diag.isNotEmpty()) DiagBox(Reflect.diag)
-        Row(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp).horizontalScroll(m3Follow(st.sub)), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Mem3.SUBS.forEach { s -> M3Chip(Mem3.subZh(s), her.count { Mem3.sub(it) == s }.toString(), st.sub == s, K.well) { st.sub = s; st.expanded = "" } }
         }
         val list = Mem3.list(p.items, st.sub)
@@ -242,6 +245,19 @@ private fun M3Add(show: Boolean, onClick: () -> Unit) {
             SvgIcon(KI.plus, K.acc, 16.dp, stroke = 2.4f)
         }
     }
+}
+
+/** 四格在窄屏上（小米、合上的 Fold）放不下：选中哪格就横着滑到哪格，边上的不会被切一半；放得下时不动。 */
+@Composable
+private fun m3Follow(sub: String): ScrollState {
+    val row = rememberScrollState()
+    LaunchedEffect(sub) {
+        // 还没排好版时 maxValue 是 Int.MAX_VALUE，等它量完
+        val max = snapshotFlow { row.maxValue }.first { it != Int.MAX_VALUE }
+        val i = Mem3.SUBS.indexOf(sub).coerceAtLeast(0)
+        row.animateScrollTo(max * i / Mem3.SUBS.lastIndex, tween(320, easing = K.decel))
+    }
+    return row
 }
 
 /** 小类的胶囊：选中的换成亮一档的底和点缀色的字；[count] 是后面那个小数字（编辑层里不带）。[off] 是没选中时的底色。 */
@@ -409,7 +425,8 @@ private fun M3KRow(p: Persona, st: M3State, layer: String, m: KMem, line: Boolea
             Txt(M3.day(m.updated), K.dim, 12.sp, maxLines = 1)
             Spacer(Modifier.width(8.dp))
             Txt(MK.sourceZh(m.source), K.dim, 12.sp, maxLines = 1)
-            if (!m.global) {
+            // 整本都只归她自己时不用每条都标
+            if (!m.global && !MemK.alone(p.id)) {
                 Spacer(Modifier.width(8.dp))
                 Txt("只有${p.name.ifBlank { "她" }}知道", K.acc.copy(alpha = .75f), 12.sp, maxLines = 1)
             }
@@ -503,7 +520,7 @@ private fun M3HerBody(p: Persona, st: M3State, m: Mem?) {
     val span = m?.span == true
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 16.dp)) {
         M3SheetHead(if (m == null) "添到「${p.name.ifBlank { "她" }} 的记忆」" else "改这一条", M3.HER_SAY)
-        if (!span) Row(Modifier.padding(bottom = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!span) Row(Modifier.padding(bottom = 10.dp).horizontalScroll(m3Follow(kind)), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Mem3.SUBS.forEach { s -> M3Chip(Mem3.subZh(s), null, kind == s, K.card) { kind = s } }
         }
         M3Field(title, { title = it }, "一句话说清这条是关于什么的", 1, f1)
@@ -530,16 +547,18 @@ private fun M3KBody(p: Persona, st: M3State, layer: String, m: KMem?) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (m == null) { delay(120); runCatching { focus.requestFocus() } } }
     val name = p.name.ifBlank { "她" }
+    val alone = MemK.alone(p.id)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 16.dp)) {
         M3SheetHead(if (m == null) "添到「${M3.title(layer)}」" else "改这一条", M3.say(layer))
         M3Field(v, { v = it }, "写一句完整的话", 4, focus)
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // 本来就只归她自己的，不用再问
+        if (!alone) Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt("只有${name}知道", MK.on(.9f), 15.sp, Modifier.weight(1f), maxLines = 1)
             MkSwitch(only, "只有${name}知道") { only = it }
         }
         M3Buttons(m != null, v.text.isNotBlank(), { AppSheet.close(); if (m != null) m3DropK(st, m.id) }) {
             val t = v.text.trim()
-            val scope = if (only) "assistant" else "global"
+            val scope = if (only || alone) "assistant" else "global"
             val id = if (m == null) MemK.create(scope, p.id, Mem3.typeFor(layer), t, "manual").id
             else {
                 if (t != m.content) MemK.updateContent(m.id, t)

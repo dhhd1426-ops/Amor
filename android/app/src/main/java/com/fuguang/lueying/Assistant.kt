@@ -302,19 +302,35 @@ object AssistantApi {
         else -> "连接失败：" + (e.message ?: e.javaClass.simpleName).take(60)
     }
 
-    suspend fun models(p: Provider, c: ProviderConfig): Result<List<String>> = withContext(Dispatchers.IO) {
+    /** 列型号，回「通了的地址 to 型号」：填的地址不通就补上 /v1 再试（ApiBase），调用的人把通了的那个存下。 */
+    suspend fun models(p: Provider, c: ProviderConfig): Result<Pair<String, List<String>>> = withContext(Dispatchers.IO) {
         runCatching {
-            if (p.id == Gpt.ID) return@runCatching Gpt.models.map { it.slug }
+            if (p.id == Gpt.ID) return@runCatching c.base to Gpt.models.map { it.slug }
             if (c.key.isBlank()) throw IllegalStateException("先填 API Key")
-            val body = read(open(trim(c.base) + "/models", c, p))
-            val arr = JSONObject(body).optJSONArray("data") ?: JSONArray()
-            // 有的家在列表里写了窗口多大：记下来，前情按它算什么时候整理（第 394 版）
-            for (k in 0 until arr.length()) arr.optJSONObject(k)?.let { o ->
-                val n = listOf("context_length", "context_window", "max_context_length", "max_input_tokens", "max_model_len").firstNotNullOfOrNull { key -> o.optInt(key, 0).takeIf { it > 0 } }
-                if (n != null) CtxWin.know(p.id, o.optString("id"), n)
+            var bad: Throwable? = null
+            for (b in ApiBase.candidates(c.base)) {
+                val r = runCatching { b to list(p, c, b) }
+                r.getOrNull()?.let { return@runCatching it }
+                // 说得最准的留下：密钥、余额这类比「地址不对」有用
+                val e = r.exceptionOrNull()!!
+                if (bad == null || bad is NotApi || bad.message.orEmpty().contains("404")) bad = e
             }
-            List(arr.length()) { arr.getJSONObject(it).optString("id") }.filter { it.isNotBlank() }
+            throw bad ?: IllegalStateException("地址格式不对")
         }.recoverCatching { throw IllegalStateException(friendly(it)) }
+    }
+
+    /** 回的不是接口的样子（多半是网站自己的网页）。 */
+    private class NotApi : IllegalStateException("地址不对，对方回的是网页，不是接口")
+
+    private fun list(p: Provider, c: ProviderConfig, base: String): List<String> {
+        val body = read(open(trim(base) + "/models", c, p))
+        val arr = runCatching { JSONObject(body) }.getOrNull()?.optJSONArray("data") ?: throw NotApi()
+        // 有的家在列表里写了窗口多大：记下来，前情按它算什么时候整理（第 394 版）
+        for (k in 0 until arr.length()) arr.optJSONObject(k)?.let { o ->
+            val n = listOf("context_length", "context_window", "max_context_length", "max_input_tokens", "max_model_len").firstNotNullOfOrNull { key -> o.optInt(key, 0).takeIf { it > 0 } }
+            if (n != null) CtxWin.know(p.id, o.optString("id"), n)
+        }
+        return List(arr.length()) { arr.getJSONObject(it).optString("id") }.filter { it.isNotBlank() }
     }
 
     /** 发一条极短的消息，确认这个模型能用。 */

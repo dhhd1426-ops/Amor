@@ -104,10 +104,12 @@ object Reflect {
     }
 
     /** 给记忆模型看的类别名。旧版里 know 和 talk 都叫「聊过的」；三层记忆里 know 是「了解的」，单独一类。 */
-    private fun kindZh(m: Mem): String = if (MemK.legacy || m.span) MemTree.kindZh(m.kind) else when (Mem3.sub(m)) { Mem3.PROMISE -> "答应的"; Mem3.KNOW -> "了解的"; else -> "聊过的" }
+    private fun kindZh(m: Mem): String = if (MemK.legacy || m.span) MemTree.kindZh(m.kind) else when (Mem3.sub(m)) { Mem3.PROMISE -> "答应的"; Mem3.KNOW -> "了解的"; Mem3.ME -> "身份"; else -> "聊过的" }
 
-    /** 记忆模型读的写法、回的格式、看的最上层：三层记忆时写法后面接一句「这一本只记三小类」，格式和最上层都只算她这一层。 */
+    /** 记忆模型读的写法、回的格式、看的最上层：三层记忆时写法后面接一句「这一本只记四小类」，格式和最上层都只算她这一层。 */
     private fun style(): String = if (MemK.legacy) MemModel.text else MemModel.text + "\n\n" + Mem3.scope(Memory.userCall)
+    /** 替她写心里话得知道她是什么性子：她的系统提示词开头那一截。 */
+    private fun nature(her: Persona): String = her.sys.trim().takeIf { it.isNotEmpty() }?.let { "\n她是什么样的人（只用来拿准她的语气和性子，这里写过的不用再记）：\n" + it.take(1500) + "\n" }.orEmpty()
     private fun ops(): String = if (MemK.legacy) OPS else Mem3.OPS
     private fun top(p: Persona): List<Mem> = if (MemK.legacy) MemTree.top(p) else Mem3.top(p.items)
 
@@ -135,7 +137,7 @@ update 只写要改的字段；正文分段用换行。没什么要变就返回 
 ${style()}
 
 今天是 ${today()}。
-
+${if (MemK.legacy) "" else nature(her)}
 她现在的目录（方括号里是编号）：
 ${listing(her)}
 
@@ -225,6 +227,7 @@ ${listing(her, ids)}
 - 被后来的话推翻了、过时了、事情已经办完不再有用的：改掉或删掉。
 - 标题不够准、类别贴错的改过来；正文不合上面写法的（抒情多、事实少、没有层次），照写法重写。
 - 他亲手写的，原话不改。
+${if (MemK.legacy) "" else Mem3.tidy(Memory.userCall)}
 - 大多数条目不用动。
 
 ${ops()}

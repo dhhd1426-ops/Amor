@@ -14,16 +14,17 @@ class Mem3Test {
 
     private fun catalog(items: List<Mem>) = Mem3.catalog(items, "阿远", { "某日" }, { it.diary.ifBlank { it.text } }, { it })
 
-    /** 她这一本只有三小类；关于你、你喜欢的、我学会的、关于我、自己起的标签都不算她这一层（MemK 在记）。 */
+    /** 她这一本只有四小类；关于你、你喜欢的、我学会的、关于我、自己起的标签都不算她这一层（MemK 在记）。 */
     @Test fun ownLayerLeavesOutPeopleAndRules() {
-        val items = listOf(mem("talk", "聊了壁纸"), mem("promise", "八点报天气"), mem("know", "他怕吵"), mem("about", "住在杭州"), mem("pref", "说话直接"), mem("self", "我爱笑"), mem("lesson", "先看再改"), mem("t:我禁止的", "不许说教"))
-        assertEquals(listOf("聊了壁纸", "八点报天气", "他怕吵"), Mem3.own(items).map { it.text })
+        val items = listOf(mem("talk", "聊了壁纸"), mem("promise", "八点报天气"), mem("know", "他怕吵"), mem("me", "我二十六岁"), mem("about", "住在杭州"), mem("pref", "说话直接"), mem("self", "我爱笑"), mem("lesson", "先看再改"), mem("t:我禁止的", "不许说教"))
+        assertEquals(listOf("聊了壁纸", "八点报天气", "他怕吵", "我二十六岁"), Mem3.own(items).map { it.text })
     }
 
-    /** 小类：答应的、了解的各一类；聊过的、周月年那几份、认不出的类别都算聊过的事。 */
-    @Test fun everyEntryFallsIntoOneOfThreeSubs() {
+    /** 小类：答应的、了解的、身份各一类；聊过的、周月年那几份、认不出的类别都算聊过的事。 */
+    @Test fun everyEntryFallsIntoOneOfFourSubs() {
         assertEquals(Mem3.PROMISE, Mem3.sub(mem("promise", "x")))
         assertEquals(Mem3.KNOW, Mem3.sub(mem("know", "x")))
+        assertEquals(Mem3.ME, Mem3.sub(mem("me", "x")))
         listOf("talk", "week", "month", "year", "whatever").forEach { assertEquals(it, Mem3.TALK, Mem3.sub(mem(it, "x"))) }
     }
 
@@ -51,6 +52,35 @@ class Mem3Test {
         assertTrue(c, c.contains("【答应过阿远的】（正文都在，照着做）"))
         // 答应过的排最前，她先看到要照着做的
         assertTrue(c, c.indexOf("【答应过阿远的】") < c.indexOf("【对阿远的了解】") && c.indexOf("【对阿远的了解】") < c.indexOf("【最近聊过的】"))
+    }
+
+    /** 身份：排在最前，正文每次都带着，她随时知道自己是谁；只写了标题的不重复；页面上在第四格。 */
+    @Test fun identityIsCarriedWhole() {
+        val me = mem("me", "我二十六岁，开花店", "最烦别人催我；心里常想：又来了")
+        val bare = mem("me", "讨厌香菜")
+        val c = catalog(listOf(mem("promise", "八点报天气", "每天八点说"), me, bare))
+        assertTrue(c, c.contains("[${me.code}] 某日 · 我二十六岁，开花店\n  最烦别人催我；心里常想：又来了"))
+        assertEquals(1, Regex("讨厌香菜").findAll(c).count())
+        assertTrue(c, c.indexOf("【你自己】") in 0 until c.indexOf("【答应过阿远的】"))
+        assertEquals("身份", Mem3.subZh(Mem3.SUBS.last()))
+        assertEquals(listOf(bare.id, me.id), Mem3.list(listOf(me, bare), Mem3.ME).map { it.id })
+    }
+
+    /** 吐槽越攒越多：他写的身份再早也带正文，她自己写的只带最近 24 条的正文，再早的留标题。 */
+    @Test fun oldGrumblesKeepOnlyTitles() {
+        val set = mem("me", "我二十六岁", "他定的年龄", by = "you")
+        val c = catalog(listOf(set) + (1..30).map { mem("me", "吐槽$it", "心里话第${it}句") })
+        assertTrue(c, c.contains("他定的年龄"))
+        assertTrue(c, c.contains("心里话第30句") && c.contains("心里话第7句"))
+        assertFalse(c, c.contains("心里话第6句"))
+        assertTrue(c, c.contains("吐槽6"))
+    }
+
+    /** 事实不许编、感受要有由头；整理时不能把感受改成干巴巴的事实。 */
+    @Test fun feelingsAreWrittenButFactsAreNot() {
+        val s = Mem3.scope("他")
+        assertTrue(s, s.contains("不许编") && s.contains("真发生的事") && s.contains("最多写一条"))
+        assertTrue(Mem3.tidy("他").contains("原话都留着"))
     }
 
     /** 人和规矩那几类不进目录：它们由 MemK 整句带着，这里再带一遍就重了。 */
@@ -101,14 +131,15 @@ class Mem3Test {
     /** 只有聊过的事按周月年收拢。 */
     @Test fun onlyTalkRollsUp() {
         assertTrue(Mem3.rolls(mem("talk", "x")))
-        listOf("promise", "know", "week", "month", "year", "about", "pref").forEach { assertFalse(it, Mem3.rolls(mem(it, "x"))) }
+        listOf("promise", "know", "me", "week", "month", "year", "about", "pref").forEach { assertFalse(it, Mem3.rolls(mem(it, "x"))) }
     }
 
-    /** 记忆模型回的类别：三小类原样收；人和规矩那几类不收（null）；没写、认不出的用兜底的。 */
-    @Test fun recorderOnlyKeepsHerThreeKinds() {
+    /** 记忆模型回的类别：四小类原样收；人和规矩那几类不收（null）；没写、认不出的用兜底的。 */
+    @Test fun recorderOnlyKeepsHerFourKinds() {
         assertEquals("talk", Mem3.kind(" Talk ", "talk"))
         assertEquals("promise", Mem3.kind("promise", "talk"))
         assertEquals("know", Mem3.kind("know", "talk"))
+        assertEquals("me", Mem3.kind("me", "talk"))
         listOf("about", "pref", "self", "lesson").forEach { assertNull(it, Mem3.kind(it, "talk")) }
         assertEquals("talk", Mem3.kind("", "talk"))
         assertEquals("promise", Mem3.kind("别的", "promise"))

@@ -78,6 +78,17 @@ class MemSetsTest {
         assertFalse(MemSets.on(""))
     }
 
+    /** 新建的助理（AsstExt.own）：看不见大家共用的，只看得见自己名下的；没设置过的、原来那几位照旧。 */
+    @Test fun newAssistantStartsEmpty() {
+        val shared = k("g", "global", "")
+        AssistantExt.of("fresh").own = true
+        assertTrue(MemK.alone("fresh"))
+        assertFalse(shared.seenBy("fresh"))
+        assertTrue(k("o", "assistant", "fresh").seenBy("fresh"))
+        assertFalse(MemK.alone("old"))
+        assertTrue(shared.seenBy("old"))
+    }
+
     /** 收着的那一套存下去再读回来不走样：和记忆本、MemK 自己存盘用的是同一份读写。 */
     @Test fun keptSetSurvivesStorage() {
         val m = Mem("id1", "标题", "原话", 123L, "c1", "对话名", "promise", "you", diary = "正文\n第二段", pin = true, done = true, under = "wk", till = 456L)
