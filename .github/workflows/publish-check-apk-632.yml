@@ -1,0 +1,31 @@
+name: Publish check APK 632
+
+on:
+  push:
+    branches: [release/check-apk-632]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17561391453/zip" > artifact.zip
+          echo "239c2e9a561248e3f14c30c9f45cfe0a3e8e1be65fae705fe059be9453e86acc  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-632.apk > amor-632.apk
+          test -s amor-632.apk
+          unzip -tq amor-632.apk
+          gh release delete app-build-632 --yes || true
+          gh release create app-build-632 amor-632.apk \
+            --target 95a3a9920561c039aad9cd9ded86edd58b59420b --prerelease \
+            --title "Amor 第 632 版" \
+            --notes "沿用 check 分支通过编译的 APK。「我的」头像卡片恢复成头像加名字；新建助理先在正中弹出命名卡片。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51089209583"
