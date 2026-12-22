@@ -348,16 +348,28 @@ object MemK {
      * 原版只有「稳定信息才写、随口提到的不写」：他明说「记」，她拿这条一筛判成不存，嘴上却答「记下了」（2026-12 真机）。
      * 旧版的规则里本来有「明确让你记住什么就交给记忆」，搬的时候没带过来。
      */
-    private const val ASK_ZH = "用户明确让你记住某件事时（「记」「记住」「记一下」「别忘了」这类话），这句话本身就是写入的理由：把他要你记的那件事用 memory_update 写下来，不再用上面的标准筛；" +
-        "类型选最贴近的一类，拿不准就用 instruction。分不清他指的是哪件事，先问一句再写。\n\n" +
-        "只有 memory_update 返回了结果，才能说记下了；这一轮没有调用、或者调用报错，就照实说没记上和原因，不要嘴上答应。密码、验证码、证件号不记，并且明说不记。"
-    private const val ASK_EN = "When the user explicitly asks you to remember something (\"remember this\", \"note that\", \"don't forget\"), the request itself is the reason to write: store what they asked you to remember with memory_update and do not filter it through the test above. " +
-        "Pick the closest type, and use instruction when unsure. If it is unclear what they are referring to, ask before writing.\n\n" +
-        "Only say it has been saved after memory_update has returned a result. If you did not call it this turn, or the call returned an error, say plainly that it was not saved and why; never just agree. Do not store passwords, verification codes or ID numbers, and say so when you decline."
+    private const val ASK_ZH = "用户明确让你记住某件事时（「记」「记住」「记一下」「别忘了」这类话），这句话本身就是写入的理由：把要你记的那件事写下来，不再用上面的标准筛：说的是用户，用 memory_update；说的是你自己，用 my_memory。" +
+        "memory_update 的类型选最贴近的一类，拿不准就用 instruction。分不清他指的是哪件事，先问一句再写。\n\n" +
+        "只有 memory_update 或 my_memory 返回了结果，才能说记下了；这一轮没有调用、或者调用报错，就照实说没记上和原因，不要嘴上答应。密码、验证码、证件号不记，并且明说不记。"
+    private const val ASK_EN = "When the user explicitly asks you to remember something (\"remember this\", \"note that\", \"don't forget\"), the request itself is the reason to write: store it without filtering it through the test above, using memory_update when it is about the user and my_memory when it is about yourself. " +
+        "For memory_update, pick the closest type, and use instruction when unsure. If it is unclear what they are referring to, ask before writing.\n\n" +
+        "Only say it has been saved after memory_update or my_memory has returned a result. If you did not call it this turn, or the call returned an error, say plainly that it was not saved and why; never just agree. Do not store passwords, verification codes or ID numbers, and say so when you decline."
+
+    /**
+     * 谁的事记在谁名下（2026-12 真机：她把自己的年龄、喜好写成 identity，全进了「关于你的基本情况」）。
+     * Kelivo 的记忆里只有用户，identity 没说是谁的身份；Amor 的她也有自己的「身份」，得明说分界。
+     */
+    private const val WHOSE_ZH = "写记忆先看这件事说的是谁。memory_update 和 <user_memory> 只装用户的事，identity 指的是用户的身份，不是你的。" +
+        "你自己的事（你的年龄、职业、经历、喜好、讨厌的、心里话）一律用 my_memory 写进你自己那本，kind 用 me；用户给你定下的身份也算你的。一件事只写一处。"
+    private const val WHOSE_EN = "Before writing, decide who the fact is about. memory_update and <user_memory> hold facts about the user only; identity means the user's identity, not yours. " +
+        "Facts about yourself (your age, job, history, likes, dislikes, inner thoughts), including ones the user decided for you, go into your own book with my_memory, kind me. Write each fact in one place only."
+    /** 聊完提取时补的一条：同一个分界（EXTRACT 原文不手改）。 */
+    private const val EXTRACT_HER_ZH = "- 说的是助手自己的（助手的年龄、职业、经历、喜好、性格，包括用户给助手定下的），一律不提取，另有地方记"
+    private const val EXTRACT_HER_EN = "- Never extract facts about the assistant itself (its age, job, history, likes, personality, including ones the user assigned to it); they are recorded elsewhere"
 
     /** 放进 system 的那一段：记忆规则 + 整份快照（照 buildFullSnapshotPrefix）。每轮重拼，所以总是最新的。 */
     fun system(p: Persona): String =
-        (if (zh) MemKText.RULES_ZH else MemKText.RULES_EN) + "\n\n" + (if (zh) ASK_ZH else ASK_EN) + "\n\n" + obey() + "\n\n" + (if (zh) MemKText.INTRO_ZH else MemKText.INTRO_EN) + "\n" +
+        (if (zh) MemKText.RULES_ZH else MemKText.RULES_EN) + "\n\n" + (if (zh) ASK_ZH else ASK_EN) + "\n\n" + obey() + "\n\n" + (if (zh) WHOSE_ZH else WHOSE_EN) + "\n\n" + (if (zh) MemKText.INTRO_ZH else MemKText.INTRO_EN) + "\n" +
             (if (MemK.alone(p.id)) "<user_profile/>\n" else profileBlock()) + block(p.id, AssistantExt.of(p).fullTypes.toList()) + "\n"
 
     /**
@@ -398,7 +410,7 @@ object MemK {
                     "query",
                 ),
             ),
-            ToolSpec(UPDATE, d(8), schema(update, "type", "content")),
+            ToolSpec(UPDATE, d(8) + (if (zh) "只写用户的事；你自己的事用 my_memory。" else " Only for facts about the user; use my_memory for facts about yourself."), schema(update, "type", "content")),
             ToolSpec(EDIT, d(13), schema(JSONObject().put("id", prop("string", d(14))).put("content", prop("string", d(15))), "id", "content")),
             ToolSpec(DELETE, d(16), schema(JSONObject().put("id", prop("string", d(17))), "id")),
             ToolSpec(
@@ -505,6 +517,8 @@ object MemK {
                 if (type == null) return err("invalid_memory_type", "type is required and must be one of: identity, workflow, voice, instruction.", UPDATE)
                 val content = a.optString("content")
                 if (content.isBlank()) return err("invalid_memory_content", "Memory content must not be empty.", UPDATE)
+                if (type == "identity" && Mem3.aboutHer(content, p.name, Memory.userCall))
+                    return err("not_about_user", "identity holds facts about the user, and this sentence reads as being about you.", UPDATE, "If it is about you, write it with ${Memory.WRITE} (kind me). If it is about the user, call memory_update again with the user as the subject.")
                 val scope = if (MemK.alone(p.id)) "assistant" else writeScope(x.writeScope, if (a.has("scope") && !a.isNull("scope")) a.optString("scope") else null)
                 val r = addOne(Item(type, content, scope, if (scope == "assistant") p.id else ""), p.id, "tool", ::ask)
                 return ToolOut(r.json().toString())
@@ -880,11 +894,10 @@ object MemK {
         }
 
         var tpl = if (zh) MemKText.EXTRACT_ZH else MemKText.EXTRACT_EN
-        if (x.writeScope.startsWith("toolDefault")) {
-            val rule = if (zh) MemKText.EXTRACT_SCOPE_ZH else MemKText.EXTRACT_SCOPE_EN
-            val marker = if (zh) "## 已有记忆" else "## Existing memory"
-            tpl = if (tpl.contains(marker)) tpl.replaceFirst(marker, "$rule\n\n$marker") else "$tpl\n\n$rule"
-        }
+        val rule = (if (zh) EXTRACT_HER_ZH else EXTRACT_HER_EN) +
+            if (x.writeScope.startsWith("toolDefault")) "\n" + (if (zh) MemKText.EXTRACT_SCOPE_ZH else MemKText.EXTRACT_SCOPE_EN) else ""
+        val marker = if (zh) "## 已有记忆" else "## Existing memory"
+        tpl = if (tpl.contains(marker)) tpl.replaceFirst(marker, "$rule\n\n$marker") else "$tpl\n\n$rule"
         val extractRaw = try {
             ask(tpl.replace("{{existingMemory}}", block(p.id)).replace("{{conversation}}", text))
         } catch (e: CancellationException) {
@@ -892,7 +905,9 @@ object MemK {
         } catch (e: Exception) {
             return fail(key, conv, win.end, "extract_request_failed:${e.message}")
         }
-        val found = parseExtract(extractRaw) ?: return fail(key, conv, win.end, "extract_parse_failed:${extractRaw.take(300)}")
+        val all = parseExtract(extractRaw) ?: return fail(key, conv, win.end, "extract_parse_failed:${extractRaw.take(300)}")
+        // 提示词说了还漏进来的，写入前再拦一道；她自己的事由回看（Reflect）记进她那本
+        val found = all.filterNot { (type, content, _) -> type == "identity" && Mem3.aboutHer(content, p.name, Memory.userCall) }
         if (found.isNotEmpty()) {
             val list = found.map { (type, content, scopeAttr) ->
                 val s = if (MemK.alone(p.id)) "assistant" else writeScope(x.writeScope, scopeAttr)

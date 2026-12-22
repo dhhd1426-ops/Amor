@@ -169,4 +169,11 @@ class Mem3Test {
         assertTrue(r, r.contains("read_memory") && r.contains("memory_read") && r.contains("编号不通用"))
         assertTrue(Mem3.scope("他").contains("一条都不要记"))
     }
+
+    /** 她自己的事不许进「关于你的基本情况」；他的事、两个人都沾的照收。 */
+    @Test fun herOwnFactsDoNotGoUnderTheUser() {
+        for (s in listOf("我今年二十六岁", "我喜欢他叫我姐姐", "陆嘉静二十六岁，是编剧", "助手的生日是三月八日")) assertTrue(s, Mem3.aboutHer(s, "陆嘉静", "阿远"))
+        for (s in listOf("用户住在杭州", "阿远是设计师", "我们在一起三年了", "陆嘉静是用户的伴侣", "陆嘉静比阿远大两岁", "用户的助理叫陆嘉静")) assertFalse(s, Mem3.aboutHer(s, "陆嘉静", "阿远"))
+        assertFalse(Mem3.aboutHer("住在杭州", "", "阿远"))
+    }
 }

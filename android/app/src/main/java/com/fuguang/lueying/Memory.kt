@@ -353,6 +353,8 @@ object Memory {
     const val REMEMBER = "remember"
     const val READ = "read_memory"
     const val FORGET = "forget"
+    /** 三层记忆里她写自己那一本的工具：添、改、删，四小类都能写。memory_update 只写得了用户的事，没有这个她只能把自己的事记到用户名下。 */
+    const val WRITE = "my_memory"
 
     val toolSpecs: List<ToolSpec> get() = listOf(
         ToolSpec(
@@ -383,10 +385,24 @@ object Memory {
     )
 
     /**
-     * 三层记忆（Mem3.kt）里她只多一个工具：翻自己那本的正文。记下和整理由聊完的回看做（Reflect），你的偏好和基本情况走 MemK 的工具。
-     * 她那本还空着就不给。
+     * 三层记忆（Mem3.kt）里她多两个工具：写自己那本（[WRITE]，一直给）、翻自己那本的正文（[READ]，那本还空着就不给）。
+     * 平常的事聊完由回看记下和整理（Reflect），你的偏好和基本情况走 MemK 的工具。
      */
-    fun ownSpecs(p: Persona): List<ToolSpec> = if (Mem3.top(p.items).isEmpty()) emptyList() else listOf(
+    fun ownSpecs(p: Persona): List<ToolSpec> = listOf(
+        ToolSpec(
+            WRITE,
+            "写你自己的那本记忆：添一条、改一条或删一条。说的是你自己（年龄、职业、经历、喜好、讨厌的、心里话）、你答应${who}的、你对${who}的了解、你们一起经历的事，都写在这里；$who 的情况、偏好和对你的要求用 memory_update。" +
+                "$who 让你记住关于你自己的事、给你定下什么，或者你自己想留住什么时用。你的年龄、职业、经历只写你说过的或$who 定下的，不编。" +
+                "目录里已经有说同一件事的，用 edit 改那条，不另添。改和删填目录里方括号中的编号。",
+            JSONObject().put("type", "object").put("properties", JSONObject()
+                .put("action", JSONObject().put("type", "string").put("enum", JSONArray(listOf("add", "edit", "delete"))).put("description", "add 添 / edit 改 / delete 删"))
+                .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(listOf(Mem3.ME, Mem3.PROMISE, Mem3.KNOW, Mem3.TALK))).put("description", "me 你的身份：你是谁、喜好、心里话 / promise 你答应${who}的 / know 你对${who}的了解 / talk 聊过的事。添的时候必填"))
+                .put("title", JSONObject().put("type", "string").put("description", "一句话的标题，说清这条是关于什么的。添的时候必填"))
+                .put("body", JSONObject().put("type", "string").put("description", "正文，用「我」来写；提到“明天”“周四”写成具体日期"))
+                .put("id", JSONObject().put("type", "string").put("description", "要改或删的那条的编号；添的时候不填"))
+            ).put("required", JSONArray(listOf("action"))),
+        ),
+    ) + (if (Mem3.top(p.items).isEmpty()) emptyList() else listOf(
         ToolSpec(
             READ,
             "翻你自己记下的事：按目录里方括号中的编号拿到那几条的正文。「你自己」和「答应过${who}的」正文已经在你身上，不用翻；其余只有标题，$who 这句话和某件事直接有关时才翻。周、月、年那几份翻开后还能看到下面挂着的编号，不够细再往下翻。",
@@ -394,7 +410,7 @@ object Memory {
                 .put("ids", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")).put("description", "目录里方括号中的编号，一次最多 6 个"))
             ).put("required", JSONArray(listOf("ids"))),
         ),
-    )
+    ))
 
     /* ---------- 三层记忆页（Mem3Ui.kt）改她的那一本 ---------- */
 
@@ -423,6 +439,43 @@ object Memory {
         return true
     }
 
+    /** 她用 [WRITE] 写自己那本。只动得了她这一层；周月年那几份不动。 */
+    private fun writeOwn(p: Persona, a: JSONObject, conv: String, convTitle: String): ToolOut {
+        fun no(s: String) = ToolOut("没记上：$s", failed = true)
+        val title = a.optString("title").trim().trimEnd('。').take(60)
+        val body = a.optString("body").trim().take(3000)
+        val raw = a.optString("kind").trim().lowercase()
+        if (raw.isNotEmpty() && raw !in Mem3.SUBS) return no("kind 只能是 me、promise、know、talk。")
+        if (Reflect.sensitive(title) || Reflect.sensitive(body)) return no("像是证件号、卡号或密码，不记。")
+        val action = a.optString("action").trim().lowercase()
+        if (action == "add") {
+            if (raw.isEmpty()) return no("没写 kind。")
+            if (title.isEmpty()) return no("没写 title。")
+            Mem3.own(p.items).firstOrNull { it.text == title }?.let { return no("目录里已经有同名的一条 [${it.code}]，要补充就用 edit 改它。") }
+            // 一口气连添几条会落在同一毫秒：编号由 id 算出来，不能重
+            var now = System.currentTimeMillis()
+            while (p.items.any { it.id == "$now-w" }) now++
+            val m = Mem("$now-w", title, "", now, conv, convTitle, raw, "her", diary = body)
+            p.items.add(0, m)
+            save()
+            return ToolOut("记进你自己的「${Mem3.subZh(raw)}」了，编号 [${m.code}]。")
+        }
+        if (action != "edit" && action != "delete") return no("action 只能是 add、edit、delete。")
+        val code = a.optString("id").trim().trim('[', ']', '#')
+        val old = Mem3.own(p.items).firstOrNull { it.code == code } ?: return no("你自己的目录里没有编号 [$code]。")
+        if (old.span) return no("这是按周、月、年收拢的一份，不能直接动，翻开后改下面那条。")
+        val at = p.items.indexOf(old)
+        if (action == "delete") {
+            p.items.removeAt(at)
+            save()
+            return ToolOut("删掉了「${old.text}」。")
+        }
+        if (title.isEmpty() && body.isEmpty() && raw.isEmpty()) return no("没说要改成什么。")
+        p.items[at] = old.copy(text = title.ifEmpty { old.text }, detail = if (body.isEmpty()) old.detail else "", diary = body.ifEmpty { old.diary }, kind = raw.ifEmpty { old.kind })
+        save()
+        return ToolOut("改好了 [$code]。")
+    }
+
     fun toolRule(): String =
         "「一直记着」那组（关于$who、$who 喜欢的、你学会的、关于你自己）正文都在你身上，做相关的事时照着做，不用翻。聊过的事只有标题：$who 这句话和哪件直接有关，就用 $READ 翻那几条再答；不相关就不翻，翻到了也只用和这句话有关的部分，不顺带讲别的，也不主动提起以前的事。" +
             "$who 明确让你记住什么、或者纠正你的时候，用 $REMEMBER 交给记忆；$who 让你忘掉什么，用 $FORGET 删掉，做完说一声就好（比如“记住了”）。你们闹着玩、一起编故事时说的话不用记；密码、验证码、证件号这类绝不记。"
@@ -443,6 +496,7 @@ object Memory {
             }
             return ToolOut(out.joinToString("\n\n"))
         }
+        if (name == WRITE) return writeOwn(p, a, conv, convTitle)
         if (name == REMEMBER) {
             val t = a.optString("text").trim().take(400)
             if (t.isEmpty()) return ToolOut("没有内容。")

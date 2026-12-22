@@ -32,7 +32,7 @@ class ClaimsTest {
     }
 
     @Test fun alarmPactAndWorldBookCountAsNoted() {
-        for (tool in listOf(ClockTools.ALARM, ClockTools.ADD, Pacts.SET, WbTools.WRITE, MemK.EDIT, MemK.PROFILE, Memory.REMEMBER)) {
+        for (tool in listOf(ClockTools.ALARM, ClockTools.ADD, Pacts.SET, WbTools.WRITE, MemK.EDIT, MemK.PROFILE, Memory.REMEMBER, Memory.WRITE)) {
             val n = nudge("别忘了周五交房租")
             n.did(tool)
             assertNull(tool, n.beforeFinish("记下了。"))

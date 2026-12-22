@@ -139,6 +139,19 @@ object Mem3 {
         "- 类别是「身份」的：上面重写正文、过时就删那几条不用在感受（吐槽、OS、喜好）上，语气和原话都留着，只并掉说同一件事的；" +
             "同一种感受反复出现三次以上，就归成一条性子（比如「${who}一熬夜我就忍不住念叨」），把那几条并进去。年龄、职业、经历这些事实一条也不删。"
 
+    /**
+     * 要写进「关于你的基本情况」的一句，说的其实是她自己：用「我」开头，或者拿她的名字、「助手」「助理」当主语又没提到他。
+     * 只拦这种一眼看得出的；「陆嘉静是用户的伴侣」这类两边都沾的照收。
+     */
+    fun aboutHer(content: String, her: String, who: String): Boolean {
+        val c = content.trim().trimStart('「', '“', '"', '【')
+        if (c.startsWith("我") && !c.startsWith("我们")) return true
+        val name = her.trim()
+        val subject = listOf(name, "助手", "助理").firstOrNull { it.isNotEmpty() && c.startsWith(it) } ?: return false
+        val rest = c.removePrefix(subject)
+        return "用户" !in rest && who !in rest
+    }
+
     const val OPS = """输出：{"ops":[{"op":"add","kind":"talk","title":"…","body":"…"},{"op":"update","id":"编号","title":"…","body":"…","kind":"…"},{"op":"delete","id":"编号"}]}
 kind 只能是 talk（聊过的事、发生的事）/ promise（她答应他的事，写清答应了什么、什么时候做）/ know（她对他的了解：从他说的话、做的事里看出来的习惯、性子、在意什么，要有这段聊天里的依据，不猜）/ me（她的身份：对自己的认知，年龄、职业、经历、喜好和讨厌的；没说出口的吐槽和 OS 也记在这，title 写是哪件事，body 写那句心里话）。
 update 只写要改的字段；正文分段用换行。没什么要变就返回 {"ops":[]}。"""

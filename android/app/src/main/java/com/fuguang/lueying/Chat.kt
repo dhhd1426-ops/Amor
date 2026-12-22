@@ -467,7 +467,7 @@ class ChatState(val history: ConvStore) {
                 }
                 val stepNudge = Steps.Nudge()
                 // 他明说让她记、她答应了却没写：收尾前核对一次（NoteNudge）。群里被拉进来的那位也一样
-                val noteNudge = NoteNudge(who.noteOn && Claims.asksNote(question), if (MemK.legacy) Memory.REMEMBER else MemK.UPDATE)
+                val noteNudge = NoteNudge(who.noteOn && Claims.asksNote(question), if (MemK.legacy) Memory.REMEMBER else "${MemK.UPDATE}（他的事）或 ${Memory.WRITE}（你自己的事）")
                 var searchedOnce = false
                 // 项目里的对话：自定义指令和文字资料接在最后（每轮一样，能缓存）
                 // 群聊：告诉她还有谁在、别人的话在对话里长什么样（每轮一样，能缓存）
@@ -524,7 +524,7 @@ class ChatState(val history: ConvStore) {
                                 stepNudge.touched = true
                                 if (!r.failed && idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = Steps.encode(a))
                             }
-                            else if (n == Memory.REMEMBER || n == Memory.FORGET || n == Memory.READ) Memory.runTool(who, n, a, cur.orEmpty(), convTitle0)
+                            else if (n == Memory.REMEMBER || n == Memory.FORGET || n == Memory.READ || n == Memory.WRITE) Memory.runTool(who, n, a, cur.orEmpty(), convTitle0)
                             else if (MemK.isTool(n)) MemK.runTool(who, n, a)
                             else if (n == Fold.LOOK) Fold.look(store0, cur, a)
                             else if (n == Recall.TOOL) Recall.run(store0, cur, a.optString("query"))
