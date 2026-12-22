@@ -1,0 +1,31 @@
+name: Publish check APK 630
+
+on:
+  push:
+    branches: [release/check-apk-630]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17517958768/zip" > artifact.zip
+          echo "13a830ee757b7052dcb1c5e26f9356d812a1d5bcd70578fad9c91a68d8745feb  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-630.apk > amor-630.apk
+          test -s amor-630.apk
+          unzip -tq amor-630.apk
+          gh release delete app-build-630 --yes || true
+          gh release create app-build-630 amor-630.apk \
+            --target c5a32ef722ffb36e24cf57eeb9b12f1891716c07 --prerelease \
+            --title "Amor 第 630 版" \
+            --notes "沿用 check 分支通过编译的 APK。聊天模型改成整页；她的记忆加「身份」；新助理记忆从空开始；接口地址自动认 /v1；名片那行写「你的Amor」。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/50989785913"
