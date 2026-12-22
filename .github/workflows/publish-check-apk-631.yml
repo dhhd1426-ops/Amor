@@ -1,0 +1,31 @@
+name: Publish check APK 631
+
+on:
+  push:
+    branches: [release/check-apk-631]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17537206916/zip" > artifact.zip
+          echo "416d12463dea3aaac97321be83ee19990851366faac642d9171ab4a8f79b3565  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-631.apk > amor-631.apk
+          test -s amor-631.apk
+          unzip -tq amor-631.apk
+          gh release delete app-build-631 --yes || true
+          gh release create app-build-631 amor-631.apk \
+            --target d51ba58fce94366caef1403116ef3a05af9f96dc --prerelease \
+            --title "Amor 第 631 版" \
+            --notes "沿用 check 分支通过编译的 APK。新增「我的 › 功能 › 双机互联」最小版：三星熄屏放兜里，小米显示它的独立画面并操作。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51034891910"
