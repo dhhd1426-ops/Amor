@@ -114,6 +114,7 @@ private const val ROW_GAP = 10
  * - 点垃圾桶：确认小卡从垃圾桶那里长出来，带回弹落在正中（k380 阻尼 .74），背后压暗；取消原路缩回（240ms accel）。
  * - 删除：选中的几行依次（间隔 40ms）往左收拢淡出，删完退出编辑，底下 4 秒可撤销。
  * - 垃圾桶左边朝上的箭头（原型 Lqt555doLUmf8tmrK2CD3R）：把勾上的单独导出，一位一个文件（OnePack.kt），底下浮出一条进度；导入在「我的 → 备份 → 恢复」。
+ * - 没在编辑时点 +：正中弹出命名卡片（NewAssistant.kt）。
  * - 左上角返回变 ✕，点它或系统返回键退出编辑。
  */
 @Composable
@@ -223,7 +224,7 @@ internal fun ColumnScope.AssistantList(compact: Boolean, blur: Dp, nav: MineNav)
         Pressable(
             {
                 when {
-                    !edit -> { val n = Memory.create(); nav.open(n.id, 0) }
+                    !edit -> NewAssistant.open = true
                     sel.isEmpty() -> nudge("先勾选要删的助理", shake)
                     sel.size >= Memory.all.size -> nudge("至少要留一位助理", shake)
                     else -> { hint = null; asking = true }

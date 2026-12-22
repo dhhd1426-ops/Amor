@@ -205,8 +205,8 @@ object Memory {
     fun get(id: String): Persona? = all.firstOrNull { it.id == id }
 
     /** 新来一位助理，带着默认的系统提示词；记忆是空的（AsstExt.own）。 */
-    fun create(): Persona {
-        val p = Persona("${System.currentTimeMillis()}-p", "新的助理", DEFAULT_SYS)
+    fun create(name: String): Persona {
+        val p = Persona("${System.currentTimeMillis()}-p", name.trim().ifEmpty { "新的助理" }, DEFAULT_SYS)
         all += p; save()
         // 新来的什么都不知道：别的助理记下的偏好和基本情况不带给她
         AssistantExt.of(p).own = true; AssistantExt.save()

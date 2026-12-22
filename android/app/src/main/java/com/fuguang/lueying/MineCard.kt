@@ -105,7 +105,7 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
             }
         },
         onClosed = { nav.screen = "mine"; nav.persona = ""; nav.entry = ""; nav.providerFrom = "" },
-        above = { MemoryCardHost(); AvatarCropHost(); IconCropHost() },
+        above = { MemoryCardHost(); AvatarCropHost(); IconCropHost(); NewAssistantHost(nav) },
         // 第 1 级和用量页：页面是更深的底，上面一张张卡（毛玻璃主题没有实心的底，照旧）
         ground = { s -> if ((s == "mine" || s == "usage") && !Skin.frost) Page.ground else null },
         bareRoot = true,
@@ -199,10 +199,8 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
     MineGroup(1, t) {
         val me = Memory.userName.trim()
         MineRow(
-            // 用户定的字；他的名字还在名片里改（Memory.userName），她照旧那样叫他
-            0, 1f, "你的Amor",
-            if (her.firstAt > 0L) "和 ${her.name} 认识 ${((System.currentTimeMillis() - her.firstAt) / 86_400_000L).toInt() + 1} 天" else "",
-            onWho,
+            // 用户定的：只有头像和他的名字，下面不放小字
+            0, 1f, me.ifEmpty { "你" }, "", onWho,
             glyph = { Box(Modifier.padding(vertical = 6.dp)) { AvatarFace(Avatars.ME, me.takeLast(1).ifEmpty { "你" }, Brush.linearGradient(listOf(warm, Color(0xFFB97F62))), 40.dp) } },
             flat = true,
         ) {}
