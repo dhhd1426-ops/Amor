@@ -1,0 +1,31 @@
+name: Publish check APK 634
+
+on:
+  push:
+    branches: [release/check-apk-634]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17562868641/zip" > artifact.zip
+          echo "1df8efab7cbc2587f1c92ea3fd487d7c0538871aadb011ebde00b9449d637104  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-634.apk > amor-634.apk
+          test -s amor-634.apk
+          unzip -tq amor-634.apk
+          gh release delete app-build-634 --yes || true
+          gh release create app-build-634 amor-634.apk \
+            --target eb583d9ea346357a3d5eb755a7c794d302a221fc --prerelease \
+            --title "Amor 第 634 版" \
+            --notes "沿用 check 分支通过编译的 APK。测试连接改成圆形按钮，展开成胶囊写结果；连上后自动列出型号，对方没给列表可手填。她写自己的事进「自我认知」，不再落到「关于你的基本情况」；「身份」改名「自我认知」；旧记忆不动。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51097280061"
