@@ -142,7 +142,10 @@ private fun ConfigPane(state: ProviderCardState, store: AssistantStore, p: Provi
                         r.onSuccess { (base, list) ->
                             // 没写 /v1 的补上了：填进框里，跟着「保存」一起存
                             state.draft = (state.draft ?: cfg).copy(base = base)
-                            result = true to (if (listed.isSuccess) "连接成功，可用 ${list.size} 个模型" else "连接成功，${cfg.models.first()} 能用")
+                            // 型号列表以存储里的为准（commit 不管它），拉到就直接并进去，手动加过的留着
+                            val now = store.config(p.id)
+                            store.update(p.id, now.copy(models = (now.models + list).distinct()))
+                            result = true to (if (listed.isSuccess) (if (list.isEmpty()) "连接成功，对方没给模型列表" else "连接成功，可用 ${list.size} 个模型") else "连接成功，${cfg.models.first()} 能用")
                         }
                             .onFailure {
                                 val k = cfg.key.trim()

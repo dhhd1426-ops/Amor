@@ -308,14 +308,17 @@ object AssistantApi {
             if (p.id == Gpt.ID) return@runCatching c.base to Gpt.models.map { it.slug }
             if (c.key.isBlank()) throw IllegalStateException("先填 API Key")
             var bad: Throwable? = null
+            var empty: Pair<String, List<String>>? = null
             for (b in ApiBase.candidates(c.base)) {
                 val r = runCatching { b to list(p, c, b) }
-                r.getOrNull()?.let { return@runCatching it }
+                // 通了但一个型号没给：先记着，后面的地址有列表就用后面的
+                r.getOrNull()?.let { if (it.second.isNotEmpty()) return@runCatching it; if (empty == null) empty = it }
+                if (r.isSuccess) continue
                 // 说得最准的留下：密钥、余额这类比「地址不对」有用
                 val e = r.exceptionOrNull()!!
                 if (bad == null || bad is NotApi || bad.message.orEmpty().contains("404")) bad = e
             }
-            throw bad ?: IllegalStateException("地址格式不对")
+            empty ?: throw bad ?: IllegalStateException("地址格式不对")
         }.recoverCatching { throw IllegalStateException(friendly(it)) }
     }
 
@@ -324,13 +327,10 @@ object AssistantApi {
 
     private fun list(p: Provider, c: ProviderConfig, base: String): List<String> {
         val body = read(open(trim(base) + "/models", c, p))
-        val arr = runCatching { JSONObject(body) }.getOrNull()?.optJSONArray("data") ?: throw NotApi()
+        val items = ModelList.parse(body) ?: throw NotApi()
         // 有的家在列表里写了窗口多大：记下来，前情按它算什么时候整理（第 394 版）
-        for (k in 0 until arr.length()) arr.optJSONObject(k)?.let { o ->
-            val n = listOf("context_length", "context_window", "max_context_length", "max_input_tokens", "max_model_len").firstNotNullOfOrNull { key -> o.optInt(key, 0).takeIf { it > 0 } }
-            if (n != null) CtxWin.know(p.id, o.optString("id"), n)
-        }
-        return List(arr.length()) { arr.getJSONObject(it).optString("id") }.filter { it.isNotBlank() }
+        items.forEach { m -> m.window?.let { CtxWin.know(p.id, m.id, it) } }
+        return items.map { it.id }
     }
 
     /** 发一条极短的消息，确认这个模型能用。 */

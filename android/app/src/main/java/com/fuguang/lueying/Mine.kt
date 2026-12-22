@@ -84,6 +84,7 @@ private object MineIcons {
     val search = Ic("M20 20l-4.2-4.2", circles = listOf(floatArrayOf(11f, 11f, 6.5f)))
     val eye = Ic("M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z", circles = listOf(floatArrayOf(12f, 12f, 3f)))
     val eyeOff = Ic("M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.9 8.3 2 12 2 12s4 7 10 7c1.6 0 3-.4 4.3-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2")
+    val fail = Ic("M7 7l10 10M17 7 7 17")
     val plug = Ic("M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0ZM12 16.5V21")
     val reset = Ic("M20 12a8 8 0 1 1-2.3-5.6M20 4.5v4h-4")
     val box = Ic("M12 3l8 4.5v9L12 21l-8-4.5v-9ZM4 7.5l8 4.5 8-4.5M12 12v9")
@@ -1322,7 +1323,7 @@ private fun BalanceTag(bal: String?) {
 /**
  * 供应商配置（第 381 版，原型 Bvvrc1FEaNqjXgG43Zr65Q 第 5 版）：
  * 顺序 Base Url → Key → 路径；去掉名称、「是否启用」「获取账户余额」两个开关，改动停手 0.6 秒自动存。
- * Key 框里右边是眼睛，框外一块方形测试按钮：插头 → 转圈 → 成功变点缀色实心勾 / 失败淡红「!」并晃一下，1.6 秒后变回插头。
+ * Key 框里右边是眼睛，框外一颗圆形测试按钮（原型 GmiP3rBkhLxy5DsFaq7i3G）：插头 → 沿边转圈 → 往左展开成胶囊写「连接成功 / 连接失败」，1.9 秒后收回圆形。
  * 连上就自动启用这家、顺手查余额（标题右边），可用模型以一块块凹下去的长条直接长在 Key 下面；
  * 「已连接，N 个模型」那行是折叠开关，选好一个模型列表自己折成只剩正在用的那条。
  */
@@ -1335,6 +1336,9 @@ private fun ConfigTab(store: AssistantStore, p: Provider, blur: Dp) {
     var fail by remember(p.id) { mutableStateOf<String?>(null) }
     var fresh by remember(p.id) { mutableStateOf(false) }
     var open by remember(p.id) { mutableStateOf(false) }
+    var bare by remember(p.id) { mutableStateOf(false) } // 连上了，但对方没给型号列表：出一个框手填
+    var hand by remember(p.id) { mutableStateOf("") }
+    var testJob by remember(p.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val resetMorph = remember(p.id) { Morph() }
     val shake = remember { androidx.compose.animation.core.Animatable(0f) }
     val density = LocalDensity.current
@@ -1352,15 +1356,21 @@ private fun ConfigTab(store: AssistantStore, p: Provider, blur: Dp) {
     fun test() {
         if (state == 1) return
         state = 1; fail = null
-        scope.launch {
+        testJob?.cancel()
+        testJob = scope.launch {
             val k = draft.key.trim()
-            AssistantApi.models(p, draft).fold(
+            val began = System.currentTimeMillis()
+            val got = AssistantApi.models(p, draft)
+            // 回得太快也让圈转够 0.6 秒，不闪一下
+            kotlinx.coroutines.delay((600 - (System.currentTimeMillis() - began)).coerceAtLeast(0))
+            got.fold(
                 { (base, list) ->
                     // 地址按试通的那个存（没写 /v1 的补上了）
                     draft = draft.copy(base = base, enabled = true, balance = p.hasBalance, models = list.ifEmpty { draft.models })
                     store.update(p.id, draft)
+                    bare = draft.models.isEmpty()
                     fresh = true; open = true; state = 2
-                    if (p.hasBalance) AssistantApi.balance(p, draft).onSuccess { store.balances[p.id] = it }
+                    if (p.hasBalance) launch { AssistantApi.balance(p, draft).onSuccess { store.balances[p.id] = it } }
                     Unit
                 },
                 { e ->
@@ -1385,7 +1395,7 @@ private fun ConfigTab(store: AssistantStore, p: Provider, blur: Dp) {
                     Unit
                 },
             )
-            kotlinx.coroutines.delay(1600)
+            kotlinx.coroutines.delay(1900)
             state = 0
         }
     }
@@ -1428,6 +1438,27 @@ private fun ConfigTab(store: AssistantStore, p: Provider, blur: Dp) {
         ) {
             ModelFold(store, p, models, fresh, open, onOpen = { open = it })
         }
+        androidx.compose.animation.AnimatedVisibility(
+            bare && models.isEmpty() && fail == null,
+            enter = androidx.compose.animation.expandVertically(tween(380, easing = Curves.standard)) + androidx.compose.animation.fadeIn(tween(240, 120)),
+            exit = androidx.compose.animation.shrinkVertically(tween(260, easing = Curves.accel)) + androidx.compose.animation.fadeOut(tween(160)),
+        ) {
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Field(hand, { hand = it.trim() }, "对方没给列表，填型号名") }
+                Spacer(Modifier.width(8.dp))
+                Pressable({
+                    val m = hand
+                    draft = draft.copy(models = listOf(m))
+                    store.update(p.id, draft); store.use(p.id, m)
+                    open = false; bare = false; hand = ""
+                }, enabled = hand.isNotEmpty(), label = "添加型号") { pr ->
+                    val k by androidx.compose.animation.core.animateFloatAsState(if (pr) .95f else 1f, if (pr) tween(70) else spring(dampingRatio = .745f, stiffness = 520f), label = "handPress")
+                    Box(Modifier.height(50.dp).graphicsLayer { scaleX = k; scaleY = k }.background(Skin.accent, CircleShape).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                        Txt("添加", Skin.onAccent, 14.5.sp, weight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Label("API 路径")
         Field(draft.path, { draft = draft.copy(path = it.trim()) }, p.path, keyboard = KeyboardType.Uri)
@@ -1443,34 +1474,65 @@ private fun ConfigTab(store: AssistantStore, p: Provider, blur: Dp) {
     }
 }
 
-/** Key 框外的测试按钮：48dp 方块，插头 / 转圈 / 勾 / ! 原地换（缩放 + 淡入淡出，弹簧阻尼 .5）。 */
+/**
+ * Key 框外的测试按钮（原型 GmiP3rBkhLxy5DsFaq7i3G）：50dp 圆形，插头 → 沿边转圈 → 往左展开成胶囊写结果 → 收回圆形。
+ * 胶囊变宽时左边的 Key 框跟着让位；展开走 gentle 弹簧，收回走 squeeze。
+ */
 @Composable
 private fun TestButton(state: Int, modifier: Modifier, onClick: () -> Unit) {
+    val squeeze = androidx.compose.animation.core.CubicBezierEasing(.6f, 0f, .2f, 1f)
     val bg by androidx.compose.animation.animateColorAsState(
-        when (state) { 2 -> Skin.accent.copy(alpha = .9f); 3 -> Skin.danger.copy(alpha = .2f); else -> Skin.accent.copy(alpha = .16f) }, tween(260), label = "testBg",
+        when (state) { 2 -> Skin.accent; 3 -> Skin.danger.copy(alpha = .2f); else -> Skin.accent.copy(alpha = .16f) }, tween(260, easing = Curves.standard), label = "testBg",
     )
     val ink by androidx.compose.animation.animateColorAsState(
-        when (state) { 2 -> Skin.onAccent; 3 -> Skin.danger; else -> Skin.accent }, tween(260), label = "testInk",
+        when (state) { 2 -> Skin.onAccent; 3 -> Skin.danger; else -> Skin.accent }, tween(260, easing = Curves.standard), label = "testInk",
     )
+    // 收回去的路上字还在，留着上一次的结果
+    var said by remember { mutableStateOf("连接成功") }
+    if (state == 2) said = "连接成功" else if (state == 3) said = "连接失败"
+    Pressable(onClick, modifier, label = if (state == 1) "正在连接" else "测试连接") { pr ->
+        val k by androidx.compose.animation.core.animateFloatAsState(if (pr) .93f else 1f, if (pr) tween(70) else spring(dampingRatio = .745f, stiffness = 520f), label = "testPress")
+        Row(
+            Modifier.height(50.dp).graphicsLayer { scaleX = k; scaleY = k }.clip(CircleShape).background(bg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                TestSlot(when (state) { 0 -> 1f; 1 -> .55f; else -> 0f }) { SvgIcon(MineIcons.plug, ink, 20.dp, stroke = 1.7f) }
+                TestSlot(if (state == 2) 1f else 0f) { DrawnCheck(ink, 20.dp) }
+                TestSlot(if (state == 3) 1f else 0f) { SvgIcon(MineIcons.fail, ink, 20.dp, stroke = 2.2f) }
+                val ring by androidx.compose.animation.core.animateFloatAsState(if (state == 1) 1f else 0f, tween(180), label = "ring")
+                if (ring > 0f) TestRing(ink, ring)
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                state >= 2,
+                enter = androidx.compose.animation.expandHorizontally(spring(dampingRatio = .806f, stiffness = 260f), expandFrom = Alignment.Start) + androidx.compose.animation.fadeIn(tween(220, 120)),
+                exit = androidx.compose.animation.shrinkHorizontally(tween(340, easing = squeeze), shrinkTowards = Alignment.Start) + androidx.compose.animation.fadeOut(tween(120, easing = Curves.accel)),
+            ) {
+                Txt(said, ink, 14.5.sp, Modifier.padding(end = 18.dp), weight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** 按钮里的一个图标：缩放加淡入淡出，退完就拆掉（下次勾重新画）。 */
+@Composable
+private fun TestSlot(to: Float, content: @Composable () -> Unit) {
+    val v by androidx.compose.animation.core.animateFloatAsState(to, spring(dampingRatio = .745f, stiffness = 520f), label = "slot")
+    if (to > 0f || v > .01f) Box(Modifier.graphicsLayer { alpha = v.coerceIn(0f, 1f); val s = .5f + .5f * v; scaleX = s; scaleY = s }) { content() }
+}
+
+/** 贴着圆边转的那一段弧；只在测试时存在，平时不请求帧。 */
+@Composable
+private fun TestRing(ink: Color, a: Float) {
     val spin = androidx.compose.animation.core.rememberInfiniteTransition(label = "spin")
     val turn by spin.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "turn")
-    Pressable(onClick, modifier, label = when (state) { 1 -> "正在连接"; else -> "测试连接" }) { pr ->
-        val k by androidx.compose.animation.core.animateFloatAsState(if (pr) .92f else 1f, if (pr) tween(70) else spring(dampingRatio = .5f, stiffness = 600f), label = "testPress")
-        Box(Modifier.size(48.dp).graphicsLayer { scaleX = k; scaleY = k }.background(bg, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-            @Composable
-            fun Slot(on: Boolean, content: @Composable (Modifier) -> Unit) {
-                val v by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = .5f, stiffness = 500f), label = "slot")
-                content(Modifier.graphicsLayer { alpha = v.coerceIn(0f, 1f); val s = .5f + .5f * v; scaleX = s; scaleY = s })
-            }
-            Slot(state == 0) { m -> SvgIcon(MineIcons.plug, ink, 20.dp, stroke = 1.7f, modifier = m) }
-            Slot(state == 1) { m ->
-                androidx.compose.foundation.Canvas(m.size(22.dp).graphicsLayer { rotationZ = turn }) {
-                    drawArc(ink, -90f, 270f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                }
-            }
-            Slot(state == 2) { m -> SvgIcon(Ic("M5 12.5l4.5 4.5L19 7.5"), ink, 20.dp, stroke = 2.2f, modifier = m) }
-            Slot(state == 3) { m -> SvgIcon(Ic("M12 6v8M12 18h.01"), ink, 20.dp, stroke = 2.2f, modifier = m) }
-        }
+    androidx.compose.foundation.Canvas(Modifier.size(50.dp).graphicsLayer { rotationZ = turn; alpha = a }) {
+        val w = 2.dp.toPx()
+        val pad = w / 2 + 1.dp.toPx()
+        drawArc(
+            ink, -90f, 100f, false, androidx.compose.ui.geometry.Offset(pad, pad), androidx.compose.ui.geometry.Size(size.width - pad * 2, size.height - pad * 2),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
     }
 }
 
