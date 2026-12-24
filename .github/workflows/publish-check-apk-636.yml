@@ -1,0 +1,31 @@
+name: Publish check APK 636
+
+on:
+  push:
+    branches: [release/check-apk-636]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17762885013/zip" > artifact.zip
+          echo "6c05ad506d3d8c6877707da692da5e5cd1593cfa04f1f4bb3904f861ba8367ba  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-636.apk > amor-636.apk
+          test -s amor-636.apk
+          unzip -tq amor-636.apk
+          gh release delete app-build-636 --yes || true
+          gh release create app-build-636 amor-636.apk \
+            --target 33bee875018e640fc95ca6ab9316e4fda83d1769 --prerelease \
+            --title "Amor 第 636 版" \
+            --notes "沿用 check 分支通过编译的 APK。浏览器：起滑不再等网页，海报预览不接手势，翻过的页限 2 页；网页收藏；下载按类型筛；侧边栏头像列。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51570448943"
