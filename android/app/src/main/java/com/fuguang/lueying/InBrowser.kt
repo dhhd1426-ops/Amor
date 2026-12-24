@@ -197,6 +197,7 @@ private object BrIcons {
     val fwd = Ic("M9.5 6l6 6-6 6")
     val share = Ic("M12 3.5v11M8 7.5l4-4 4 4M6 11v8.5h12V11")
     val more = Ic("M5 12h.01M12 12h.01M19 12h.01")
+    val film = Ic("M6.5 5h11a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3ZM10.5 9.5v5l4-2.5z")
     val pulse = Ic("M3 12h4l2.5-6 4 12 2.5-6h5")
     val shield = Ic("M12 3l7 3v5.5c0 4.5-3 8-7 9.5-4-1.5-7-5-7-9.5V6zM9 12l2 2 4-4")
     val lock = Ic("M5 11h14v10H5zM8 11V8a4 4 0 0 1 8 0v3")
@@ -283,6 +284,7 @@ fun InBrowserLayer(card: Boolean = false) {
     BackHandler(enabled = target != null && (!card || (!home && Shell.tab == Shell.SBX && Shell.web))) {
         when {
             full != null -> exitFull()
+            VideoDiag.open -> VideoDiag.open = false
             dlOpen -> dlOpen = false
             PanWeb.link != null -> PanWeb.link = null
             tabsOpen -> tabsOpen = false
@@ -305,7 +307,7 @@ fun InBrowserLayer(card: Boolean = false) {
         blocked.fill(0); blockedTick++
         if (live != null) Sniffer.restore(u, tb?.found.orEmpty()) else Sniffer.reset(u)
         ResFind.clear(); pillHid = false; dlOpen = false
-        menu = false; shieldOpen = false
+        menu = false; shieldOpen = false; VideoDiag.open = false
         home = u.isEmpty(); if (u.isEmpty()) homePlay++
     }
     LaunchedEffect(InBrowser.wantHome) { if (InBrowser.wantHome) { InBrowser.wantHome = false; home = true; homePlay++ } }
@@ -313,7 +315,7 @@ fun InBrowserLayer(card: Boolean = false) {
     // 流畅度诊断（BrPerf）
     androidx.compose.runtime.SideEffect { if (BrPerf.on) BrPerf.recomposed++ }
     fun perfStop() = BrPerf.stop(ctx, web, (if (AdBlock.on(host)) "去广告开，拦了 ${blocked.sum()} 个" else "去广告关") + " · " + if (card) "卡片里" else "整屏")
-    LaunchedEffect(target) { if (target == null) BrPerf.cancel() }
+    LaunchedEffect(target) { if (target == null) { BrPerf.cancel(); VideoDiag.open = false } }
 
     // 视频网站（yt-dlp 认得的那些）：不等嗅探，直接问它
     fun vsite() = Regex("(^|\\.)(bilibili\\.com|b23\\.tv|youtube\\.com|youtu\\.be|douyin\\.com|weibo\\.(com|cn)|xiaohongshu\\.com|ixigua\\.com|kuaishou\\.com|acfun\\.cn|twitter\\.com|x\\.com|vimeo\\.com|tiktok\\.com|instagram\\.com|zhihu\\.com|youku\\.com|iqiyi\\.com|v\\.qq\\.com|mgtv\\.com|huya\\.com|douyu\\.com)$").containsMatchIn(host)
@@ -351,6 +353,7 @@ fun InBrowserLayer(card: Boolean = false) {
         // 网盘分享
         if (InBrowser.card == card) PanSheet(card)
         if (InBrowser.card == card) PerfSheet()
+        if (InBrowser.card == card) VideoDiagSheet(web) { web?.let { WebPool.arm(it, cosmeticJs()) } }
         // 视频全屏
         full?.let { v ->
             FullPlayer(v, web, title, fullFrom, exiting, onExit = { exitFull() }, onDownload = { exitFull(); openAll() }, onDone = { finishFull() })
@@ -454,6 +457,7 @@ fun InBrowserLayer(card: Boolean = false) {
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, u: String?, favicon: Bitmap?) {
                                     barHid = false
+                                    VideoDiag.gone()
                                     val uri = Uri.parse(u.orEmpty())
                                     host = uri.host.orEmpty().removePrefix("www."); secure = uri.scheme == "https"
                                     if (uri.scheme == "http" || uri.scheme == "https") mine()?.url = u.orEmpty()
@@ -712,6 +716,7 @@ fun InBrowserLayer(card: Boolean = false) {
                 if (wv == null) { InBrowser.close(); InBrowser.ask?.invoke(say) } else PageGrab.remember(wv) { InBrowser.close(); InBrowser.ask?.invoke(say) }
             }
             MenuItem(BrIcons.pulse, if (BrPerf.on) "结束诊断" else "流畅度诊断") { menu = false; if (BrPerf.on) perfStop() else BrPerf.start(ctx.activity(), web) }
+            MenuItem(BrIcons.film, "视频诊断") { menu = false; VideoDiag.open = true }
             MenuItem(BrIcons.out, "用系统浏览器打开") { menu = false; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
         }
 
