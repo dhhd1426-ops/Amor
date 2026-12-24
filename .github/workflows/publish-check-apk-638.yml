@@ -1,0 +1,31 @@
+name: Publish check APK 638
+
+on:
+  push:
+    branches: [release/check-apk-638]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17779985917/zip" > artifact.zip
+          echo "cb93c1ed4da52e9ec05b0e8d070515c422848a4d63a10511448d6eb389fb0f1b  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-638.apk > amor-638.apk
+          test -s amor-638.apk
+          unzip -tq amor-638.apk
+          gh release delete app-build-638 --yes || true
+          gh release create app-build-638 amor-638.apk \
+            --target 93c5ed12628a825694d72a6b290248fb4e7e2789 --prerelease \
+            --title "Amor 第 638 版" \
+            --notes "沿用 check 分支通过编译的 APK。修好小段视频量不出网速、多线加速没开起来。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51612767880"
