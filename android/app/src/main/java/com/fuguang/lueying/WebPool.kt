@@ -3,9 +3,12 @@ package com.fuguang.lueying
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -36,6 +39,11 @@ import java.util.concurrent.Executors
  */
 object WebPool {
     private const val KEEP = 2
+    /** 一个标签页里翻过的页最多在内存里留几页；再往前退就重新加载。不限的话翻得越久占得越多。 */
+    private const val PAGES = 2
+    /** 上面这条在这台手机上限没限住（诊断用）。 */
+    var capped = false
+        private set
     private val idle = LinkedHashMap<Int, WebView>()
     /** 正画着的那一个：整屏和卡里交接时，新的可能先建好、旧的才放手，靠它认。 */
     private val shown = HashMap<Int, WebView>()
@@ -74,6 +82,7 @@ object WebPool {
         w.webChromeClient = null
         w.setDownloadListener(null)
         w.setOnScrollChangeListener(null)
+        w.setOnTouchListener(null)
         w.webViewClient = Idle(id)
         w.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(v){v.pause()})", null)
         w.onPause()
@@ -92,8 +101,30 @@ object WebPool {
     fun clear() { idle.keys.toList().forEach { evict(it) } }
     fun gone(w: WebView) { dead += w }
 
-    /** 新建的 WebView：开往返缓存。 */
-    fun tune(w: WebView) { runCatching { if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) WebSettingsCompat.setBackForwardCacheEnabled(w.settings, true) } }
+    /** 新建的 WebView：开往返缓存，最多留 [PAGES] 页（内核不支持限页数就用它自己的默认）。 */
+    @androidx.annotation.OptIn(WebSettingsCompat.ExperimentalBackForwardCacheSettings::class)
+    fun tune(w: WebView) {
+        runCatching {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) return
+            WebSettingsCompat.setBackForwardCacheEnabled(w.settings, true)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3)) {
+                WebSettingsCompat.getBackForwardCacheSettings(w.settings).setMaxPagesInCache(PAGES); capped = true
+            }
+        }
+    }
+
+    /** 手指在网页上时向系统要高刷，松手 1.5 秒后还回去（安卓 15 起有这个口子；省电模式照样能压住）。 */
+    fun boost(w: WebView, e: MotionEvent) {
+        if (Build.VERSION.SDK_INT < 35) return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { calm?.let { w.removeCallbacks(it) }; w.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                calm?.let { w.removeCallbacks(it) }
+                calm = Runnable { w.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT }.also { w.postDelayed(it, 1500) }
+            }
+        }
+    }
+    private var calm: Runnable? = null
 
     /** 登记「网页一开始就藏广告位」。放过了哪些网站写在脚本里，所以名单变了要重新登记。 */
     fun arm(w: WebView, css: String) {

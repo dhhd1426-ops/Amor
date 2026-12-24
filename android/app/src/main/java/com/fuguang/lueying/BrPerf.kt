@@ -11,6 +11,9 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.FrameMetrics
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.Window
 import android.webkit.WebView
 import androidx.compose.animation.core.animate
@@ -64,6 +67,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * 流畅度诊断（内置浏览器「更多」里，原型 3XrpKAMdmkbn5MfydSp3zs）：卡顿别靠猜，开着它把卡的操作做一遍，结果复制出来看。
@@ -71,6 +75,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - 每一帧花在哪一步（系统的 FrameMetrics）：界面线程慢还是显卡慢；
  * - 界面线程一条消息跑过 32ms 时它正在跑什么（隔 12ms 抓一次调用栈，BlockCanary 的办法）；
  * - 网页自己：长任务和画面断档（往网页里放一小段脚本数）。
+ * 另外记「起滑」：手指划出去到网页真的动，等了多久；划了没动的有几次。
  * 不记网址和网页内容。只在记录时挂这些钩子，平时零开销。
  */
 object BrPerf {
@@ -106,10 +111,35 @@ object BrPerf {
     private var stalls = 0
     private var stallMax = 0L
 
-    private const val JS = "(function(){if(window.__amorPerf)return;var p=window.__amorPerf={n:0,max:0,sum:0,f:0,gap:0,gmax:0,last:0,on:true};" +
+    private var slop = 0f
+    private var x0 = 0f
+    private var y0 = 0f
+    /** 手指竖着划出去的那一刻；网页动了就归零。 */
+    private var goAt = 0L
+    private var judged = true
+    private val waits = ArrayList<Long>()
+    private var stuck = 0
+
+    /** 网页收到的每个触摸（界面线程）。 */
+    fun touch(v: View, e: MotionEvent) {
+        if (!on) return
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { x0 = e.x; y0 = e.y; goAt = 0L; judged = false; slop = ViewConfiguration.get(v.context).scaledTouchSlop.toFloat() }
+            MotionEvent.ACTION_POINTER_DOWN -> { judged = true; goAt = 0L }
+            MotionEvent.ACTION_MOVE -> if (!judged) {
+                val dx = abs(e.x - x0); val dy = abs(e.y - y0)
+                if (dy > slop && dy > dx) { judged = true; goAt = e.eventTime } else if (dx > slop * 3) judged = true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { if (goAt != 0L && abs(e.y - y0) > slop * 4) stuck++; goAt = 0L; judged = true }
+        }
+    }
+    /** 网页滚了。 */
+    fun scrolled() { if (on && goAt != 0L) { waits += SystemClock.uptimeMillis() - goAt; goAt = 0L } }
+
+    private const val JS = "(function(){if(window.__amorPerf)return;if(window.__fgN)window.__fgN.seek=window.__fgN.tap=window.__fgN.hold=0;var p=window.__amorPerf={n:0,max:0,sum:0,f:0,gap:0,gmax:0,last:0,on:true};" +
         "try{var o=new PerformanceObserver(function(l){l.getEntries().forEach(function(e){p.n++;p.sum+=e.duration;if(e.duration>p.max)p.max=e.duration})});o.observe({type:'longtask'});p.stop=function(){o.disconnect()}}catch(e){}" +
         "function r(t){if(!p.on)return;if(p.last){var d=t-p.last;p.f++;if(d>50)p.gap++;if(d>p.gmax)p.gmax=d}p.last=t;requestAnimationFrame(r)}requestAnimationFrame(r)})()"
-    private const val READ = "(function(){var p=window.__amorPerf;if(!p)return '';p.on=false;if(p.stop)p.stop();delete window.__amorPerf;return JSON.stringify(p)})()"
+    private const val READ = "(function(){var p=window.__amorPerf;if(!p)return '';p.on=false;if(p.stop)p.stop();delete window.__amorPerf;p.g=window.__fgN||null;p.v=window.__fgPre?window.__fgPre():null;return JSON.stringify(p)})()"
 
     /** 记录中换了页、换了标签页：新的一页也数上（上一页数到的就丢了）。 */
     fun inject(w: WebView?) { if (on) w?.evaluateJavascript(JS, null) }
@@ -117,7 +147,7 @@ object BrPerf {
     fun start(act: Activity?, w: WebView?) {
         if (on || act == null) return
         synchronized(lock) { frames = 0; janks = 0; worst = 0; uiJ = 0; gpuJ = 0; sums.fill(0); hot.clear(); stalls = 0; stallMax = 0 }
-        recomposed = 0; result = null
+        recomposed = 0; result = null; waits.clear(); stuck = 0; goAt = 0L; judged = true
         @Suppress("DEPRECATION")
         hz = (if (Build.VERSION.SDK_INT >= 30) act.display?.refreshRate else act.windowManager.defaultDisplay.refreshRate)?.takeIf { it > 1f } ?: 60f
         frameNs = (1e9 / hz).toLong()
@@ -219,11 +249,16 @@ object BrPerf {
             hot.entries.sortedByDescending { it.value }.take(10).forEach { sb.append("${"%4d".format(it.value)} 次  ${it.key}\n") }
         } else sb.append("界面线程没有卡过 32 ms 以上\n")
         sb.append("浏览器界面重画 $recomposed 次\n")
+        val ws = waits.sorted()
+        sb.append(if (ws.isEmpty() && stuck == 0) "起滑：没记到\n"
+            else "起滑：" + (if (ws.isEmpty()) "" else "${ws.size} 次，划出去到页面动 中位 ${ws[ws.size / 2]} ms，最长 ${ws.last()} ms · ") + "划了没动 $stuck 次（到顶到底、页面里的小框也算）\n")
         val p = runCatching { JSONObject(JSONTokener(page.orEmpty()).nextValue() as String) }.getOrNull()
         sb.append(if (p == null) "网页自己：没记到（中途换了页，或者这页不让放脚本）\n"
             else "网页自己：长任务 ${p.optInt("n")} 次，最长 ${p.optDouble("max", 0.0).toInt()} ms，共 ${p.optDouble("sum", 0.0).toInt()} ms；画面 ${p.optInt("f")} 帧，断档 ${p.optInt("gap")} 次，最长 ${p.optDouble("gmax", 0.0).toInt()} ms\n")
+        val g = p?.optJSONObject("g"); val vs = p?.optJSONArray("v")
+        if (g != null || vs != null) sb.append("视频：页内 ${vs?.optInt(0) ?: 0} 个，其中预览 ${vs?.optInt(1) ?: 0} 个 · 手势接走 滑 ${g?.optInt("seek") ?: 0} 点 ${g?.optInt("tap") ?: 0} 按 ${g?.optInt("hold") ?: 0}\n")
         val wall = Walls.list.firstOrNull { it.id == Walls.current }?.kind ?: "默认"
-        sb.append("当时：标签页 ${InBrowser.tabs.size} 张（后台留着 ${WebPool.kept()} 张）· $extra · 壁纸 $wall\n")
+        sb.append("当时：标签页 ${InBrowser.tabs.size} 张（后台留着 ${WebPool.kept()} 张，翻过的页${if (WebPool.capped) "最多留 2 页" else "没限住"}）· $extra · 壁纸 $wall\n")
         runCatching {
             val mi = ActivityManager.MemoryInfo().also { (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
             val rt = Runtime.getRuntime()

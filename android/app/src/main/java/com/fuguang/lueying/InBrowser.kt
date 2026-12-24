@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
@@ -212,7 +213,7 @@ internal fun Context.activity(): Activity? { var c: Context? = this; while (c is
 /** 被拦的请求里算「跟踪」的那些（每个请求都要过，不能现编）。 */
 private val TRACKER = Regex("analytics|stat|track|log\\.|beacon|mmstat|cnzz|hm\\.baidu|tagmanager|clarity|hotjar|segment|mixpanel")
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun InBrowserLayer(card: Boolean = false) {
     // 整屏的那一份和卡里的那一份同一时间只画一份
@@ -495,7 +496,10 @@ fun InBrowserLayer(card: Boolean = false) {
                             run {
                                 var anchor = scrollY
                                 val step = (8 * resources.displayMetrics.density).toInt()
+                                // 只看不拦（返回 false）：要高刷、给诊断记起滑
+                                setOnTouchListener { v, e -> WebPool.boost(v as WebView, e); BrPerf.touch(v, e); false }
                                 setOnScrollChangeListener { _, _, y, _, _ ->
+                                    BrPerf.scrolled()
                                     val d = y - anchor
                                     val hid = if (y < step * 3 || d < -step) false else if (d > step) true else pillHid
                                     if (pillHid != hid) pillHid = hid
@@ -612,10 +616,12 @@ fun InBrowserLayer(card: Boolean = false) {
         }
         if (card) {
             // 悬浮工具条：贴着卡底（离底 5dp），高 42dp，每颗 42×36dp。主页上也在；看网页往下滑时原地淡掉（220ms）
-            val ba by animateFloatAsState(if (barHid && shown) 0f else 1f, tween(220, easing = Curves.standard), label = "cardbar")
+            // 透明度只在画的时候读：在这里读的话，淡一次整个浏览器界面跟着重组十几遍
+            val ba = animateFloatAsState(if (barHid && shown) 0f else 1f, tween(220, easing = Curves.standard), label = "cardbar")
+            val barOn by remember { derivedStateOf { ba.value > .01f } }
             val back = target != null && !blank
-            if (ba > .01f) Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = low + 5.dp).graphicsLayer { alpha = ba }
+            if (barOn) Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = low + 5.dp).graphicsLayer { alpha = ba.value }
                     .shadow(10.dp, RoundedCornerShape(21.dp), clip = false).background(Color(0xF01A1D23), RoundedCornerShape(21.dp))
                     .height(42.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
