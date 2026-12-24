@@ -1,0 +1,31 @@
+name: Publish check APK 635
+
+on:
+  push:
+    branches: [release/check-apk-635]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17723460463/zip" > artifact.zip
+          echo "13805fbfde4be8a4ac3525b6ab0ca53d8f5f382ad442ec3321763df153a3de45  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-635.apk > amor-635.apk
+          test -s amor-635.apk
+          unzip -tq amor-635.apk
+          gh release delete app-build-635 --yes || true
+          gh release create app-build-635 amor-635.apk \
+            --target 5988cb5e98b9dfa7c2c7f821b6152c56ebf02b55 --prerelease \
+            --title "Amor 第 635 版" \
+            --notes "沿用 check 分支通过编译的 APK。磁力弹层：三条空白换成云端保存三步进度，存完原地换成文件清单；云端存得久接着等；弹层关着时存完底下有提示。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51473805645"
