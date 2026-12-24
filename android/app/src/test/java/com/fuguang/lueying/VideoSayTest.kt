@@ -22,8 +22,8 @@ class VideoSayTest {
     @Test fun words() {
         assertEquals("这一页还没有视频在放", VideoSay.say(null, 0))
         assertEquals("网站给单条线限速，多线已经跑起来", VideoSay.say(s, 1000))
-        assertEquals("网速已经跑满，多开线不会更快", VideoSay.say(s.copy(one = 5_600_000, many = 5_700_000), 1000))
-        assertEquals("网速已经跑满，还不够放这个清晰度", VideoSay.say(s.copy(one = 1_600_000, many = 1_700_000), 1000))
+        assertEquals("总共只有这么快，多开线不会更快", VideoSay.say(s.copy(one = 5_600_000, many = 5_700_000), 1000))
+        assertEquals("总共只有这么快，不够放这个清晰度", VideoSay.say(s.copy(one = 1_600_000, many = 1_700_000), 1000))
         assertEquals("单条线不够快，多线加速关着", VideoSay.say(s.copy(on = false), 1000))
         assertEquals("网够快，是手机解码跟不上", VideoSay.say(s.copy(drops = 90), 1000))
         assertEquals("慢在网站找播放地址，和网速没关系", VideoSay.say(s.copy(list = 6000, ttfb = 6300, seg1 = 6800, frame = 6900), 1000))

@@ -56,8 +56,8 @@ object VideoSay {
         if (!s.on) return if (s.one > 0 && s.br > 0 && s.one < s.br * 3 / 2) "单条线不够快，多线加速关着" else "多线加速关着"
         if (s.many > 0 && s.one > 0) return when {
             s.many * 10 > s.one * 13 -> "网站给单条线限速，多线已经跑起来"
-            s.br > 0 && s.many < s.br -> "网速已经跑满，还不够放这个清晰度"
-            else -> "网速已经跑满，多开线不会更快"
+            s.br > 0 && s.many < s.br -> "总共只有这么快，不够放这个清晰度"
+            else -> "总共只有这么快，多开线不会更快"
         }
         return if (s.stalls == 0) "播得顺，单条线就够用" else "正在量网速"
     }

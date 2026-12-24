@@ -10,7 +10,7 @@
   var X = XMLHttpRequest.prototype, xo = X.open, xs = X.send, xa = X.abort, F = window.fetch;
   var now = function () { return performance.now() };
   var segs = new Map(), lists = [], kids = new Set(), hot = 0, held = 0, blind = false, bad = {}, noRange = {}, multi = false, cap = MAX;
-  var conns = 0, got = 0, one = 0, many = 0, meter = 0, tap = 0, probe = null, shown = [];
+  var conns = 0, one = 0, many = 0, tap = 0, probe = null;
   var D = window.__amorV = { on: window.__amorBoost !== 0, kind: '', list: 0, seg0: 0, ttfb: 0, seg1: 0, frame: 0, t0: 0, br: 0, stalls: 0, stallMs: 0, seekMs: 0, no: '', hit: 0, wait: 0, direct: 0, split: 0, err: [] };
 
   function abs(u, b) { try { return new URL(u, b).href } catch (e) { return '' } }
@@ -56,29 +56,34 @@
     L.forEach(function (s) { if (!segs.has(s.u)) segs.set(s.u, s) });
     if (!probe) probe = F.call(window, URL.createObjectURL(new Blob(['1']))).then(function (r) { return r.text() });   // 有的网站不许读 blob:，那就不接手
     probe.catch(function () { if (!D.no) { D.no = 'blob'; D.set(false); oops('blob') } });
-    if (!meter) meter = setInterval(measure, 250);
     if (!D.on) return;
     extra.slice(0, 2).forEach(function (u) { if (!segs.has(u)) { var s = { u: u, d: 0, i: -1, L: L, st: 0, cred: cred, keep: 1 }; segs.set(u, s); get(s) } });
     fill(L);
   }
 
   // ---- 量速度：同时 1 条、3 条以上时各是多快（字节 / 毫秒）----
-  var lg = 0, ln = 0, lt = 0, tries = 0;
-  function measure() {
-    var t = now(), v = (got - lg) / (t - lt);
-    if (lt && ln === conns && conns > 0 && v > 0) { if (conns === 1) one = one ? one * .6 + v * .4 : v; else if (conns > 2) many = many ? many * .7 + v * .3 : v }
-    if (conns > 0 && v > 0 && t - lt < 1000) { shown.push(v); if (shown.length > 12) shown.shift() }
-    lg = got; ln = conns; lt = t;
-    // 服务器不认 Range 时只能多取几段来试；试出来没更快，就只留最急的那条，别互相抢
-    if (blind && conns > 2 && one && many) { if (++tries === 6 && many <= one * 1.3) lists.forEach(function (L) { var k = 0; L.forEach(function (s) { if (s.st === 1 && k++ && !s.want) s.ac.abort() }) }) }
+  // 只算真有字节在走的那段时间。原来每 250ms 看一次总量，小段（360P 一段一两百 KB）没等看就下完了，单线量低、多线永远量不到
+  var tries = 0, at = 0, sum = { a: [0, 0], b: [0, 0], c: [0, 0] };
+  function add(k, n, t) { var x = sum[k]; x[0] += n; x[1] += t; if (x[1] > 4000) { x[0] /= 2; x[1] /= 2 } }
+  function tick(n) {
+    var t = now(), d = t - at; at = t;
+    if (!conns || d > 3000) return;
+    add('c', n, d); if (conns === 1) add('a', n, d); else if (conns > 2) add('b', n, d);
+    if (sum.a[1] > 120) one = sum.a[0] / sum.a[1];
+    if (sum.b[1] > 120) many = sum.b[0] / sum.b[1];
+    // 小段只能靠多取几段来试；试出来没更快，就只留最急的，别互相抢
+    if (blind && !tries && one && many && sum.b[1] > 1200 && !gain()) { tries = 1; lists.forEach(function (L) { var k = 0; L.forEach(function (s) { if (s.st === 1 && k++ > 1 && !s.want) s.ac.abort() }) }) }
   }
-  function speed() { return shown.length ? shown.reduce(function (a, b) { return a + b }) / shown.length : 0 }
-  function limit() { return Math.min(cap, one && many ? (many > one * 1.3 ? MAX : 1) : !D.seg1 || (low() && !blind) ? 1 : 3) }
+  function speed() { return sum.c[1] > 120 ? sum.c[0] / sum.c[1] : 0 }
+  function full() { return one && many && !gain() }
+  function gain() { return one && many > one * 1.3 }
+  // 没更快也留两条接力：这条快下完时才去要下一条，省掉等对方回话的几百毫秒，又不分走它的速度。存得多了偶尔开三条再量一次，网况会变
+  function limit() { return Math.min(cap, gain() ? MAX : one && many ? (ahead(main()) > 20 ? 3 : 2) : !D.seg1 || (low() && !blind) ? 1 : 3) }
 
   // ---- 取一段 ----
   function get(s) {
     if (s.st) return s.p;
-    s.st = 1; hot++; s.ac = new AbortController(); s.n = 0; s.N = 0;
+    s.st = 1; hot++; s.ac = new AbortController(); s.n = 0; s.N = 0; s.free = 0;
     var t = now();
     if (s.i >= 0 && !D.seg0) D.seg0 = t;
     s.p = load(s, t).then(function (b) {
@@ -101,15 +106,16 @@
   // 从 pos 读到 end()；end() 是 Infinity 就一直读到对方说完，长度对不上就报错（压缩过的会比报的长）
   function pump(s, rd, buf, pos, end) {
     var p = pos, me = { pos: pos, done: 0 };
-    conns++;
-    function out() { conns--; me.done = 1; rd.cancel().catch(function () { }) }
+    tick(0); conns++;
+    var body = 0;
+    function out() { tick(0); conns--; me.done = 1; rd.cancel().catch(function () { }) }
     function step() {
       return rd.read().then(function (x) {
         var z = end();
         if (x.done) { if (p < Math.min(z, buf.length)) throw 'short'; return }
         if (z === Infinity && p + x.value.length > buf.length) throw 'long';
         var n = Math.min(x.value.length, Math.min(z, buf.length) - p);
-        if (n > 0) { buf.set(n < x.value.length ? x.value.subarray(0, n) : x.value, p); p += n; got += n; s.n += n; me.pos = p }
+        if (n > 0) { buf.set(n < x.value.length ? x.value.subarray(0, n) : x.value, p); p += n; tick(body++ ? n : 0); s.n += n; me.pos = p }
         if (p < z) return step();
       });
     }
@@ -122,13 +128,15 @@
       var first = now(), h = host(s.u), N = +q.headers.get('content-length') || 0;
       if (s.i >= 0 && !D.ttfb) D.ttfb = first;
       if (!N || !q.body || q.headers.get('content-encoding')) return q.arrayBuffer();
-      s.N = N;
+      s.N = N; if (N < 3e5) blind = true;
       var buf = new Uint8Array(N), end = Infinity, m = pump(s, q.body.getReader(), buf, 0, function () { return end });
       function whole() { return buf.buffer }
-      if (noRange[h] || cap < 2 || N < 3e5 || (N % 188 && N % 16)) return m.p.then(whole);
-      return Promise.race([m.p, new Promise(function (k) { setTimeout(k, 250) })]).then(function () {
-        var left = N - m.pos, room = MAX + 1 - conns, v = m.pos / 250, parts = [], pc = new AbortController();
-        if (s.i >= 0 && (s.want || s.i === s.L.at) && low() && room > 0 && left > 2e5 && left / Math.max(v, 1) > 2 * (first - t)) {
+      // 急的那段已经在来了，后面的可以排上；网速已满时卡着点排，等对方回话的工夫正好把急的下完，不分它的速度
+      if (s.want || full()) setTimeout(function () { s.free = 1; fill(s.L) }, full() ? Math.max(0, N / one - (first - t)) : 0);
+      if (noRange[h] || cap < 2 || N < 1e5 || (N % 188 && N % 16)) return m.p.then(whole);
+      return Promise.race([m.p, new Promise(function (k) { setTimeout(k, gain() ? 0 : 250) })]).then(function () {
+        var left = N - m.pos, room = MAX + 1 - conns, v = gain() ? one : m.pos / 250, parts = [], pc = new AbortController();
+        if (s.i >= 0 && (s.want || s.i === s.L.at) && low() && room > 0 && !full() && left > 6e4 && left / Math.max(v, 1) > 2 * (first - t)) {
           var P = Math.min(4, room + 1), w = Math.ceil(left / P), a = m.pos + w;
           end = a; D.split++;
           s.ac.signal.addEventListener('abort', function () { pc.abort() });
@@ -159,6 +167,8 @@
     var i, s, sec = 0, far = L.at, v = main(), started = !v || !v.paused || D.frame;
     for (i = L.at; i < L.length && i < L.at + 20; i++) { if (started ? sec >= WINDOW : i >= L.at + 2) break; sec += L[i].d || 4; far = i }
     for (i = 0; i < L.length; i++) { s = L[i]; if (s.st && (i < L.at - 1 || i > far)) drop(s) }
+    var relay = full() && ahead(v) <= 20;
+    if (!gain() && L.some(function (x) { return x.st === 1 && !x.free && (x.want || relay) })) return;
     for (i = L.at; i <= far && hot < limit() && held < CAP; i++) { s = L[i]; if (!s.st && !s.used && !(bad[host(s.u)] > 2)) get(s) }
   }
   // 播放器来要一段：手里有就给，正在下就等，没有就现下。不接手返回 null
@@ -237,8 +247,8 @@
     var t = now(), n = 0, on = 0;
     if (s.i < 0) return;
     if (!D.seg0) D.seg0 = t;
-    x.addEventListener('progress', function (e) { if (!on) { on = 1; conns++; if (!D.ttfb) D.ttfb = now() } if (e.loaded > n) { got += e.loaded - n; n = e.loaded } });
-    x.addEventListener('loadend', function () { if (on) conns--; if (n && x.status === 200) note(s, t, n) }, { once: true });
+    x.addEventListener('progress', function (e) { if (!on) { on = 1; tick(0); conns++; if (!D.ttfb) D.ttfb = now(); n = e.loaded } if (e.loaded > n) { tick(e.loaded - n); n = e.loaded } });
+    x.addEventListener('loadend', function () { if (on) { tick(0); conns-- } if (n && x.status === 200) note(s, t, n) }, { once: true });
   }
   window.fetch = wrap(F, function (me, g) {
     var q = g[0], o = g[1], str = typeof q === 'string', u = str ? abs(q, document.baseURI) : q && q.url || String(q), m = (o && o.method || !str && q && q.method || 'GET').toUpperCase();
@@ -258,7 +268,7 @@
   });
 
   // ---- 诊断：出画面、卡住、掉帧 ----
-  var stall = 0, seekAt = 0, base = null, port = window.amorVideo, id = Math.random().toString(36).slice(2);
+  var stall = 0, seekAt = 0, base = null, q0 = null, port = window.amorVideo, id = Math.random().toString(36).slice(2);
   function hi() { if (port) try { port.postMessage(JSON.stringify({ hi: 1, id: id })) } catch (e) { } }
   // 真点了一下（滑动不算）。最近二十下留着：播放器常在内嵌窗口里，点选集却是在外面那一层
   var px = 0, py = 0;
@@ -278,18 +288,22 @@
   on('loadedmetadata', function () { if (D.kind !== 'hls' && !D.ttfb) D.ttfb = now() });
   on('loadeddata', function () { if (D.kind !== 'hls' && !D.seg1) D.seg1 = now() });
   on('play', function () { hi(); lists.forEach(function (L) { if (now() - L.last < 600000) fill(L) }) });
-  on('seeking', function () { if (D.frame) { if (stall) { D.stalls++; D.stallMs += now() - stall; stall = 0 } if (!seekAt) seekAt = now() } });
+  on('seeking', function () { if (D.frame) { if (stall) { D.stalls++; D.stallMs += now() - stall; stall = 0 } if (!seekAt) { seekAt = now(); q0 = quality(main()) } } });
   on('waiting', function (v) { if (D.frame && !v.seeking && !seekAt) stall = now() });
   on('playing', function (v) {
     if (v !== main()) return;
-    if (seekAt) { D.seekMs = now() - seekAt; seekAt = 0 } else if (stall) { D.stalls++; D.stallMs += now() - stall; stall = 0 }
+    if (seekAt) {
+      D.seekMs = now() - seekAt; seekAt = 0;
+      // 拖动落点前面那几帧本来就要扔，不算掉帧
+      setTimeout(function () { var q = quality(v); if (q && q0 && base) { base[0] += q[0] - q0[0]; base[1] += q[1] - q0[1] } q0 = null }, 500);
+    } else if (stall) { D.stalls++; D.stallMs += now() - stall; stall = 0 }
     if (D.frame) return;
     D.t0 = tap && tap > (D.last || 0) ? tap : 0;
     D.frame = D.last = now();
     if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(function () { D.frame = now() });
-    var q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality();
-    base = q ? [q.totalVideoFrames, q.droppedVideoFrames] : null;
+    base = quality(v);
   });
+  function quality(v) { var q = v && v.getVideoPlaybackQuality && v.getVideoPlaybackQuality(); return q ? [q.totalVideoFrames, q.droppedVideoFrames] : null }
   function snap() {
     var v = main(), q = v && base && v.getVideoPlaybackQuality(), T = performance.timeOrigin, wait = stall && v && !v.paused ? now() - stall : 0;
     function at(t) { return t ? Math.round(T + t) : 0 }
