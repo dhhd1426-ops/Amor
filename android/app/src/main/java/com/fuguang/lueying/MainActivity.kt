@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         AppIcon.init(this, prefs)
         AdBlock.init(this, prefs); WebPool.warm(this)
         Downloads.init(this, prefs)
+        Bookmarks.init(this, prefs)
         DlSeen.init(prefs)
         YtDlp.init(this, prefs)
         if (intent?.getStringExtra("open") == "downloads") Downloads.open = true

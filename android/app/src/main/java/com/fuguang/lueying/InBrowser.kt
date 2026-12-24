@@ -323,6 +323,23 @@ fun InBrowserLayer(card: Boolean = false) {
         val u = web?.url ?: InBrowser.url ?: return
         runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (title.takeIf { it.isNotBlank() }?.let { "$it\n" } ?: "") + u), "分享").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
+    // 收藏（Bookmarks.kt）：看网页时点星收藏 / 取消，在主页点星、长按星打开清单；从清单里点一个，开在当前标签页
+    fun goMark(u: String) {
+        menu = false; shieldOpen = false
+        val tb = InBrowser.tab()
+        // 就是正在看的这一页（浏览器还开着）：亮出来就行，不重新加载
+        if (InBrowser.url != null && InBrowser.card == card && tb != null && tb.url.isNotEmpty() && MarkUrl.key(tb.url) == MarkUrl.key(u)) { home = false; return }
+        if (card) InBrowser.openCard(u) else { tb?.let { it.url = u; it.title = "" }; home = false; title = ""; progress = 1; web?.loadUrl(u) }
+    }
+    fun openMarks() { menu = false; shieldOpen = false; Bookmarks.openSheet { goMark(it) } }
+    fun tapMark(onPage: Boolean) {
+        val u = InBrowser.tab()?.url.orEmpty()
+        when {
+            !onPage || !MarkUrl.web(u) -> openMarks()
+            Bookmarks.has(u) -> Bookmarks.remove(u)
+            else -> { Bookmarks.add(u, title); Bookmarks.note = Bookmarks.Note("已收藏", "查看") { openMarks() } }
+        }
+    }
     // 弹层和全屏视频：整屏那份就画在这一层里；卡里那份交给 App 最上面画（InBrowser.overlay），不然会被关在卡里
     val overlays: @Composable () -> Unit = {
         // 标签页（卡里那份由 SbxWebPager 画在卡里）
@@ -395,6 +412,7 @@ fun InBrowserLayer(card: Boolean = false) {
                         val kept = WebPool.take(tid, c)
                         (kept ?: WebView(c).also { WebPool.tune(it) }).apply {
                             WebPool.show(tid, this)
+                            Bookmarks.wantIcons(c)
                             WebPool.arm(this, cosmeticJs())
                             fun mine() = InBrowser.tabs.firstOrNull { it.id == tid }
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -412,7 +430,8 @@ fun InBrowserLayer(card: Boolean = false) {
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, p: Int) { progress = p }
-                                override fun onReceivedTitle(view: WebView?, s: String?) { title = s.orEmpty(); mine()?.title = s.orEmpty() }
+                                override fun onReceivedTitle(view: WebView?, s: String?) { title = s.orEmpty(); mine()?.title = s.orEmpty(); Bookmarks.titled(view?.url.orEmpty(), s.orEmpty()) }
+                                override fun onReceivedIcon(view: WebView?, icon: Bitmap?) { if (icon != null) Bookmarks.icon(view?.url.orEmpty(), icon) }
                                 // 视频全屏：视频脱出来铺满、横过来、收起状态栏
                                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                     if (view == null) return
@@ -551,6 +570,7 @@ fun InBrowserLayer(card: Boolean = false) {
                 // 主页：在主页时亮杏色；已经在主页再点，光标进搜索框
                 IconBtn(BrIcons.home, "主页", tint = if (home) Warm else null) { if (home) homeFocus++ else { home = true; homePlay++; menu = false; shieldOpen = false } }
                 IconBtn(BrIcons.fwd, "前进", canFwd && !home) { web?.goForward() }
+                MarkButton(!home && Bookmarks.has(InBrowser.tab()?.url.orEmpty()), home, 44.dp, 44.dp, 20.dp, { tapMark(!home) }) { openMarks() }
                 Box {
                     IconBtn(BrIcons.down, "下载") { Downloads.open = true }
                     val n = Downloads.running
@@ -630,6 +650,7 @@ fun InBrowserLayer(card: Boolean = false) {
                 IconBtn(BrIcons.back, "后退", shown || back, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (!shown) home = false else if (web?.canGoBack() == true) web?.goBack() else if (!PanStore.leaveLogin()) InBrowser.close() }
                 IconBtn(BrIcons.home, "主页", tint = if (shown) null else Warm, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { if (shown) { home = true; menu = false; shieldOpen = false } }
                 IconBtn(BrIcons.fwd, "前进", shown && canFwd, bw = 42.dp, bh = 36.dp, glyph = 19.dp) { web?.goForward() }
+                MarkButton(shown && Bookmarks.has(InBrowser.tab()?.url.orEmpty()), !shown, 42.dp, 36.dp, 19.dp, { tapMark(shown) }) { openMarks() }
                 Box {
                     IconBtn(BrIcons.down, "下载", bw = 42.dp, bh = 36.dp, glyph = 19.dp) { Downloads.open = true }
                     val n = Downloads.running
@@ -700,6 +721,9 @@ fun InBrowserLayer(card: Boolean = false) {
         toast?.let { lastToast = it }
         if (ta > 0f) Txt(lastToast, Page.INK, 13.sp, Modifier.align(Alignment.BottomCenter).then(if (card) Modifier.padding(bottom = low + 58.dp) else Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 70.dp))
             .graphicsLayer { alpha = ta; translationY = (1f - ta) * 10.dp.toPx() }.background(Color(0xFF3A404C), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 9.dp), maxLines = 1)
+
+        // 收藏的提示，和小提示同一个位置；清单开着时由清单自己画
+        if (InBrowser.card == card || (card && InBrowser.url == null)) MarkNote(!AppSheet.shown, Modifier.align(Alignment.BottomCenter).then(if (card) Modifier.padding(bottom = low + 58.dp) else Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 70.dp)))
 
         if (!card) overlays()
     }
