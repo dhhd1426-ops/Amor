@@ -82,6 +82,8 @@ object AssistantExt {
             val o = JSONObject(p.string(KEY) ?: return@runCatching)
             o.keys().forEach { id -> map[id] = read(o.getJSONObject(id)) }
         }
+        // 天气卡上线（2026-12-24）：原来默认关着的天气给每位打开一次，之后关不关听你的
+        if (p.string("wx-on") == null) { map.values.forEach { it.toolsOff.remove(LocalTools.WEATHER) }; p.putString("wx-on", "1"); if (map.isNotEmpty()) save() }
     }
 
     fun of(p: Persona): AsstExt = of(p.id)

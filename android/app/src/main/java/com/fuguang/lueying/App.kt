@@ -244,6 +244,7 @@ fun FuguangApp(prefs: Prefs, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
             if (!zen) MineCardLayer(assistant, mineNav)
             if (!zen) NoteCardLayer(store, prefs)
             if (!zen) LessonCardLayer()
+            if (!zen) WxFloatLayer()
             if (!zen) FoldCardLayer()
         }
 

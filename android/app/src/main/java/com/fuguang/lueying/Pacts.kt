@@ -353,9 +353,11 @@ object Pacts {
         val prefs = prefs ?: Prefs(ctx)
         val history = Chats.current?.history ?: ConvStore(prefs)
         val conv = history.of(persona.id).maxByOrNull { it.updated }
+        val wx = if (wantsWeather(p0, at(now).hour)) LocalTools.morning(ctx) { log("${p0.title} 没带天气卡：$it") } else null
+        val clips = listOfNotNull(wx?.first)
         // 原话发：what 原样当成她的话，不问模型
         if (p0.raw) {
-            deliver(history, conv, ChatMsg("assistant", p0.what, pact = p0.title), persona, p0.title)
+            deliver(history, conv, ChatMsg("assistant", p0.what, clips = clips, pact = p0.title), persona, p0.title)
             log("发了 ${p0.title}（原话）")
             return
         }
@@ -369,6 +371,7 @@ object Pacts {
         val note = "（现在是 ${t.monthValue}月${t.dayOfMonth}日 星期${wk[t.dayOfWeek.value]} $hhmm。$call 没有发消息，是你按你们的约定「${p0.title}」主动来找他。" +
             "约定的内容：${p0.what}\n" +
             (if (p0.idle > 0) "你们已经 ${p0.idle} 天以上没聊了，翻翻记忆里他最近的事，具体地问一句，不说空话。\n" else "") +
+            (wx?.let { "刚查到的天气：${it.second}天气卡会自动跟在你这句话下面，你只挑最要紧的说一两句，不报一串数字，不提卡片。\n" } ?: "") +
             "直接写你要发给他的话，像发消息一样，短一点、自然一点；不要提「约定」「系统」「被叫醒」。要查天气、看日程就用手边的工具。）"
         val tools = buildList {
             if (WebSearch.usable) add(WebSearch.spec)
@@ -397,8 +400,22 @@ object Pacts {
             get(id)?.let { put(it.copy(missed = now)) }
             return
         }
-        deliver(history, conv, ChatMsg("assistant", text, pid = pv.id, pact = p0.title), persona, p0.title)
+        deliver(history, conv, ChatMsg("assistant", text, clips = clips, pid = pv.id, pact = p0.title), persona, p0.title)
         log("发了 ${p0.title}（${store.activeModel}，${text.length} 字）")
+    }
+
+    /** 早晨来的（早报、早安、叫起床），或者写明了要说天气的：这句话下面跟一张天气卡。 */
+    private fun wantsWeather(p: Pact, hour: Int): Boolean {
+        val s = p.title + p.what
+        return p.idle == 0 && p.every == 0 && ("天气" in s || hour in 4..10 && listOf("早报", "早安", "早上好", "起床").any { it in s })
+    }
+    /** 每天早晨带一张天气卡来（用户 2026-12-24 定的）：已经有早晨的约定就跟在它后面，没有才加一条「早安」。只加一次，在定时任务页里能改能关。 */
+    fun seedMorning(ctx: Context) {
+        val p = prefs ?: return
+        if (p.string("wx-morning") != null) return
+        p.putString("wx-morning", "1")
+        if (all.any { x -> x.on && x.date.isBlank() && (hm(x.time)?.hour ?: -1).let { wantsWeather(x, it) && it in 4..10 } }) return
+        set(ctx, Pact(newId(), Memory.active.id, "早安", "跟他道早安，顺口说一句今天出门最要紧的：冷不冷、带不带伞。一两句就好，天气卡会跟在下面，不报数字。", "07:30"))
     }
 
     /** 接在这位助理最近那段聊天后面（正开着就直接落进去），再发通知。 */

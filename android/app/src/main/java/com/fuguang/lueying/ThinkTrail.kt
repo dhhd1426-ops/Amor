@@ -100,6 +100,7 @@ object Trail {
         SentFiles.TOOL -> "正在打包文件"; SentPics.TOOL -> "正在拿图"; Pacts.SET -> "正在记约定"; Pacts.DROP -> "正在取消约定"; Works.MAKE -> "正在动手做"; WorkJobs.START -> "正在交代"; WorkJobs.STOP -> "正在停下"; WhaleTools.ACT -> "正在动一下"; WorkJobs.RESUME -> "正在接着做"; "get_work_status" -> "正在查做到哪"; Works.EDIT -> "正在改作品"; Works.READ -> "正在看原稿"; Steps.TOOL -> "正在理要做的事"
         Novel.FIND -> "正在查原文"; WbTools.WRITE -> "正在写世界书"
         in BookTools.names -> BookTools.liveTitle(n)
+        in LocalTools.names -> LocalTools.liveTitle(n)
         else -> if (Mcp.owns(n)) Mcp.note(n).trimEnd('…') else "正在处理"
     }
 
@@ -126,6 +127,7 @@ object Trail {
         VideoParse.TOOL, VideoParse.SAVE -> VideoParse.doneTitle(n, a)
         PanTools.OPEN, PanTools.GET -> PanTools.doneTitle(n, a)
         in BookTools.names -> BookTools.doneTitle(n, a)
+        in LocalTools.names -> LocalTools.doneTitle(n)
         in ClockTools.names -> ClockTools.doneTitle(n, a)
         in WebHand.names -> WebHand.doneTitle(n, a)
         in PhoneTools.names -> PhoneTools.doneTitle(n, a)

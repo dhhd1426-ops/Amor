@@ -65,10 +65,10 @@ object LocalTools {
         Group(TTS, "speak", "文字转语音", "允许助手使用已配置的语音播放朗读文本。", true),
         Group(CALC, "calc", "计算器", "计算数学表达式，支持加减乘除幂运算 sqrt sin cos 等。", true),
         Group(LOCATION, "pin", "当前位置", "读取本设备的一次性位置，需要授予定位权限。", true),
-        Group(WEATHER, "sun", "天气", "获取当前位置或指定地点的天气，数据来自 Open-Meteo。", true),
+        Group(WEATHER, "sun", "天气", "问天气时查当前位置或指定地点，回复下面跟一张天气卡。数据来自 Open-Meteo。", true),
     )
-    /** 新加的 6 样：老助理默认关着，和 Kelivo 一样要你自己打开。 */
-    val NEW_DEFAULT_OFF = GROUPS.filter { it.isNew }.map { it.key }
+    /** 新加的 6 样：老助理默认关着，和 Kelivo 一样要你自己打开。天气除外：天气卡（WxCard.kt）靠它，默认开着。 */
+    val NEW_DEFAULT_OFF = GROUPS.filter { it.isNew && it.key != WEATHER }.map { it.key }
 
     fun on(x: AsstExt, key: String) = key !in x.toolsOff
 
@@ -100,15 +100,21 @@ object LocalTools {
             schema(obj("expression" to str("A mathematical expression in standard notation, e.g. \"(15 + 3) * 2\", \"2^10\", \"sqrt(144)\"")), listOf("expression"))))
         if (on(x, LOCATION)) add(ToolSpec(LOCATION, "Get the user's current location from the device (one-shot, When In Use). Returns latitude, longitude, accuracy in meters, timestamp, and optional city/region/country from reverse geocoding. Do not request this unless the user asked for their location or it is needed for weather. Requires the Location permission; if it is not granted, an error is returned.", schema()))
         if (on(x, WEATHER)) add(ToolSpec(WEATHER, "Get current weather, hourly forecast, and daily forecast from Open-Meteo. Omit coordinates to use the current device location; or pass latitude and longitude to query a specific place. " +
-            "Returns temperature, apparent temperature, precipitation chance, and forecasts. Always mention that weather data is from Open-Meteo when presenting results. ${tzHint()} Requires Location permission when coordinates are omitted.",
+            "Returns temperature, apparent temperature, precipitation chance, and forecasts. A weather card is shown to the user automatically under your reply. ${tzHint()} Requires Location permission when coordinates are omitted.",
             schema(obj("latitude" to num("Latitude in decimal degrees. Required together with longitude when querying a specific place."),
-                "longitude" to num("Longitude in decimal degrees. Required together with latitude when querying a specific place.")))))
+                "longitude" to num("Longitude in decimal degrees. Required together with latitude when querying a specific place."),
+                "place" to str("City or place name shown on the card, in Chinese, e.g. 杭州. Give it when you pass coordinates."),
+                "at" to str("Local time the user is asking about, YYYY-MM-DDTHH:00, within the next 2 days (明天早上 = tomorrow T08:00, 今晚 = today T20:00). Omit for now.")))))
     }
 
     fun liveTitle(n: String) = when (n) { TIME -> "正在看时间"; CLIPBOARD -> "正在用剪切板"; TTS -> "正在朗读"; CALC -> "正在算"; LOCATION -> "正在定位"; else -> "正在查天气" }
     fun doneTitle(n: String) = when (n) { TIME -> "看了时间"; CLIPBOARD -> "用了剪切板"; TTS -> "读了出来"; CALC -> "算好了"; LOCATION -> "看了位置"; else -> "查了天气" }
 
-    suspend fun run(n: String, a: JSONObject): ToolOut {
+    /** 她读到的那段：问天气用 get_weather，卡片自己会跟上。 */
+    fun weatherRule(call: String) = "$call 问天气，或者问冷不冷、热不热、要不要带伞、穿什么、能不能出门，用 $WEATHER 查，不要上网搜；问的是明天早上、今晚这种，at 填那个时候。" +
+        "查完会有一张天气卡自动跟在你这条回复下面，温度、每个钟点、一周、该带什么都在卡上。你就用平常的口气说一两句最要紧的，不报一串数字，不提卡片，不列清单。没查到就直说没查到。"
+
+    suspend fun run(n: String, a: JSONObject, onCard: (String) -> Unit = {}): ToolOut {
         val ctx = app ?: return ToolOut("这会儿用不了", failed = true)
         return runCatching {
             when (n) {
@@ -117,7 +123,7 @@ object LocalTools {
                 TTS -> tts(ctx, a.optString("text"))
                 CALC -> ToolOut(Calc.evaluate(a.optString("expression")).toString())
                 LOCATION -> location(ctx)?.let { ToolOut(it.toString()) } ?: ToolOut("{\"error\":\"Location permission not granted or location unavailable\"}", failed = true)
-                else -> weather(ctx, a)
+                else -> weather(ctx, a, onCard)
             }
         }.getOrElse { ToolOut("{\"error\":${JSONObject.quote(it.message ?: it.javaClass.simpleName)}}", failed = true) }
     }
@@ -171,8 +177,10 @@ object LocalTools {
         return ToolOut("{\"success\":true}")
     }
 
-    private suspend fun location(ctx: Context): JSONObject? {
-        if (!Perms.need(ctx, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION) &&
+    /** ask = false：不弹权限窗，没给过就算了。 */
+    private suspend fun location(ctx: Context, ask: Boolean = true): JSONObject? {
+        if (!ask) { if (!Perms.has(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) return null }
+        else if (!Perms.need(ctx, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION) &&
             !Perms.has(ctx, Manifest.permission.ACCESS_COARSE_LOCATION)) return null
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.PASSIVE_PROVIDER).filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
@@ -194,33 +202,83 @@ object LocalTools {
             runCatching {
                 @Suppress("DEPRECATION")
                 Geocoder(ctx).getFromLocation(l.latitude, l.longitude, 1)?.firstOrNull()?.let { ad ->
-                    ad.locality?.let { o.put("city", it) }; ad.adminArea?.let { o.put("region", it) }; ad.countryName?.let { o.put("country", it) }
+                    (ad.locality ?: ad.subAdminArea)?.let { o.put("city", it) }; ad.adminArea?.let { o.put("region", it) }; ad.countryName?.let { o.put("country", it) }
                 }
             }
         }
         return o
     }
 
-    private suspend fun weather(ctx: Context, a: JSONObject): ToolOut {
-        var lat = a.optDouble("latitude", Double.NaN); var lon = a.optDouble("longitude", Double.NaN)
-        if (lat.isNaN() || lon.isNaN()) {
-            val l = location(ctx) ?: return ToolOut("{\"error\":\"Location permission not granted or location unavailable; pass latitude and longitude\"}", failed = true)
-            lat = l.getDouble("latitude"); lon = l.getDouble("longitude")
+    /* ---------- 天气 ---------- */
+
+    private const val PLACE = "wx-place"
+    private const val USED = "wx-used"
+    private class Spot(val lat: Double, val lon: Double, val city: String)
+
+    /** 你在哪。App 开着就现定位；早晨在后台定不了位，用上次记下的地方。 */
+    private suspend fun spot(ctx: Context, ask: Boolean): Spot? {
+        val p = Prefs(ctx)
+        if (Notify.foreground) location(ctx, ask)?.let { l ->
+            val s = Spot(l.getDouble("latitude"), l.getDouble("longitude"), city(l.optString("city").ifEmpty { l.optString("region") }))
+            p.putString(PLACE, JSONObject().put("a", s.lat).put("o", s.lon).put("c", s.city).put("t", System.currentTimeMillis()).toString())
+            return s
         }
+        return runCatching { JSONObject(p.string(PLACE)!!).let { Spot(it.getDouble("a"), it.getDouble("o"), it.optString("c")) } }.getOrNull()
+    }
+    private fun city(s: String) = if (s.length > 2) s.removeSuffix("市") else s
+
+    /** 打开 App 时顺手记一下在哪（给过定位权限才做，半天最多一次），明早那张卡用得上。 */
+    suspend fun keepSpot() {
+        val ctx = app ?: return
+        val at = runCatching { JSONObject(Prefs(ctx).string(PLACE)!!).optLong("t") }.getOrDefault(0L)
+        if (System.currentTimeMillis() - at > 6 * 3600_000L) runCatching { spot(ctx, false) }
+    }
+
+    private suspend fun forecast(lat: Double, lon: Double): JSONObject {
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m" +
-            "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=12" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto"
+            "&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code&forecast_hours=72" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&forecast_days=7&timezone=auto"
         val body = withContext(Dispatchers.IO) {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 10_000; c.readTimeout = 15_000
             try { if (c.responseCode !in 200..299) throw IllegalStateException("Open-Meteo ${c.responseCode}"); c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
         }
-        val o = JSONObject(body)
-        return ToolOut(JSONObject().put("source", "Open-Meteo").put("latitude", lat).put("longitude", lon)
+        return JSONObject(body)
+    }
+
+    /** 做成一张卡：场景从这种天气能用的里挑最久没出现的，记下这次用了哪个。 */
+    private fun card(ctx: Context, o: JSONObject, city: String, from: Int): String {
+        val p = Prefs(ctx); val used = runCatching { JSONArray(p.string(USED) ?: "[]").let { a -> List(a.length()) { a.getString(it) } } }.getOrDefault(emptyList())
+        val x = Wx.build(o, city, from, used, System.currentTimeMillis())
+        p.putString(USED, JSONArray(listOf(x.s.n) + used.filter { it != x.s.n }).toString())
+        return x.ref()
+    }
+
+    private suspend fun weather(ctx: Context, a: JSONObject, onCard: (String) -> Unit): ToolOut {
+        var lat = a.optDouble("latitude", Double.NaN); var lon = a.optDouble("longitude", Double.NaN); var city = a.optString("place").trim().take(12)
+        if (lat.isNaN() || lon.isNaN()) {
+            val l = spot(ctx, true) ?: return ToolOut("{\"error\":\"Location permission not granted or location unavailable; pass latitude and longitude\"}", failed = true)
+            lat = l.lat; lon = l.lon; city = l.city
+        }
+        val o = forecast(lat, lon); val from = Wx.offset(o, a.optString("at").trim())
+        runCatching { card(ctx, o, city, from) }.onSuccess { r -> withContext(Dispatchers.Main) { onCard(r) } }.onFailure { android.util.Log.w("Wx", "天气卡没做成：" + it.message) }
+        // 给她看的只要问的那一段：12 个钟头
+        val hourly = JSONObject(); o.optJSONObject("hourly")?.let { h -> h.keys().forEach { k -> h.optJSONArray(k)?.let { v -> hourly.put(k, JSONArray((from until minOf(from + 12, v.length())).map { v.get(it) })) } } }
+        return ToolOut(JSONObject().put("source", "Open-Meteo").put("place", city).put("latitude", lat).put("longitude", lon)
             .put("timezone", o.optString("timezone")).put("current", o.optJSONObject("current")).put("current_units", o.optJSONObject("current_units"))
-            .put("hourly", o.optJSONObject("hourly")).put("daily", o.optJSONObject("daily"))
+            .put("hourly", hourly).put("daily", o.optJSONObject("daily"))
             .put("weather_code_note", "WMO codes: 0 clear, 1-3 partly cloudy, 45/48 fog, 51-57 drizzle, 61-67 rain, 71-77 snow, 80-82 showers, 95-99 thunderstorm").toString())
+    }
+
+    /** 早晨那条约定（Pacts.speak）：[卡的引用, 给她看的一句天气]。没有位置、没网就是 null，why 说原因。 */
+    suspend fun morning(ctx: Context, why: (String) -> Unit): Pair<String, String>? {
+        val s = spot(ctx, false) ?: run { why("还不知道你在哪：打开 App 问她一次天气，允许定位"); return null }
+        return runCatching {
+            val o = forecast(s.lat, s.lon); val r = card(ctx, o, s.city, 0); val x = Wx.parse(r)!!
+            val rain = (0..11).firstOrNull { Wx.wet(x.c[it]) || x.p[it] >= 50 }
+            r to "${s.city}现在${Wx.word(x.c[0])}，${x.t[0]}°，体感 ${x.feel}°；今天 ${x.w[0][1]}° 到 ${x.w[0][2]}°，" + (rain?.let { "${x.hrs(it)} 点前后可能下" + if (Wx.kind(x.c[it]) == "snow") "雪" else "雨" } ?: "这半天不下雨") + "；${Wx.bestWord(x)}。"
+        }.onFailure { why("${it.javaClass.simpleName} ${it.message.orEmpty()}") }.getOrNull()
     }
 }
 

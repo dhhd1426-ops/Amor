@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
         Pacts.init(this, prefs)
         PactRun.ready = true
         Pacts.catchUp(this)
+        Pacts.seedMorning(this)
         PactKeeper.sync(this)
         DuoHost.sync(this)
         ModelFit.init(prefs)

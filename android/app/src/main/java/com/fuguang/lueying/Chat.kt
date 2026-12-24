@@ -459,7 +459,8 @@ class ChatState(val history: ConvStore) {
                     if (on("works") || on("file")) append("\n\n").append(Craft.system())
                     if (skills.isNotEmpty()) append("\n").append(Skills.system())
                     if (web) append("\n").append(WebSearch.system())
-                    if (native) append("\n").append("你这会儿能直接上网查（用的是你自己带的搜索）：问到天气、新闻、价格、谁现在是什么职位这类会变的事，先查再说；查到的照实说，拿不准的说拿不准。")
+                    if (on(LocalTools.WEATHER)) append("\n").append(LocalTools.weatherRule(Memory.userCall))
+                    if (native) append("\n").append("你这会儿能直接上网查（用的是你自己带的搜索）：问到新闻、价格、谁现在是什么职位这类会变的事，先查再说；查到的照实说，拿不准的说拿不准。")
                     if (recall) append("\n").append(Recall.system())
                     if (folded != null) append("\n").append(Fold.system())
                     if (novels.isNotEmpty()) append("\n").append(Novel.system(novels))
@@ -562,7 +563,7 @@ class ChatState(val history: ConvStore) {
                             }
                             else if (n == Works.MAKE || n == Works.READ || n == Works.EDIT) Works.run(n, a, who.id) { id -> made = true; if (id !in pendingWorks) { pendingWorks.add(id); pendingWorkAt.add(workDraft?.at ?: partial.length) } }
                             else if (n in WebHand.names) WebHand.run(n, a)
-                            else if (n in LocalTools.names) LocalTools.run(n, a)
+                            else if (n in LocalTools.names) LocalTools.run(n, a) { ref -> pendingClips.removeAll(Wx::isRef); pendingClips.add(ref) }
                             else if (n in PhoneTools.names) PhoneTools.run(n, a, Attach.vision(p.id, model0))
                             else if (n in SbxTools.names) SbxTools.run(n, a, cur, history.filter { it.role == "user" }.flatMap { it.files }, Attach.vision(p.id, model0)) { d ->
                                 if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d)
@@ -1325,7 +1326,8 @@ private fun LiveTurn(chat: ChatState, store: AssistantStore, compact: Boolean, o
     SbxAskHost(compact)
     ReplyFlow(chat.partial.take(ceil(chat.shown).toInt()), works, workAt, chat.workDraft, chat.shown < chat.partial.length + 1, onWork, chat, store) { t, f -> Reply(t, compact, f) }
     NoteImageRow(imgs, onImage)
-    ClipCards(clips)
+    // 天气卡等她把话说完再跟上来，免得被一行行长出来的字往下顶
+    ClipCards(remember(clips) { clips.filterNot(Wx::isRef) })
 }
 
 @Composable
