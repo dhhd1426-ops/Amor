@@ -2,11 +2,14 @@ package com.fuguang.lueying
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -46,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -56,6 +60,8 @@ import java.io.File
 object Magnet {
     class Ask(val key: String, val page: String) { val file get() = !Torrent.isMagnet(key) }
     var ask by mutableStateOf<Ask?>(null)
+    /** 弹层关着时云端存完、或没存下来的那一条，底下冒一句（[CloudNews]）。 */
+    var news by mutableStateOf<PanItem?>(null)
 }
 
 private val Warm: Color get() = Skin.accent
@@ -70,10 +76,12 @@ private val down = Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14")
  * 选好点「下载 · 7.33 GB」交给下载页；有视频时还能「边下边看」：开始下，同时打开下载页里那一行的播放器，读到哪先下哪。
  */
 @Composable
-fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) -> Unit) {
+fun MagnetSheet(online: Int = 0, low: Dp = 28.dp, onOnline: () -> Unit = {}, onToast: (String) -> Unit) {
     val ask = Magnet.ask
+    CloudNews(low)
     var last by remember { mutableStateOf<Magnet.Ask?>(null) }
     if (ask != null) last = ask
+    LaunchedEffect(ask) { if (ask != null && Magnet.news?.link == ask.key.trim()) Magnet.news = null }
     val open = ask != null
     if (open) BackHandler { Magnet.ask = null }
     val k by animateFloatAsState(if (open) 1f else 0f, tween(if (open) 340 else 220, easing = if (open) Curves.decel else Curves.accel), label = "magnet")
@@ -91,7 +99,10 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
     val already = remember(a) { Downloads.list.firstOrNull { it.media.kind == "magnet" && it.media.url == a.key } }
     // 磁力先交给 PikPak 在云端存（原型 TpC69544JojPwooj4UeVJ4）；种子文件、已经在下的、点了「用手机找种子」的走手机自己找
     var dht by remember(a) { mutableStateOf(a.file || already != null) }
-    val cloud = if (dht) null else remember(a) { PanStore.magnet(a.key) }
+    val cloud = if (dht) null else remember(a) { PanStore.magnet(a.key, a.page) }
+    // 存完先让第三步的 ✓ 画完、停一拍，再换成文件清单；打开时就已经存好的直接列
+    var listed by remember(a) { mutableStateOf(cloud?.stage == 1) }
+    LaunchedEffect(cloud, cloud?.stage) { if (cloud?.stage == 1) { if (!listed) { delay(640); listed = true } } else listed = false }
     LaunchedEffect(a, tries, dht) {
         if (already != null || !dht) return@LaunchedEffect
         failed = false; secs = 0
@@ -117,7 +128,7 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
                 Column(Modifier.weight(1f)) {
                     Txt(m?.name ?: cloud?.title?.ifBlank { null } ?: Torrent.nameOf(a.key).ifBlank { if (a.file) "种子文件" else "磁力链接" }, Page.ink, 15.sp, family = Serif, maxLines = 2)
                     val sub = when {
-                        cloud != null -> when (cloud.stage) { 0 -> listOf("PikPak 正在云端保存", PanPikpak.cloudStep).filter { it.isNotEmpty() }.joinToString(" · "); 1 -> "PikPak"; else -> "磁力" }
+                        cloud != null -> if (cloud.stage == 2 && cloud.err?.kind == PanError.Kind.LOGIN) "磁力" else "PikPak"
                         already != null -> "已经在下载里了"
                         m != null -> "${m.items.size} 个文件 · 共 ${mb(m.items.sumOf { it.size })}"
                         failed -> "没找到"
@@ -128,7 +139,7 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
             }
             Spacer(Modifier.size(12.dp))
             val phase = when { already != null -> 3; m != null -> 2; failed -> 1; else -> 0 }
-            if (cloud != null) CloudBody(cloud) { dht = true }
+            if (cloud != null) CloudBody(cloud, listed) { dht = true }
             else AnimatedContent(phase, transitionSpec = { fadeIn(tween(240, 80)) togetherWith fadeOut(tween(140)) }, label = "phase") { ph ->
                 when (ph) {
                     0 -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -149,7 +160,7 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
                 }
             }
             // 网页上本来就有在线视频：直接下在线那份，一般比磁力快得多（不靠有没有人做种）
-            if (online > 0 && already == null && cloud?.stage != 1) PressSurface({ Magnet.ask = null; onOnline() }, Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(14.dp),
+            AnimatedVisibility(online > 0 && already == null && !(cloud != null && listed), enter = expandVertically(tween(320, easing = Curves.standard)) + fadeIn(tween(240, 60)), exit = shrinkVertically(tween(200, easing = Curves.accel)) + fadeOut(tween(140))) { PressSurface({ Magnet.ask = null; onOnline() }, Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(14.dp),
                 fill = veil(.05f), pressScale = .98f, label = "下在线视频") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     SvgIcon(playIc, Warm, 14.dp, stroke = 2f); Spacer(Modifier.width(10.dp))
@@ -159,7 +170,7 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
                     }
                     Txt("换这个", Warm, 12.5.sp, maxLines = 1)
                 }
-            }
+            } }
             if (m == null || already != null) return@Column
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ChoiceChip("存到相册", gallery) { gallery = !gallery }
@@ -186,20 +197,27 @@ fun MagnetSheet(online: Int = 0, onOnline: () -> Unit = {}, onToast: (String) ->
     }
 }
 
-/** 交给 PikPak 的那一份：没登录是一颗「登录并保存」；登过就是云端保存 → 文件清单 → 下载（和网盘分享同一块 [PanPane]）。 */
+/** 交给 PikPak 的那一份：没登录是一颗「登录并保存」；登过就是三步进度（[CloudSteps]）→ 原地换成文件清单 → 下载（和网盘分享同一块 [PanPane]）。 */
 @Composable
-private fun CloudBody(it: PanItem, onDht: () -> Unit) {
+private fun CloudBody(it: PanItem, listed: Boolean, onDht: () -> Unit) {
     val act = LocalContext.current.activity()
     LaunchedEffect(Downloads.open) { if (Downloads.open) Magnet.ask = null }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (it.stage == 2 && it.err?.kind == PanError.Kind.LOGIN) Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Spacer(Modifier.weight(1f))
-            PressSurface({ PanStore.login(it, act) }, Modifier.width(156.dp).height(40.dp), RoundedCornerShape(20.dp), fill = Warm, pressedFill = Warm.copy(alpha = .85f), pressScale = .97f, label = "登录并保存") {
-                Txt("登录并保存", Skin.onAccent, 14.sp, Modifier.align(Alignment.Center), weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    val show = when { it.stage == 2 && it.err?.kind == PanError.Kind.LOGIN -> 2; listed -> 1; else -> 0 }
+    AnimatedContent(show, Modifier.fillMaxWidth(), transitionSpec = { fadeIn(tween(200, 60)) togetherWith fadeOut(tween(100)) }, label = "cloud") { s ->
+        when (s) {
+            0 -> CloudSteps(it, onDht)
+            1 -> PanPane(it, head = false, block = true) { Magnet.ask = null }
+            else -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Spacer(Modifier.weight(1f))
+                    PressSurface({ PanStore.login(it, act) }, Modifier.width(156.dp).height(40.dp), RoundedCornerShape(20.dp), fill = Warm, pressedFill = Warm.copy(alpha = .85f), pressScale = .97f, label = "登录并保存") {
+                        Txt("登录并保存", Skin.onAccent, 14.sp, Modifier.align(Alignment.Center), weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    }
+                }
+                PressSurface(onDht, Modifier.padding(top = 6.dp).height(44.dp), RoundedCornerShape(12.dp), fill = Color.Transparent, pressedFill = veil(.06f), label = "用手机找种子") {
+                    Txt("用手机找种子", Page.muted, 12.sp, Modifier.padding(horizontal = 14.dp))
+                }
             }
-        } else PanPane(it, head = false) { Magnet.ask = null }
-        if (it.stage == 2) PressSurface(onDht, Modifier.padding(top = 6.dp).height(44.dp), RoundedCornerShape(12.dp), fill = Color.Transparent, pressedFill = veil(.06f), label = "用手机找种子") {
-            Txt("用手机找种子", Page.muted, 12.sp, Modifier.padding(horizontal = 14.dp))
         }
     }
 }

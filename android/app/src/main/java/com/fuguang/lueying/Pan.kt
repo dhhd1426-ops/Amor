@@ -52,6 +52,8 @@ enum class Disk(
 /** 一个分享。id 是链接里那段分享码；code 是提取码（文字里带着就自动带上）。state 给各家存这次会话的令牌（夸克 stoken、阿里 share_token……）。 */
 class PanShare(val link: String, val disk: Disk, val id: String, var code: String) {
     val state = HashMap<String, String>()
+    /** 磁力在云端存到哪一步了，只有磁力用。 */
+    val cloud = CloudProgress()
 }
 
 /**

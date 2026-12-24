@@ -60,10 +60,11 @@ private val OnWarmInk: Color get() = Skin.onAccent
 
 /**
  * 网盘分享里面那一块：长条展开和聊天卡片共用。头（哪家 · 标题）→ 要登录 / 借道说明 → 文件树 → 底部摘要 + 主按钮。
+ * [block]：磁力弹层里用，文件一行一块底色、错开浮上来，左右和弹层对齐（接在 [CloudSteps] 后面原地换上）。
  * 主按钮四段反馈（照 dongxiaosheji 01-done-burst）：进度填满按钮 → 画 ✓ → 停一拍迸杏色光点 + 轻震 → 「打开 · 在下载里看」。
  */
 @Composable
-fun PanPane(it: PanItem, head: Boolean = true, onWeb: (() -> Unit)? = null, onClose: () -> Unit) {
+fun PanPane(it: PanItem, head: Boolean = true, onWeb: (() -> Unit)? = null, block: Boolean = false, onClose: () -> Unit) {
     val act = LocalContext.current.activity()
     val haptic = LocalHapticFeedback.current
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -76,7 +77,7 @@ fun PanPane(it: PanItem, head: Boolean = true, onWeb: (() -> Unit)? = null, onCl
     LaunchedEffect(it.save, it.stage) { if (it.save == 3 || it.stage == 2) dx.animateTo(0f, keyframes { durationMillis = 300; -5f at 75; 5f at 150; -2f at 225 }) }
 
     Box(Modifier.fillMaxWidth().onSizeChanged { s -> size = s }) {
-        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 4.dp).graphicsLayer { translationX = dx.value * density }, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = if (block) 0.dp else 12.dp, end = if (block) 0.dp else 12.dp, bottom = 12.dp, top = if (block) 0.dp else 4.dp).graphicsLayer { translationX = dx.value * density }, verticalArrangement = Arrangement.spacedBy(9.dp)) {
             // 长条里顶上那行已经写了哪家和标题，这里不再重复
             if (head) Head(it)
             AnimatedContent(it.stage, transitionSpec = { fadeIn(tween(240, 60)) togetherWith fadeOut(tween(120)) }, label = "panStage") { st ->
@@ -85,7 +86,7 @@ fun PanPane(it: PanItem, head: Boolean = true, onWeb: (() -> Unit)? = null, onCl
                     2 -> Broken(it, onWeb, onClose)
                     else -> Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         if (it.share.disk.borrow && it.share.disk != Disk.PIKPAK && it.save == 0) Note("${it.share.disk.label}不让直接下。会先临时放进你网盘里的「浮光临时」，拿到地址就删，你不用管。")
-                        Files(it)
+                        Files(it, block)
                         Foot(it, act)
                     }
                 }
@@ -156,22 +157,31 @@ private fun Broken(it: PanItem, onWeb: (() -> Unit)?, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Files(it: PanItem) {
-    Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-        it.nodes.forEach { n -> Node(it, n) }
+private fun Files(it: PanItem, block: Boolean) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(if (block) 6.dp else 0.dp)) {
+        it.nodes.forEachIndexed { i, n -> if (block) Rise(i) { Node(it, n, true) } else Node(it, n) }
     }
 }
 
+/** 一行比一行晚 40ms 浮上来。 */
 @Composable
-private fun Node(it: PanItem, n: PanNode) {
+private fun Rise(i: Int, content: @Composable () -> Unit) {
+    val k = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(90L + 40L * i.coerceAtMost(6)); k.animateTo(1f, tween(320, easing = Curves.decel)) }
+    Column(Modifier.fillMaxWidth().graphicsLayer { alpha = k.value; translationY = (1f - k.value) * 8.dp.toPx() }) { content() }
+}
+
+@Composable
+private fun Node(it: PanItem, n: PanNode, block: Boolean = false) {
     val st = PanStore.state(n)
     val busy = it.save == 1
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(if (block) 12.dp else 10.dp))
+            .then(if (block) Modifier.background(veil(.055f)) else Modifier)
             .then(Modifier.padding(start = (n.depth * 18).dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PressSurface({ if (!busy) { if (n.f.dir) PanStore.expand(it, n) else PanStore.flip(n) } }, Modifier.weight(1f).height(38.dp), RoundedCornerShape(10.dp),
+        PressSurface({ if (!busy) { if (n.f.dir) PanStore.expand(it, n) else PanStore.flip(n) } }, Modifier.weight(1f).height(if (block) 40.dp else 38.dp), RoundedCornerShape(10.dp),
             fill = Color.Transparent, pressedFill = veil(.06f), pressScale = .985f, label = n.f.name) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val rot by animateFloatAsState(if (n.open) 90f else 0f, tween(240, easing = Curves.standard), label = "car")
@@ -189,7 +199,7 @@ private fun Node(it: PanItem, n: PanNode) {
         }
     }
     AnimatedVisibility(n.open && n.kids != null, enter = expandVertically(tween(280, easing = Curves.decel)) + fadeIn(tween(200, 60)), exit = shrinkVertically(tween(200, easing = Curves.accel)) + fadeOut(tween(140))) {
-        Column { n.kids?.forEach { k -> Node(it, k) } }
+        Column(Modifier.padding(top = if (block) 6.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(if (block) 6.dp else 0.dp)) { n.kids?.forEach { k -> if (block) Column { Node(it, k, true) } else Node(it, k) } }
     }
 }
 

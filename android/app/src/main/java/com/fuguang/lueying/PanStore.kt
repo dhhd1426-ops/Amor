@@ -73,13 +73,14 @@ object PanStore {
     fun has(link: String) = items.containsKey(link)
 
     /** 内置浏览器里点到的磁力：交给 PikPak 云端存（PanPikpak.cloud）。登过就马上开始存，没登过停在「要登录」。 */
-    fun magnet(uri: String): PanItem {
+    fun magnet(uri: String, page: String = ""): PanItem {
         val key = uri.trim()
         val it = items.getOrPut(key) {
             val s = PanShare(key, Disk.PIKPAK, Regex("btih:([A-Za-z0-9]+)").find(key)?.groupValues?.get(1).orEmpty(), "")
             s.state["magnet"] = "1"
             PanItem(s).also { i -> i.title = Torrent.nameOf(key) }
         }
+        if (page.isNotEmpty()) it.share.state["page"] = page
         if (it.save == 2) it.save = 0
         if (it.stage != 1 && opening[key]?.isActive != true) open(it)
         return it
@@ -96,7 +97,7 @@ object PanStore {
     }
 
     fun open(it: PanItem): Deferred<Unit> = opening[it.link]?.takeIf { d -> d.isActive } ?: scope.async {
-        it.stage = 0; it.err = null
+        it.share.cloud.restart(); it.stage = 0; it.err = null
         try {
             val r = it.share.disk.api.open(it.share)
             it.title = r.title.ifBlank { r.files.firstOrNull()?.name ?: "这个分享" }
@@ -106,6 +107,8 @@ object PanStore {
         } catch (e: PanError) { it.err = e; it.stage = 2 }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { it.err = PanError(PanError.Kind.OTHER, "没打开，换个时间再试", e.javaClass.simpleName); it.stage = 2 }
+        // 磁力弹层关着：存完了、没存下来都告诉他一声（要登录的不算，登录那条路自己会把弹层升回来）
+        if (it.share.state["magnet"] != null && Magnet.ask?.key?.trim() != it.link && !it.waitingLogin && it.err?.kind != PanError.Kind.LOGIN) Magnet.news = it
         Unit
     }.also { d -> opening[it.link] = d }
 

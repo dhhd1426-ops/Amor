@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -328,7 +329,7 @@ fun InBrowserLayer(card: Boolean = false) {
         // 下载：点到的那一个文件，或者这一页的全部资源
         ResSheet(dlOpen, dlOne, { dlOpen = false }) { dlOpen = false; toast = it }
         // 磁力 / 种子
-        MagnetSheet(Sniffer.found.size, onOnline = { openAll() }) { toast = it }
+        if (InBrowser.card == card) MagnetSheet(Sniffer.found.size, low = if (card) low + 12.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp, onOnline = { openAll() }) { toast = it }
         // 网盘分享
         if (InBrowser.card == card) PanSheet(card)
         if (InBrowser.card == card) PerfSheet()

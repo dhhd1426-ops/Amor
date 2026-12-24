@@ -294,17 +294,14 @@ object PanPikpak : PanApi {
 
     // ———— 磁力：交给 PikPak 在云端存 ————
 
-    /** 云端存到百分之几了（磁力弹层那行小字看它）。 */
-    var cloudStep by mutableStateOf("")
-        private set
-
     /**
      * 把磁力交给 PikPak 存进他的盘，存好了回里面的文件。任务号记在 s.state 里：没存完就超时的，再打开接着等，不重复建。
+     * 走到哪一步写进 [PanShare.cloud]，弹层照着画。冷门的要等很久：头一分半两秒问一次，之后五秒，过五分钟十五秒，半小时才先停。
      * 存下来的留在他盘里，不清。接口照 OpenList drivers/pikpak 的 OfflineDownload / OfflineList。
      */
     private suspend fun cloud(s: PanShare): PanRoot {
         if (tok == null) throw noLogin("没有登录")
-        cloudStep = ""
+        val c = s.cloud
         var task = s.state["task"].orEmpty()
         var file = s.state["file"].orEmpty()
         if (task.isEmpty()) {
@@ -313,14 +310,25 @@ object PanPikpak : PanApi {
             val t = call("POST", "files", body = b).optJSONObject("task") ?: throw PanError(PanError.Kind.OTHER, "PikPak 没接下这条磁力", "PIKPAK · 没有任务")
             task = t.optString("id"); file = t.optString("file_id")
             s.state["task"] = task; s.state["file"] = file
+            c.begin()
         }
+        c.step = 1
         var done = false
-        for (i in 0 until 45) {
-            val a = call("GET", "tasks", "type" to "offline", "thumbnail_size" to "SIZE_SMALL", "limit" to 100,
-                "filters" to """{"phase":{"in":"PHASE_TYPE_RUNNING,PHASE_TYPE_ERROR,PHASE_TYPE_COMPLETE,PHASE_TYPE_PENDING"}}""").optJSONArray("tasks") ?: JSONArray()
+        var lost = 0
+        val t0 = CloudProgress.now()
+        while (true) {
+            val gone = CloudProgress.now() - t0
+            if (gone > 30 * 60_000L) break
+            val every = if (gone < 90_000) 2000L else if (gone < 300_000) 5000L else 15_000L
+            val a = try { call("GET", "tasks", "type" to "offline", "thumbnail_size" to "SIZE_SMALL", "limit" to 100,
+                "filters" to """{"phase":{"in":"PHASE_TYPE_RUNNING,PHASE_TYPE_ERROR,PHASE_TYPE_COMPLETE,PHASE_TYPE_PENDING"}}""").optJSONArray("tasks") ?: JSONArray() }
+                // 等的时间长，中间断一两下网不算失败
+                catch (e: PanError) { if (e.kind != PanError.Kind.NET || ++lost > 5) throw e; delay(every); continue }
+            lost = 0
             var m: JSONObject? = null
             for (k in 0 until a.length()) { val o = a.optJSONObject(k) ?: continue; if (o.optString("id") == task) { m = o; break } }
             if (m != null) {
+                m.optString("file_size").toLongOrNull()?.takeIf { it > 0 }?.let { c.size = it }
                 m.optString("file_id").takeIf { it.isNotEmpty() }?.let { file = it; s.state["file"] = it }
                 when (m.optString("phase")) {
                     "PHASE_TYPE_COMPLETE" -> done = true
@@ -328,19 +336,20 @@ object PanPikpak : PanApi {
                         s.state.remove("task"); s.state.remove("file")
                         throw PanError(PanError.Kind.OTHER, "PikPak 没存下来：${m.optString("message").ifEmpty { "没说原因" }.take(60)}", "PIKPAK · 云端任务出错")
                     }
-                    else -> cloudStep = m.optInt("progress").takeIf { it > 0 }?.let { "$it%" }.orEmpty()
+                    else -> c.frac = maxOf(c.frac, m.optInt("progress").coerceIn(0, 99) / 100f)
                 }
             } else if (file.isNotEmpty()) done = true   // 任务清单里没有它了：当作存好了，下面去看那一份在不在
             if (done) break
-            delay(2000)
+            delay(every)
         }
-        cloudStep = ""
-        if (!done || file.isEmpty()) throw PanError(PanError.Kind.OTHER, "PikPak 还在云端存，过一会儿再试一次", "PIKPAK · 云端还没存完")
+        if (!done || file.isEmpty()) { c.late = true; throw PanError(PanError.Kind.OTHER, "PikPak 还在云端存，过一会儿回来接着等", "PIKPAK · 云端还没存完") }
+        c.step = 2
         val f = try { call("GET", "files/$file", "_magic" to "2021", "usage" to "FETCH", "thumbnail_size" to "SIZE_LARGE") }
             catch (e: PanError) { if (e.kind == PanError.Kind.GONE) { s.state.remove("task"); s.state.remove("file") }; throw e }
         val name = f.optString("name")
         val files = if (f.optString("kind") == "drive#folder") mine(PanFile(file, name, 0, true, path = ""))
             else listOf(PanFile(file, name, f.optString("size").toLongOrNull() ?: -1, false))
+        c.step = 3
         return PanRoot(name.ifEmpty { Torrent.nameOf(s.link) }, files)
     }
 
