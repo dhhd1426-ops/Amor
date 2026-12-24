@@ -75,7 +75,7 @@ fun DownloadsLayer() {
                     DlTabs { d, i, going -> DlRow(d, i, going) { u, act ->
                         when (act) {
                             "play" -> if (d.plays) DlPlay.toggle(ctx, d) else openFile(ctx, d)
-                            "share" -> runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(Torrent.mime(d.name).let { if (it == "application/octet-stream" && d.plays) "video/*" else it }).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), d.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            "share" -> runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(Torrent.mime(d.realName).let { if (it == "application/octet-stream" && d.plays) "video/*" else it }).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), d.title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         }
                     } }
                 }
@@ -122,7 +122,7 @@ private fun DlRow(d: Dl, i: Int, going: Boolean, onAct: (android.net.Uri, String
         Column(Modifier.weight(1f)) {
             Txt(d.name, Page.INK, 13.5.sp, maxLines = if (d.plays) 1 else 2, lineHeight = 19.sp)
             val line = when (d.state) {
-                3 -> listOf(d.quality.ifBlank { FileName.ext(d.name).uppercase() }, mb(d.total), if (!d.out.startsWith("content://")) "在 App 里" else if (!d.plays) "在「下载」文件夹" else if (Torrent.mime(d.name).startsWith("audio")) "在音乐里" else "在相册里").filter { it.isNotBlank() }.joinToString(" · ")
+                3 -> listOf(d.quality.ifBlank { FileName.ext(d.realName).uppercase() }, mb(d.total), if (!d.out.startsWith("content://")) "在 App 里" else if (!d.plays) "在「下载」文件夹" else if (Torrent.mime(d.realName).startsWith("audio")) "在音乐里" else "在相册里").filter { it.isNotBlank() }.joinToString(" · ")
                 4 -> "没下成：" + d.error
                 5 -> listOf(if (d.total > 0) mb(d.done).ifBlank { "0 MB" } + " / " + mb(d.total) else mb(d.done), "已暂停").filter { it.isNotBlank() }.joinToString(" · ")
                 6 -> "等 Wi-Fi"

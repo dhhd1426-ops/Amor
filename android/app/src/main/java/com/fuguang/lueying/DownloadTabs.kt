@@ -97,6 +97,7 @@ private fun MiniRing(f: Float) {
 
 /**
  * 下载页里的两栏：左「正在下载」（在下、暂停、出错的），右「已完成」（新的在上）。
+ * 「已完成」上面一行按类型筛（DlKinds.kt）。
  * 色块跟着手指滑；打开时有在下的停左边，都下好了停右边；下完一个从左边淡出，「已完成」的数字跳一下。
  */
 @Composable
@@ -121,6 +122,7 @@ fun DlTabs(row: @Composable (Dl, Int, Boolean) -> Unit) {
     }
     DlSeg(listOf("正在下载" to going.size, "已完成" to done.size), pager.currentPage + pager.currentPageOffsetFraction, bump.value) { scope.launch { pager.animateScrollToPage(it) } }
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+        if (page == 1 && done.isNotEmpty()) { DlDone(done) { d, i -> row(d, i, false) }; return@HorizontalPager }
         val items = if (page == 0) going else done
         if (items.isEmpty()) Txt(
             if (page == 0) "现在没有在下的。\n在内置浏览器里，右下角点「找资源」。" else "下好的会排在这里。",
@@ -128,12 +130,13 @@ fun DlTabs(row: @Composable (Dl, Int, Boolean) -> Unit) {
         )
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(items.distinctBy { it.id }, key = { _, d -> d.id }) { i, d -> Box(Modifier.animateItem()) { row(d, i, page == 0) } }
-            item(key = "foot") {
-                Txt("加了版权保护的视频下不了。下载的视频自己看，别拿去传播。", Page.MUTED.copy(alpha = .5f), 11.5.sp, Modifier.padding(top = 10.dp, start = 4.dp, bottom = 40.dp))
-            }
+            item(key = "foot") { DlFoot() }
         }
     }
 }
+
+@Composable
+internal fun DlFoot() = Txt("加了版权保护的视频下不了。下载的视频自己看，别拿去传播。", Page.MUTED.copy(alpha = .5f), 11.5.sp, Modifier.padding(top = 10.dp, start = 4.dp, bottom = 40.dp))
 
 @Composable
 private fun DlSeg(tabs: List<Pair<String, Int>>, pos: Float, bump: Float, onPick: (Int) -> Unit) {
