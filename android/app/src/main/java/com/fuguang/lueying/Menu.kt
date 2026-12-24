@@ -1,6 +1,8 @@
 package com.fuguang.lueying
 
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -144,19 +146,21 @@ private fun SideMain(
     onJournal: () -> Unit, onTasks: () -> Unit, onAssistants: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
-    // 换助理（原型 ChBsDZwEjEacuvAiE5Crk1）：点顶上的名字，左边滑出一列头像，内容右移让位；点空白或再点名字收回
-    var rail by remember { mutableStateOf(false) }
+    // 换助理（原型 YFZ3fXY3FsT4Md5eDmA22A）：点顶上的名字，左边滑出一列头像，侧栏跟着加宽（Chat.kt），列表宽度不变；点空白或再点名字收回
     var shutAt by remember { mutableStateOf(0L) }
-    val k by androidx.compose.animation.core.animateFloatAsState(if (rail) 1f else 0f, if (rail) tween(420, easing = Curves.decel) else tween(280, easing = Curves.accel), label = "rail")
-    val away = outsideTap(rail) { if (rail) { rail = false; shutAt = System.currentTimeMillis() } }
+    val away = outsideTap(SideRail.open) { if (SideRail.open) { SideRail.open = false; shutAt = System.currentTimeMillis() } }
+    val railOn by remember { androidx.compose.runtime.derivedStateOf { SideRail.open || SideRail.k.value > .002f } }
     Box(Modifier.fillMaxSize().padding(top = 22.dp)) {
-        if (k > 0f) Box(Modifier.then(away).graphicsLayer { translationX = -size.width * (1f - k); alpha = k.coerceIn(0f, 1f) }) {
-            AssistantRail(history) { rail = false; onAssistants() }
-        }
-        Column(Modifier.fillMaxSize().padding(start = 64.dp * k.coerceIn(0f, 1f))) {
+        // 盖在列表上面：按住头像冒出的名字要压住对话标题
+        if (railOn) AssistantRail(history, Modifier.zIndex(1f).then(away)) { SideRail.open = false; onAssistants() }
+        Column(Modifier.fillMaxSize().layout { m, c ->
+            val s = (SideRail.W.toPx() * SideRail.k.value.coerceAtLeast(0f)).toInt().coerceAtMost(c.maxWidth)
+            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth - s, c.maxHeight))
+            layout(c.maxWidth, p.height) { p.place(s, 0) }
+        }) {
             AssistantTitle {
                 val t = System.currentTimeMillis()
-                if (rail) { rail = false; shutAt = t } else if (t - shutAt > 600) rail = true
+                if (SideRail.open) { SideRail.open = false; shutAt = t } else if (t - shutAt > 600) SideRail.open = true
             }
             SideBody(history, current, busy, haze, editing, { editing = it }, onShowAll, onOpen, onNew, onJournal, onTasks)
         }
@@ -169,12 +173,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
     onJournal: () -> Unit, onTasks: () -> Unit,
 ) {
     val scroll = rememberScrollState()
-    // 上半截自己滚：置顶和最近对话。两头渐隐：顶上滑进名字下面，底下在「更多」上方淡掉
+    // 上半截自己滚：置顶和最近对话。两头渐隐：顶上滑进名字下面，底下在手记那一组上方淡掉
     Column(Modifier.weight(1f).edgeFade(14.dp, 36.dp).hazeSource(haze).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 28.dp)) {
-        // 换了助理：她的对话列表交叉换上来（旧的淡出上移，新的淡入从下浮起）
+        // 换了助理：她的对话列表顺着上下方向换上来（往下选从下面来，往上选从上面来）；按住头像滑着看时也跟着换
+        val px = androidx.compose.ui.platform.LocalDensity.current.density
         AnimatedContent(
-            Memory.activeId,
-            transitionSpec = { (fadeIn(tween(260, 90)) + androidx.compose.animation.slideInVertically(tween(320, 90, Curves.standard)) { it / 24 }) togetherWith fadeOut(tween(140)) },
+            SideRail.shownId,
+            transitionSpec = {
+                val d = railDir(initialState, targetState)
+                ((fadeIn(tween(200, 40, Curves.standard)) + androidx.compose.animation.slideInVertically(tween(340, easing = Curves.decel)) { (d * 26 * px).toInt() }) togetherWith
+                    (fadeOut(tween(120)) + androidx.compose.animation.slideOutVertically(tween(150, easing = Curves.accel)) { (-d * 16 * px).toInt() })).using(androidx.compose.animation.SizeTransform(clip = false))
+            },
             label = "hers",
         ) { who ->
             val hers = history.of(who)
@@ -197,9 +206,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.SideBody(
             }
         }
     }
-    // 「更多」这一组钉在底下不跟着滚（原型 2csw13LXJa37JVjHiQnuKP），紧贴在那一排按钮上面；宽屏没有那一排，只留一点底边
+    // 手记 / 下载 / 定时任务这一组（不写标题，用户要求去掉「更多」）钉在底下不跟着滚（原型 2csw13LXJa37JVjHiQnuKP），紧贴在那一排按钮上面；宽屏没有那一排，只留一点底边
     Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = if (Shell.wide) 12.dp else 68.dp)) {
-        Txt("更多", if (Skin.id == Skin.DARK) Skin.muted else SideFaint, 13.5.sp, Modifier.padding(start = 12.dp, bottom = 8.dp), weight = FontWeight.SemiBold)
         SideRow(SideIcons.pen, "手记", onJournal, modifier = Modifier.onGloballyPositioned { NoteCard.from = it.boundsInRoot().center })
         // 下载：右边有在下的进度圈 / 没看过的杏色小点；点了从右边滑进下载页（侧栏留着，返回回到这里）
         SideRow(Ic("M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"), "下载", { Downloads.open = true }) { DlSideTrail() }

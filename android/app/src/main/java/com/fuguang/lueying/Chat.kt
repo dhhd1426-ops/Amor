@@ -990,6 +990,10 @@ fun ChatPage(
     // 换装面板入场的同一帧移除侧栏及遮罩，不等侧栏动画结束。
     val menuVisible by remember { derivedStateOf { (menuDrag ?: menuA.value) > 0f } }
     val menuOn = !dressing && menuVisible
+    // 助理栏开合（AssistantRail）：侧栏完全收起时直接归零，下次拉开是收着的
+    LaunchedEffect(menuOn, SideRail.open) {
+        if (menuOn) SideRail.settle() else { SideRail.open = false; SideRail.k.snapTo(0f) }
+    }
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     val imeOpen by remember(density) { derivedStateOf { ime.getBottom(density) > 0 } }
@@ -1019,6 +1023,9 @@ fun ChatPage(
     val foldBase = Skin.panel.compositeOver(Skin.page)
     val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
     val menuPx = with(density) { menuW.toPx() }
+    // 助理栏（AssistantRail）展开：侧栏加宽同样多，对话列表不被挤窄；屏幕不够宽时至少给聊天页留 44dp，差的那点由列表让
+    val railMore = with(density) { (width - rail - menuW - 44.dp).coerceIn(0.dp, SideRail.W).toPx() }
+    fun menuNow() = menuPx.toInt() + (railMore * SideRail.k.value.coerceAtLeast(0f)).toInt()
     // 镜头离多远：安卓的 cameraDistance 一个单位是 72 个真实像素、不跟屏幕密度走（默认 8 才 576px，在手机上近得离谱，画面会被扯歪）。这里按屏宽的 2.75 倍算，等于原型 400 宽配 perspective 1100
     val sideCam = with(density) { width.toPx() } * 2.75f / 72f
     val flingPx = with(density) { 350.dp.toPx() }
@@ -1055,14 +1062,14 @@ fun ChatPage(
                             val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                             if (!c.pressed) break
                             vt.addPosition(c.uptimeMillis, c.position)
-                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuPx).coerceIn(0f, 1f)
+                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuNow()).coerceIn(0f, 1f)
                             c.consume()
                         }
                     } finally {
                         val v = vt.calculateVelocity().x
                         val at = menuDrag ?: menuA.value
                         menu = if (kotlin.math.abs(v) > flingPx) v > 0f else at > .5f
-                        menuFling = v / menuPx
+                        menuFling = v / menuNow()
                         menuSettle++
                     }
                 }
@@ -1082,7 +1089,7 @@ fun ChatPage(
                   val f = if (fold) q * (1f - sideWide) else 0f
                   transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
                   cameraDistance = sideCam
-                  translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
+                  translationX = p * (menuNow() + (size.width - menuNow()) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
                   rotationY = if (fold) -q * (40f + 49f * sideWide) else q * (64f + 25f * sideWide)
                   val sc = sideScale(fold, q, f)
                   scaleX = sc; scaleY = sc
@@ -1159,11 +1166,12 @@ fun ChatPage(
       }
         if (menuOn) {
             // 菜单本体：对话记录
+            val glow by androidx.compose.animation.animateColorAsState(railGlow(), tween(320, easing = Curves.standard), label = "railGlow")
             Box(
                 Modifier.fillMaxHeight().padding(start = rail)
                     // 平时 86% 宽（最多 340dp）；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
                     .layout { m, c ->
-                        val w = (menuPx + (c.maxWidth - menuPx) * sideWide).toInt().coerceIn(0, c.maxWidth)
+                        val w = (menuNow() + (c.maxWidth - menuNow()) * sideWide).toInt().coerceIn(0, c.maxWidth)
                         val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
                         layout(w, p.height) { p.place(0, 0) }
                     }
@@ -1197,6 +1205,11 @@ fun ChatPage(
                                 topLeft = androidx.compose.ui.geometry.Offset(0f, from), size = androidx.compose.ui.geometry.Size(size.width, size.height - from),
                             )
                         }
+                    } else Modifier)
+                    // 磨砂主题：名字背后一团光，是现在这位助理的颜色，换人时跟着换
+                    .then(if (Skin.frost) Modifier.drawBehind {
+                        val at = androidx.compose.ui.geometry.Offset(size.width / 2, 130.dp.toPx())
+                        drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(glow.copy(alpha = .28f), glow.copy(alpha = 0f)), at, size.width * .85f))
                     } else Modifier)
                     .pointerInput(Unit) { detectTapGestures { } }
                     .windowInsetsPadding(WindowInsets.safeDrawing),
