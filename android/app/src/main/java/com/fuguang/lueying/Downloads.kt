@@ -62,15 +62,18 @@ class Dl(
     var error by mutableStateOf("")
     var out by mutableStateOf("")      // 好了以后：content:// 或文件路径
     var file by mutableStateOf("")     // 存下来的文件名（带后缀）
+    var main by mutableStateOf("")     // 磁力：下好以后 out 指的那个文件的真名（name 显示的是种子标题，不一定带后缀）
     var note by mutableStateOf("")     // 磁力：几个人在传 / 核对已下的部分 / 正在存进相册
     var job: Job? = null
 
     /** 显示用的名字：存好了就是文件名；没存好时，点的是文件就用它的名字，网页里认出的视频用网页标题。 */
     val name: String get() = file.ifBlank { media.name.ifBlank { if (media.kind == "file" && !media.mime.startsWith("video")) FileName.fromUrl(media.url).ifBlank { title } else title } }
-    /** app / zip / doc / mus / vid / pic / file（FileName.kind）：图标、按钮照它来。 */
+    /** 认类型、打开、分享用的名字。 */
+    val realName: String get() = main.ifBlank { name }
+    /** app / zip / doc / mus / vid / pic / file（FileName.kind）：图标、按钮、下载页的分类照它来。磁力没下完前先当视频，好边下边看。 */
     val type: String get() = when {
         audioOnly -> "mus"
-        media.kind == "magnet" -> "vid"
+        media.kind == "magnet" -> if (state == 3 && main.isNotBlank()) FileName.kind(FileName.ext(main)) else "vid"
         else -> FileName.kind(FileName.ext(name)).let { if (it == "file" && (media.kind in setOf("ytdlp", "hls", "dash") || media.mime.startsWith("video"))) "vid" else it }
     }
     val plays: Boolean get() = type == "vid" || type == "mus"
@@ -109,19 +112,31 @@ object Downloads {
                 val hs = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { k -> h.optString(k) } }.orEmpty()
                 val m = Sniffer.Media(o.optString("kind"), o.optString("url"), o.optString("audio").ifEmpty { null }, headers = hs, page = o.optString("page"), mime = o.optString("mime"), name = o.optString("name"), alts = o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty())
                 list += Dl(o.getString("id"), o.optString("title"), m, o.optString("quality"), o.optString("variant").ifEmpty { null }, o.optBoolean("audioOnly"), o.optBoolean("gallery"), o.optBoolean("wifi"), o.optLong("at")).also {
-                    it.out = o.optString("out"); it.file = o.optString("file"); it.total = o.optLong("total")
+                    it.out = o.optString("out"); it.file = o.optString("file"); it.main = o.optString("main"); it.total = o.optLong("total")
                     if (o.optInt("state", 3) == 3) { it.state = 3; it.done = it.total; it.frac = 1f }
                     else { it.state = 5; it.done = o.optLong("done"); it.frac = o.optDouble("frac", 0.0).toFloat() }
                 }
             }
         }
+        // 以前下好的磁力没记真名：到存的地方查一次，补上
+        val old = list.filter { it.media.kind == "magnet" && it.state == 3 && it.main.isBlank() && it.out.isNotEmpty() }
+        if (old.isNotEmpty()) scope.launch {
+            val names = old.map { it to storedName(it) }
+            withContext(Dispatchers.Main) { names.forEach { (d, n) -> d.main = n }; save() }
+        }
     }
+
+    /** 存好的那份叫什么；查不到是空串。 */
+    private fun storedName(d: Dl): String = runCatching {
+        if (d.out.startsWith("content://")) app.contentResolver.query(Uri.parse(d.out), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        else File(d.out).name.removePrefix("${d.id}-")
+    }.getOrNull().orEmpty()
 
     private fun save() {
         val a = JSONArray()
         list.forEach { d ->
             a.put(JSONObject().put("id", d.id).put("title", d.title).put("kind", d.media.kind).put("url", d.media.url).put("audio", d.media.audio ?: "")
-                .put("page", d.media.page).put("quality", d.quality).put("audioOnly", d.audioOnly).put("gallery", d.gallery).put("at", d.at).put("out", d.out).put("file", d.file).put("total", d.total)
+                .put("page", d.media.page).put("quality", d.quality).put("audioOnly", d.audioOnly).put("gallery", d.gallery).put("at", d.at).put("out", d.out).put("file", d.file).put("main", d.main).put("total", d.total)
                 .put("state", if (d.state == 3) 3 else 5).put("done", d.done).put("frac", d.frac.toDouble()).put("variant", d.variant ?: "").put("wifi", d.wifiOnly)
                 .put("headers", JSONObject(d.media.headers)).put("name", d.media.name).put("mime", d.media.mime).put("alts", JSONArray(d.media.alts)))
         }
@@ -240,11 +255,14 @@ object Downloads {
                         d.note = Torrent.line(st)
                     }
                     if (files.isEmpty()) error("下完了，但没找到文件")
+                    val saved: List<Pair<File, String>> = files
                     d.state = 2; d.speed = 0; d.note = "正在存进相册…"
-                    val outs = files.map { (f, name) -> if (Torrent.isMedia(name)) place(d, f, name) else placeFile(d, f, name) }
-                    d.out = outs[files.indexOfFirst { Torrent.ext(it.second) in Torrent.VIDEO }.coerceAtLeast(0)]
-                    d.file = ""
-                    d.total = files.sumOf { it.first.length().coerceAtLeast(0) }.takeIf { it > 0 } ?: d.total; d.done = d.total; d.frac = 1f; d.note = ""
+                    // 点「打开」开哪个：第一个视频；没有视频就最大的那个（存完原文件就删了，大小要先量）
+                    val lead = saved.indexOfFirst { Torrent.ext(it.second) in Torrent.VIDEO }.takeIf { it >= 0 } ?: saved.indices.maxBy { saved[it].first.length() }
+                    val outs = saved.map { (f, name) -> if (Torrent.isMedia(name)) place(d, f, name) else placeFile(d, f, name) }
+                    d.out = outs[lead]
+                    d.file = ""; d.main = FileName.safe(saved[lead].second.substringAfterLast('/'))
+                    d.total = saved.sumOf { it.first.length().coerceAtLeast(0) }.takeIf { it > 0 } ?: d.total; d.done = d.total; d.frac = 1f; d.note = ""
                     runCatching { w.deleteRecursively() }; d.state = 3
                     withContext(Dispatchers.Main) { save() }
                     return@launch

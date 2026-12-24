@@ -78,12 +78,13 @@ private val TYPES = mapOf(
     "zip" to Ic("M5 4h14v16H5zM12 4v3M12 9v2M12 13v3"),
     "mus" to Ic("M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"),
     "vid" to Ic("M8 5.5v13l10.5-6.5Z"),
+    "pic" to Ic("M4 5h16v14H4zM4 16l4.5-4.5 4 4 2.5-2.5 5 5M15.5 9.5h.01"),
 )
 
 /** 打开下好的文件：安装包交给系统安装器（第一次会让他允许「安装未知应用」），别的挑个能打开的 App。 */
 internal fun openFile(ctx: android.content.Context, d: Dl) {
     val u = Downloads.uri(d) ?: return
-    val i = Intent(Intent.ACTION_VIEW).setDataAndType(u, Torrent.mime(d.name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    val i = Intent(Intent.ACTION_VIEW).setDataAndType(u, Torrent.mime(d.realName)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { ctx.startActivity(i) }.onFailure { Downloads.note = "手机上没有能打开它的 App" }
 }
 
