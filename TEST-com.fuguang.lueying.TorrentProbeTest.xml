@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.fuguang.lueying.TorrentProbeTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-24T00:40:56.625Z" hostname="runnervmee2he" time="83.656">
+  <properties/>
+  <testcase name="probe" classname="com.fuguang.lueying.TorrentProbeTest" time="83.653"/>
+  <system-out><![CDATA[[1s] Tracker 列表 80 个
+[4s] DHT 节点 23
+[5s] 测试种子 ubuntu-24.04.3-live-server-amd64.iso.torrent  a1dfefec1a9dd7fa8a041ebeeea271db55126d2f
+[8s] 磁力拿种子信息：3 秒，1 个文件，3150 MB
+[13s] 状态 DOWNLOADING · 连上 7 人（种子 6）· 知道 620 人 · 可去连 574 | Tracker 列表 80 个（在线 111） | DHT 149 节点 · 外网能连进来：不能 · Tracker 能用 79/80
+[18s] 状态 DOWNLOADING · 连上 14 人（种子 6）· 知道 875 人 · 可去连 834 | Tracker 列表 80 个（在线 111） | DHT 154 节点 · 外网能连进来：不能 · Tracker 能用 72/80
+[23s] 状态 DOWNLOADING · 连上 12 人（种子 11）· 知道 876 人 · 可去连 833 | Tracker 列表 80 个（在线 111） | DHT 154 节点 · 外网能连进来：不能 · Tracker 能用 69/80
+[28s] 状态 DOWNLOADING · 连上 12 人（种子 11）· 知道 876 人 · 可去连 837 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 67/80
+[33s] 状态 DOWNLOADING · 连上 11 人（种子 11）· 知道 876 人 · 可去连 843 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 67/80
+[38s] 状态 DOWNLOADING · 连上 15 人（种子 11）· 知道 876 人 · 可去连 835 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+[43s] 状态 DOWNLOADING · 连上 12 人（种子 12）· 知道 876 人 · 可去连 832 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+[48s] 状态 DOWNLOADING · 连上 19 人（种子 12）· 知道 876 人 · 可去连 813 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 67/80
+[53s] 状态 DOWNLOADING · 连上 18 人（种子 12）· 知道 876 人 · 可去连 812 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+[58s] 状态 DOWNLOADING · 连上 34 人（种子 12）· 知道 876 人 · 可去连 760 | Tracker 列表 80 个（在线 111） | DHT 153 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+[63s] 状态 DOWNLOADING · 连上 43 人（种子 37）· 知道 878 人 · 可去连 730 | Tracker 列表 80 个（在线 111） | DHT 155 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+[68s] 状态 DOWNLOADING · 连上 50 人（种子 35）· 知道 878 人 · 可去连 693 | Tracker 列表 80 个（在线 111） | DHT 156 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+状态 DOWNLOADING · 连上 50 人（种子 35）· 知道 878 人 · 可去连 693
+Tracker 列表 80 个（在线 111）
+DHT 156 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+下 8087 KB/s · 收到 422789 KB · 核对过 419840 KB · 丢弃 0 KB
+  · qBittorrent/5.2.4 STANDARD_BITTORRENT 对方有 100% ↓2322 KB/s 收过 200816 KB
+  · qBittorrent/5.1.4 STANDARD_BITTORRENT 对方有 100% ↓1871 KB/s 收过 98112 KB
+  · qBittorrent/5.3.1 STANDARD_BITTORRENT 对方有 100% ↓1309 KB/s 收过 60192 KB
+  · qBittorrent/5.3.1 STANDARD_BITTORRENT 对方有 100% ↓927 KB/s 收过 16408 KB
+  · qBittorrent/5.3.0 STANDARD_BITTORRENT 对方有 100% ↓580 KB/s 收过 21170 KB
+  · qBittorrent/5.3.1 STANDARD_BITTORRENT 对方有 100% ↓366 KB/s 收过 6032 KB
+  · qBittorrent/5.1.0 STANDARD_BITTORRENT 对方有 100% ↓112 KB/s 收过 1664 KB
+  · qBittorrent/5.1.4 STANDARD_BITTORRENT 对方有 100% ↓98 KB/s 收过 1584 KB
+  × 1337.abcvg.info:80：失败 2 次
+  × bt1.archive.org:6969：失败 2 次
+  × bt2.archive.org:6969：失败 2 次
+  × nyaa.tracker.wf:7777：失败 2 次
+  × nyaa.tracker.wf:7777：info hash is not authorized with this tracker
+  × static.nyap2p.com:8080：失败 2 次
+第一个字节在第 9 秒到
+[68s] 边下边看 开头 2 MB：HTTP 206，读到 2048 KB，用了 0 秒
+[83s] 边下边看 结尾 1 MB：HTTP 206，读到 1024 KB，用了 15 秒
+状态 DOWNLOADING · 连上 55 人（种子 54）· 知道 881 人 · 可去连 726
+Tracker 列表 80 个（在线 111）
+DHT 158 节点 · 外网能连进来：不能 · Tracker 能用 66/80
+下 3438 KB/s · 收到 470941 KB · 核对过 451748 KB · 丢弃 0 KB
+  · libtorrent/1.2.18 STANDARD_BITTORRENT 对方有 100% ↓1121 KB/s 收过 9776 KB
+  · qBittorrent/5.3.0 STANDARD_BITTORRENT 对方有 100% ↓546 KB/s 收过 26302 KB
+  · Deluge/2.2.0 libtorrent/ STANDARD_BITTORRENT 对方有 100% ↓499 KB/s 收过 3424 KB
+  · qBittorrent/5.2.1 STANDARD_BITTORRENT 对方有 100% ↓441 KB/s 收过 3280 KB
+  · qBittorrent/5.3.0 STANDARD_BITTORRENT 对方有 100% ↓331 KB/s 收过 3873 KB
+  · qBittorrent/5.3.1 STANDARD_BITTORRENT 对方有 100% ↓263 KB/s 收过 5427 KB
+  · qBittorrent/5.3.1 STANDARD_BITTORRENT 对方有 100% ↓213 KB/s 收过 21908 KB
+  · qBittorrent/5.1.4 STANDARD_BITTORRENT 对方有 100% ↓194 KB/s 收过 2863 KB
+  × 1337.abcvg.info:80：失败 2 次
+  × bt1.archive.org:6969：失败 2 次
+  × bt2.archive.org:6969：失败 2 次
+  × nyaa.tracker.wf:7777：失败 2 次
+  × nyaa.tracker.wf:7777：info hash is not authorized with this tracker
+  × static.nyap2p.com:8080：失败 2 次
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
