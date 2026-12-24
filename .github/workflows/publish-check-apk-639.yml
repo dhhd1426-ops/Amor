@@ -1,0 +1,31 @@
+name: Publish check APK 639
+
+on:
+  push:
+    branches: [release/check-apk-639]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17780109458/zip" > artifact.zip
+          echo "cac54de32a2932408633c8ba531b2ad4c9faceca570026e77da5ca3e823d2d30  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-639.apk > amor-639.apk
+          test -s amor-639.apk
+          unzip -tq amor-639.apk
+          gh release delete app-build-639 --yes || true
+          gh release create app-build-639 amor-639.apk \
+            --target 6c2da5f1d9e46cb8b3a866bcd32eb0e8a13e14d9 --prerelease \
+            --title "Amor 第 639 版" \
+            --notes "沿用 check 分支通过编译的 APK。天气卡：问天气、每天早晨在她那句话下面跟一张会动的风景卡，点开看详情。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51616490207"
