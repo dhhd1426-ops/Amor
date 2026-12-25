@@ -105,6 +105,9 @@ class BrTab(val id: Int) {
     var thumb: Bitmap? = null
     /** 切走时它已经认出来的视频，切回来放回去。 */
     var found: List<Sniffer.Media> = emptyList()
+    /** 从哪个收藏进来的（MarkUrl.key），和它落地后的网站（收藏的网址常会跳到别的域名，第一次落地时记下）。 */
+    var mark = ""
+    var markHost = ""
     /** 上一次内核崩在这一页的时刻：30 秒里崩两次就不再重开。 */
     var crashAt = 0L
 }
@@ -330,10 +333,15 @@ fun InBrowserLayer(card: Boolean = false) {
         menu = false; shieldOpen = false
         val tb = InBrowser.tab()
         // 就是正在看的这一页（浏览器还开着）：亮出来就行，不重新加载
-        if (InBrowser.url != null && InBrowser.card == card && tb != null && tb.url.isNotEmpty() && MarkUrl.key(tb.url) == MarkUrl.key(u)) { home = false; return }
+        if (InBrowser.url != null && InBrowser.card == card && tb != null && tb.url.isNotEmpty() && MarkUrl.key(tb.url) == MarkUrl.key(u)) { tb.mark = MarkUrl.key(u); tb.markHost = MarkUrl.host(u); home = false; return }
         if (card) InBrowser.openCard(u) else { tb?.let { it.url = u; it.title = "" }; home = false; title = ""; progress = 1; web?.loadUrl(u) }
+        InBrowser.tab()?.let { it.mark = MarkUrl.key(u); it.markHost = "" }
     }
-    fun openMarks() { menu = false; shieldOpen = false; Bookmarks.openSheet { goMark(it) } }
+    fun openMarks() {
+        menu = false; shieldOpen = false
+        // 现在在哪个收藏里：停在主页、网页还留在底下也算；浏览器关了就没有
+        Bookmarks.openSheet({ InBrowser.tab()?.takeIf { InBrowser.url != null && InBrowser.card == card }?.let { MarkUrl.current(it.url, Bookmarks.list.map { m -> m.url }, it.mark, it.markHost) } }) { goMark(it) }
+    }
     fun tapMark(onPage: Boolean) {
         val u = InBrowser.tab()?.url.orEmpty()
         when {
@@ -486,7 +494,7 @@ fun InBrowserLayer(card: Boolean = false) {
                                 }
                                 override fun doUpdateVisitedHistory(view: WebView?, u: String?, reload: Boolean) {
                                     canBack = view?.canGoBack() == true; canFwd = view?.canGoForward() == true
-                                    Uri.parse(u.orEmpty()).host?.let { host = it.removePrefix("www."); mine()?.url = u.orEmpty() }
+                                    Uri.parse(u.orEmpty()).host?.let { host = it.removePrefix("www."); mine()?.let { tb -> tb.url = u.orEmpty(); if (tb.mark.isNotEmpty() && tb.markHost.isEmpty()) tb.markHost = MarkUrl.host(u.orEmpty()) } }
                                     ResFind.reset(u.orEmpty())
                                 }
                                 override fun shouldInterceptRequest(view: WebView?, req: WebResourceRequest?): WebResourceResponse? {

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,16 +51,20 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import sh.calvin.reorderable.ReorderableItem
@@ -74,6 +80,23 @@ internal object MarkUrl {
     }
     fun web(u: String) = u.startsWith("http://") || u.startsWith("https://")
     fun host(u: String) = u.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').lowercase().removePrefix("www.")
+
+    /** 手机版（m.）和电脑版算同一个网站。 */
+    private fun site(host: String) = host.removePrefix("m.")
+
+    /**
+     * 正在浏览的是哪一个收藏，回它的 key：这一页自己收藏过就是它；不然是进来的那个 [mark]（人还在这个网站里，[landed] 是它跳转后落地的网站）；
+     * 再不然，这个网站只收藏过一个就是那一个。
+     */
+    fun current(u: String, marks: List<String>, mark: String, landed: String): String? {
+        val h = site(host(u))
+        if (h.isEmpty()) return null
+        val k = key(u)
+        val keys = marks.map { key(it) }
+        if (k in keys) return k
+        if (mark in keys && (h == site(host(mark)) || h == site(landed))) return mark
+        return keys.filter { site(host(it)) == h }.singleOrNull()
+    }
 }
 
 data class Mark(val url: String, val title: String) {
@@ -181,10 +204,11 @@ object Bookmarks {
     }
 
     private var n = 0
-    fun openSheet(go: (String) -> Unit) {
+    /** [now]：正在浏览的那个收藏的 key，清单里标出来。 */
+    fun openSheet(now: () -> String?, go: (String) -> Unit) {
         note = null
         val k = ++n
-        AppSheet.openBare(maxW = 640.dp) { key(k) { MarkSheet(go) } }
+        AppSheet.openBare(maxW = 640.dp) { key(k) { MarkSheet(now, go) } }
     }
 }
 
@@ -248,13 +272,19 @@ internal fun MarkNote(show: Boolean, modifier: Modifier) {
     }
 }
 
-/** 收藏清单：点一行打开，点星取消，长按拖动排序。 */
+/** 收藏清单：点一行打开，点星取消，长按拖动排序。正在浏览的那一行铺淡杏底、图标描一圈、名字变色；点另一行时标记先落到它身上再收。 */
 @Composable
-private fun MarkSheet(go: (String) -> Unit) {
+private fun MarkSheet(now: () -> String?, go: (String) -> Unit) {
     // 整屏浏览器的返回键比弹层登记得晚，会抢先退网页：清单自己再登记一次
     BackHandler(enabled = AppSheet.shown) { AppSheet.close() }
     val haptic = LocalHapticFeedback.current
-    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var picked by remember { mutableStateOf<String?>(null) }
+    val cur = picked ?: now()
+    // 弹层升到一半标记才长出来；打开时直接停在它附近
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(220); lit = true }
+    val state = rememberLazyListState(remember { (Bookmarks.list.indexOfFirst { it.key == cur } - 2).coerceAtLeast(0) })
     val reorder = rememberReorderableLazyListState(state) { from, to ->
         Bookmarks.move(from.index, to.index)
         haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
@@ -269,23 +299,29 @@ private fun MarkSheet(go: (String) -> Unit) {
                     ReorderableItem(reorder, key = m.key) { dragging ->
                         val up by animateFloatAsState(if (dragging) 1f else 0f, tween(180, easing = Curves.standard), label = "markLift")
                         val name = m.title.ifBlank { m.host }
+                        val on = m.key == cur && (lit || picked != null)
+                        val c by animateFloatAsState(if (on) 1f else 0f, tween(if (on) 320 else 180, easing = if (on) Curves.decel else Curves.accel), label = "markNow")
                         Row(
                             Modifier.fillMaxWidth().height(64.dp).graphicsLayer { scaleX = 1f + .02f * up; scaleY = 1f + .02f * up }
                                 .background(K.card2.copy(alpha = up), RoundedCornerShape(16.dp))
                                 .longPressDraggableHandle(
                                     onDragStarted = { drag[0] = Long.MAX_VALUE; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
                                     onDragStopped = { drag[0] = System.currentTimeMillis(); Bookmarks.moved() },
-                                ),
+                                )
+                                .padding(vertical = 3.dp).background(Skin.accent.copy(alpha = .14f * c), RoundedCornerShape(16.dp)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PressSurface({
-                                if (drag[0] != Long.MAX_VALUE && System.currentTimeMillis() - drag[0] > 300) { AppSheet.close(); go(m.url) }
-                            }, Modifier.weight(1f).height(64.dp), shape = RoundedCornerShape(16.dp), fill = Color.Transparent, pressedFill = K.ink.copy(alpha = .05f), pressScale = 1f, label = "打开 $name") {
-                                Row(Modifier.fillMaxSize().padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    MarkIcon(m)
-                                    Spacer(Modifier.width(13.dp))
+                                if (picked == null && drag[0] != Long.MAX_VALUE && System.currentTimeMillis() - drag[0] > 300) {
+                                    picked = m.key
+                                    scope.launch { delay(140); AppSheet.close(); go(m.url) }
+                                }
+                            }, Modifier.weight(1f).fillMaxHeight().semantics { selected = m.key == cur }, shape = RoundedCornerShape(16.dp), fill = Color.Transparent, pressedFill = K.ink.copy(alpha = .05f), pressScale = 1f, label = "打开 $name") {
+                                Row(Modifier.fillMaxSize().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(48.dp).border(2.dp, Skin.accent.copy(alpha = c), RoundedCornerShape(17.dp)), contentAlignment = Alignment.Center) { MarkIcon(m) }
+                                    Spacer(Modifier.width(9.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Txt(name, K.ink, 15.sp, maxLines = 1)
+                                        Txt(name, lerp(K.ink, Skin.accent, c), 15.sp, maxLines = 1)
                                         if (m.title.isNotBlank()) Txt(m.host, K.sub, 12.5.sp, Modifier.padding(top = 2.dp), maxLines = 1)
                                     }
                                 }
