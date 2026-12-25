@@ -468,7 +468,7 @@ class NoteNudge(private val asked: Boolean, private val tool: String) {
     }
 
     private companion object {
-        val KEEPS = setOf(MemK.UPDATE, MemK.EDIT, MemK.PROFILE, Memory.REMEMBER, Memory.WRITE, Pacts.SET, WbTools.WRITE, ClockTools.ALARM, ClockTools.ADD, ClockTools.EDIT)
+        val KEEPS = setOf(MemK.UPDATE, MemK.EDIT, MemK.PROFILE, Memory.REMEMBER, Memory.WRITE, Pacts.SET, WbTools.WRITE, ClockTools.ALARM, ClockTools.TIMER, ClockTools.ADD, ClockTools.EDIT)
     }
 }
 

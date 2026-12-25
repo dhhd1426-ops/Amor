@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
         Pacts.init(this, prefs)
         PactRun.ready = true
         Pacts.catchUp(this)
+        // 闹钟和倒计时（Rings.kt）：要在朗读之后，她叫人的那句话要用
+        Rings.resync(this)
         Pacts.seedMorning(this)
         PactKeeper.sync(this)
         DuoHost.sync(this)

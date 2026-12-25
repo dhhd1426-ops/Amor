@@ -24,6 +24,10 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 闹钟和倒计时自己响（Rings.kt）：安卓 13 起装上就有准点权限；锁屏整屏弹出来；震动 -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -167,6 +171,39 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="助理按用户定下的约定到点主动发消息，需要常驻等待定时" />
         </service>
+
+        <!-- 闹钟和倒计时（Rings.kt、RingPage.kt）：到点、开机和改时间后重新定、响着时的服务、锁屏上那一页 -->
+        <receiver
+            android:name=".RingAlarm"
+            android:exported="false" />
+        <receiver
+            android:name=".RingBoot"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".RingLive"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="用户自己定的闹钟和倒计时到点响铃，要一直响到用户关掉" />
+        </service>
+        <activity
+            android:name=".RingPage"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.fuguang.lueying.ring"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Fuguang" />
 
         <!-- 双机互联：放兜里这台等对面连（DuoHost）、虚拟屏上的桌面（DuoDesk，只有 shell 打得开）、拿手上这台的画面（DuoView） -->
         <service

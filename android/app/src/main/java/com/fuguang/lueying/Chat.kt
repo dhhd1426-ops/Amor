@@ -544,7 +544,7 @@ class ChatState(val history: ConvStore) {
                             else if (n in BookTools.names) BookTools.run(n, a, { ref -> pendingWorks.add(ref); pendingWorkAt.add(partial.length) }) { d ->
                                 android.os.Handler(android.os.Looper.getMainLooper()).post { if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d) }
                             }
-                            else if (n in ClockTools.names) ClockTools.run(n, a, who.id) { l -> if (l !in pendingClips) pendingClips.add(l) }
+                            else if (n in ClockTools.names) ClockTools.run(n, a, who.id) { l -> RingData.parse(l)?.id?.let { x -> pendingClips.removeAll { q -> RingData.isRef(q) && RingData.parse(q)?.id == x } }; if (l !in pendingClips) pendingClips.add(l) }
                             else if (n == Materials.OPEN || n == Materials.LOOK) Materials.run(n, a, Attach.vision(p.id, model0))
                             else if (n == Skills.OPEN || n == Skills.FIND || n == Skills.LEARN) Skills.run(n, a)
                             else if (n == Pacts.SET || n == Pacts.DROP) Pacts.run(n, a, who) { ref -> pendingWorks.add(ref); pendingWorkAt.add(partial.length) }
@@ -1326,8 +1326,8 @@ private fun LiveTurn(chat: ChatState, store: AssistantStore, compact: Boolean, o
     SbxAskHost(compact)
     ReplyFlow(chat.partial.take(ceil(chat.shown).toInt()), works, workAt, chat.workDraft, chat.shown < chat.partial.length + 1, onWork, chat, store) { t, f -> Reply(t, compact, f) }
     NoteImageRow(imgs, onImage)
-    // 天气卡等她把话说完再跟上来，免得被一行行长出来的字往下顶
-    ClipCards(remember(clips) { clips.filterNot(Wx::isRef) })
+    // 天气卡、闹钟卡、计时卡等她把话说完再跟上来，免得被一行行长出来的字往下顶
+    ClipCards(remember(clips) { clips.filterNot { Wx.isRef(it) || RingData.isRef(it) } })
 }
 
 @Composable

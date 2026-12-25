@@ -48,7 +48,7 @@ object LocalTools {
         Group("works", "sparkle", "做作品", "在后台做网页、幻灯片、长篇排版，做好变成作品卡。"),
         Group("file", "doc", "发文件", "把内容写成 PDF、Word 发给你。"),
         Group("pic", "pic", "发图片", "把网上或你发来的图片发给你，可存到相册。"),
-        Group("clock", "clock", "闹钟和日历", "定闹钟，查、加、改、删日程。"),
+        Group("clock", "clock", "闹钟和日历", "定闹钟、倒计时，查、加、改、删日程。"),
         Group("pact", "pact", "约定", "按约定的时间主动来找你，比如早报。"),
         Group("material", "book", "素材", "翻看你存下的素材。"),
         Group("worldbook", "book", "写世界书", "把人物、场景这些设定直接写进世界书，写完勾到这个对话。"),

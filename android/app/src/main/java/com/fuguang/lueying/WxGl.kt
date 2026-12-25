@@ -47,6 +47,9 @@ internal class WxLive(val info: WxInfo) {
     }
 }
 
+/** 生活卡片（LifeCard.kt）那片湖：几点的光、水面在多高、船划到哪（-1 没有船）、关着的闹钟压暗多少。 */
+internal class LifeLive { @Volatile var hour = 7f; @Volatile var hz = .32f; @Volatile var boat = -1f; @Volatile var dim = 0f }
+
 /** 一块屏幕面自己的几张中间图（大小跟着面走）。 */
 internal class WxTargets { var sceneT = 0; var sceneF = 0; var cutT = 0; var cutF = 0; var w = 0; var h = 0; var cutW = 0; var cutH = 0 }
 
@@ -166,9 +169,10 @@ internal class WxGl(private val text: (String) -> String, private val pix: (Stri
         }
         return c
     }
-    /** 离现在远的湖景先放掉：一张连同缩小的几级有 5 MB。 */
+    /** 几百帧没用到的湖景先放掉：一张连同缩小的几级有 5 MB。按「多久没用」放，不按离现在多远：天气卡在中午、闹钟卡在清晨，两张一起露着时不能互相挤掉。 */
+    private val lakeAge = LongArray(12); private var beat = 0L
     private fun lake(n: Int): Int {
-        for (i in 0 until 12) if (min(abs(i - n), 12 - abs(i - n)) > 2) tex.remove("L$i.jpg")?.let { drop(it, 0) }
+        lakeAge[n] = beat; for (i in 0 until 12) if (beat - lakeAge[i] > 240) tex.remove("L$i.jpg")?.let { drop(it, 0) }
         return tex("L$n.jpg")
     }
 
@@ -297,7 +301,7 @@ internal class WxGl(private val text: (String) -> String, private val pix: (Stri
 
     /** 画一帧到现在这块面上。w、h 是像素；t 秒。 */
     fun draw(live: WxLive, o: WxTargets, t: Float, w: Int, h: Int, out: Int = 0, still: Boolean = false, q: Float = 1f) {
-        val x = live.info; val v = live.x; val l = Wx.blend(x, v); val hr = Wx.hour(x, v)
+        beat++; val x = live.info; val v = live.x; val l = Wx.blend(x, v); val hr = Wx.hour(x, v)
         live.storm(t, l.th, still)
         G.glDisable(G.GL_BLEND)
         // 天每三帧算一次就够；换了卡、正在拖、打闪时当帧就算
@@ -310,6 +314,17 @@ internal class WxGl(private val text: (String) -> String, private val pix: (Stri
         G.glUniform1i(gs.u("K"), 0); G.glUniform1i(gs.u("N"), 1); G.glUniform1i(gs.u("DR"), 2); G.glUniform1i(gs.u("FG"), 3)
         G.glUniform2f(gs.u("R"), w.toFloat(), h.toFloat()); f1(gs, "T", t % 600); f1(gs, "rain", l.r); f1(gs, "ice", min(1f, l.sn)); f1(gs, "sv", if (dayP) disc * (1 - min(1f, l.sn)) else 0f); f1(gs, "low", low); f1(gs, "star", starP)
         G.glUniform2f(gs.u("sun"), sunX, sunY); f3(gs, "rc", Wx.mix(c3(.48f, .55f, .70f), c3(.92f, .96f, 1f), min(1f, l.l + live.flash)))
+        full()
+    }
+
+    private var lf: Prog? = null
+    /** 生活卡片：只有湖、天光、星星、薄雾，一遍直接上屏。 */
+    fun life(v: LifeLive, t: Float, w: Int, h: Int, out: Int = 0) {
+        beat++; val p = lf ?: Prog(link(VS, text("life.glsl"), "p")).also { lf = it }; val hr = v.hour; val (a, b, k) = Life.plates(hr); val pa = lake(a); val pb = lake(b); val mk = tex("LM.png")
+        G.glDisable(G.GL_BLEND); G.glBindFramebuffer(G.GL_FRAMEBUFFER, out); G.glViewport(0, 0, w, h); G.glUseProgram(p.id)
+        listOf("A" to pa, "B" to pb, "MK" to mk, "N" to noise, "O" to blank).forEachIndexed { i, (n, tx) -> bind(i, tx); G.glUniform1i(p.u(n), i) }
+        G.glUniform2f(p.u("R"), w.toFloat(), h.toFloat()); f1(p, "T", t % 600); f1(p, "k", k); f1(p, "hz", v.hz); f1(p, "star", Life.star(hr)); f1(p, "nite", Life.night(hr)); f1(p, "dim", v.dim); f1(p, "boat", v.boat)
+        f1(p, "road", 0f); f1(p, "s", 0f); f1(p, "car", 0f); f1(p, "jx", 0f); G.glUniform3f(p.u("tint"), 1f, 1f, 1f); G.glUniform4f(p.u("at"), -1f, -1f, -1f, -1f); G.glUniform4f(p.u("hot"), 2f, -1f, 0f, 0f)
         full()
     }
 

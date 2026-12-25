@@ -18,7 +18,7 @@ import kotlin.math.max
  * 一块面都没有了再等 12 秒就整个收掉，显存全还回去；再有卡露出来重新起。
  */
 internal object WxStage {
-    class Face(val live: WxLive, val st: SurfaceTexture, @Volatile var w: Int, @Volatile var h: Int, val onFirst: () -> Unit) {
+    class Face(val live: WxLive?, val st: SurfaceTexture, @Volatile var w: Int, @Volatile var h: Int, val life: LifeLive? = null, val onFirst: () -> Unit) {
         @Volatile var playing = true
         @Volatile var dirty = true
         internal var surf: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -31,6 +31,9 @@ internal object WxStage {
     private var app: Context? = null
     /** App 在后台时停。 */
     @Volatile var paused = false
+        set(v) { field = v; synchronized(lock) { lock.notifyAll() } }
+    /** 闹钟响着的那一页（RingPage）开着：主界面虽然停了也接着画。 */
+    @Volatile var page = false
         set(v) { field = v; synchronized(lock) { lock.notifyAll() } }
     /** 系统里关了动画：只画一张不动的。 */
     @Volatile var still = false
@@ -60,6 +63,7 @@ internal object WxStage {
     }
     /** 关了动画时画面是静的：拖动换了钟点要叫它再画一张。 */
     fun touch(l: WxLive) { if (still) synchronized(lock) { faces.forEach { if (it.live === l) it.dirty = true }; lock.notifyAll() } }
+    fun touch(l: LifeLive) { if (still) synchronized(lock) { faces.forEach { if (it.life === l) it.dirty = true }; lock.notifyAll() } }
     fun wake() { synchronized(lock) { lock.notifyAll() } }
 
     private fun pix(ctx: Context, n: String, pre: Boolean): WxPix {
@@ -91,7 +95,7 @@ internal object WxStage {
                     // 要走的先放手
                     faces.filter { it.dead }.forEach { f -> EGL14.eglMakeCurrent(dpy, base, base, egl); gl?.free(f.made); if (f.surf != EGL14.EGL_NO_SURFACE) { EGL14.eglDestroySurface(dpy, f.surf); f.surf = EGL14.EGL_NO_SURFACE }; f.gone = true; if (f.orphan) f.st.release(); faces.remove(f) }
                     lock.notifyAll()
-                    now = if (paused) emptyList() else faces.filter { it.w > 1 && it.h > 1 && if (still) it.dirty else (it.playing || it.dirty) }
+                    now = if (paused && !page) emptyList() else faces.filter { it.w > 1 && it.h > 1 && if (still) it.dirty else (it.playing || it.dirty) }
                     if (now.isEmpty()) {
                         if (faces.isEmpty()) { if (idle == 0L) idle = System.currentTimeMillis() else if (System.currentTimeMillis() - idle > 12_000) { thread = null; return } } else idle = 0L
                         last = 0L; lock.wait(if (faces.isEmpty()) 2_000L else 200L)
@@ -107,7 +111,7 @@ internal object WxStage {
                     if (f.surf == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(dpy, f.surf, f.surf, egl)) { synchronized(lock) { f.dead = true }; continue }
                     EGL14.eglSwapInterval(dpy, 0)
                     if (gl == null) { gl = WxGl({ n -> ctx.assets.open("wx/$n").bufferedReader().use { it.readText() } }, { n, p -> pix(ctx, n, p) }).also { it.init() }; info = "显卡：${GLES30.glGetString(GLES30.GL_RENDERER)} · ${GLES30.glGetString(GLES30.GL_VERSION)}" }
-                    f.dirty = false; gl.draw(f.live, f.made, t, f.w, f.h, still = still, q = q); rains.add(f.live)
+                    f.dirty = false; if (f.life != null) gl.life(f.life, t, f.w, f.h) else f.live?.let { gl.draw(it, f.made, t, f.w, f.h, still = still, q = q); rains.add(it) }
                     if (!EGL14.eglSwapBuffers(dpy, f.surf)) { if (++f.bad > 40) synchronized(lock) { f.dead = true }; continue }
                     f.bad = 0
                     if (f.first) { f.first = false; error = ""; f.onFirst() }
@@ -121,7 +125,7 @@ internal object WxStage {
             error = (e.message ?: e.javaClass.simpleName).take(600)
         } finally {
             synchronized(lock) {
-                faces.forEach { f -> if (f.surf != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(dpy, f.surf) }; f.surf = EGL14.EGL_NO_SURFACE; f.gone = true; f.live.rain = null }
+                faces.forEach { f -> if (f.surf != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(dpy, f.surf) }; f.surf = EGL14.EGL_NO_SURFACE; f.gone = true; f.live?.rain = null }
                 faces.clear(); rains.forEach { it.rain = null }; if (thread === Thread.currentThread()) thread = null; lock.notifyAll()
             }
             runCatching { if (dpy != EGL14.EGL_NO_DISPLAY) { EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT); if (egl != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, egl); EGL14.eglReleaseThread() } }

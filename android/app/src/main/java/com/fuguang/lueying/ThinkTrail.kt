@@ -176,7 +176,7 @@ object Trail {
         Works.MAKE, Works.EDIT -> shapes; Works.READ, SentFiles.TOOL -> page; Pacts.SET, Pacts.DROP -> alarmIcon; WbTools.WRITE -> KI.worldBook; Steps.TOOL -> todo
         in Novel.names -> page
         in BookTools.names -> KI.book
-        ClockTools.ALARM, ClockTools.NEXT, ClockTools.OFF -> alarmIcon
+        ClockTools.ALARM, ClockTools.TIMER, ClockTools.NEXT, ClockTools.OFF -> alarmIcon
         in ClockTools.names -> calIcon
         in WebHand.names -> globe
         in PhoneTools.names -> KI.hand

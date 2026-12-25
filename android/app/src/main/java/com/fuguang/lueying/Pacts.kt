@@ -190,7 +190,7 @@ object Pacts {
         ToolSpec(
             SET,
             "和对方定一条约定：到点手机会把你叫醒，你主动去找他。他说「每天早上 8 点给我发早报」「晚上 11 点半提醒我睡觉」「三天没找你你就来问问我」这类话时用它记下。" +
-                "改已有的约定就带上它的 id 再调一次（整条覆盖）。只记他说了的，不要自己提议一堆约定。要她到点来说话、提醒的用它；要手机响铃的才用 set_alarm。",
+                "改已有的约定就带上它的 id 再调一次（整条覆盖）。只记他说了的，不要自己提议一堆约定。要她到点来说话、提醒的用它；要手机响铃的用 set_alarm；「倒计时几分钟」「几分钟后提醒我」用 set_timer。",
             JSONObject().put("type", "object").put(
                 "properties",
                 JSONObject()
@@ -199,7 +199,7 @@ object Pacts {
                     .put("what", JSONObject().put("type", "string").put("description", "到点你要做什么，写给到时候的自己看，具体：要说哪些内容、什么语气、要不要查天气或日程"))
                     .put("time", JSONObject().put("type", "string").put("description", "几点，24 小时制 HH:mm，比如 08:00、23:30"))
                     .put("days", JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")).put("description", "每周哪几天，1 = 周一 … 7 = 周日；不填就是每天"))
-                    .put("date", JSONObject().put("type", "string").put("description", "只提醒一次的（几分钟后、明天下午三点）一定填哪天，YYYY-MM-DD，按现在的时间算；不填就是每天"))
+                    .put("date", JSONObject().put("type", "string").put("description", "只提醒一次的（明天下午三点）一定填哪天，YYYY-MM-DD，按现在的时间算；不填就是每天"))
                     .put("line", JSONObject().put("type", "string").put("description", "挂在他通知栏里的一句话，等到点前一直显示：用你平时叫他的昵称开头，你自己的口吻和性格，带上什么时候、做什么，一两句，有感情、自然，不肉麻、不说「约定」"))
                     .put("idle_days", JSONObject().put("type", "integer").put("description", "「多久没聊就来找他」的天数；填了就不看 time / days")),
             ).put("required", JSONArray(listOf("title", "what"))),

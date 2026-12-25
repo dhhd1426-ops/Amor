@@ -74,6 +74,8 @@ fun ClipCards(links: List<String>) {
         links.forEach { l ->
             // 闹钟卡、日程卡（ClockCards.kt）也挂在这里
             if (isClockCard(l)) { ClockCard(l); return@forEach }
+            // 闹钟卡、计时卡（LifeCard.kt）
+            if (RingData.isRef(l)) { androidx.compose.runtime.key(l) { LifeChatCard(l) }; return@forEach }
             // 天气卡（WxCard.kt）
             if (Wx.isRef(l)) { androidx.compose.runtime.key(l) { WxChatCard(l) }; return@forEach }
             VideoStore.clip(l)?.let { ClipCard(it) }
