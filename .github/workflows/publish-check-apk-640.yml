@@ -1,0 +1,31 @@
+name: Publish check APK 640
+
+on:
+  push:
+    branches: [release/check-apk-640]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17810394936/zip" > artifact.zip
+          echo "12c120999422c5a39245b6eb5969908a9df751a600fb96436fd4d0814cd467d2  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-640.apk > amor-640.apk
+          test -s amor-640.apk
+          unzip -tq amor-640.apk
+          gh release delete app-build-640 --yes || true
+          gh release create app-build-640 amor-640.apk \
+            --target 26b82a210f6977f2d671371ee8e6edcc7c7ea783 --prerelease \
+            --title "Amor 第 640 版" \
+            --notes "沿用 check 分支通过编译的 APK。闹钟卡、计时卡：Amor 自己响，锁屏弹出来，点开能改。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51691422418"
