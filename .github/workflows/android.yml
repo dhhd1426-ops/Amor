@@ -34,14 +34,14 @@ jobs:
           # 聊天页问候字体：Cormorant Garamond（OFL 开源可商用），取 Light 300 斜体生成静态字体
           set -e
           pip install --quiet fonttools
-          curl -fsSL -o cg.ttf "https://github.com/google/fonts/raw/main/ofl/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o cg.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
           mkdir -p android/app/src/main/res/font
           fonttools varLib.instancer cg.ttf wght=300 -o android/app/src/main/res/font/cormorant_light_italic.ttf
           # 深度思考 max 字样：Bodoni Moda 斜体 600（OFL），光学尺寸取 28
-          curl -fsSL -o bm.ttf "https://github.com/google/fonts/raw/main/ofl/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o bm.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
           fonttools varLib.instancer bm.ttf wght=600 opsz=28 -o android/app/src/main/res/font/bodoni_moda_semibold_italic.ttf
           # 全局界面字体（照 Claude App 的无衬线）：DM Sans（OFL），取 400 / 500 / 600 三个静态字重；中文缺字自动落到系统黑体
-          curl -fsSL -o dm.ttf "https://github.com/google/fonts/raw/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o dm.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
           for w in 400:regular 500:medium 600:semibold; do
             fonttools varLib.instancer dm.ttf wght=${w%%:*} opsz=14 -o android/app/src/main/res/font/dm_sans_${w##*:}.ttf
           done
