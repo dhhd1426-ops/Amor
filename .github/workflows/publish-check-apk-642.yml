@@ -1,0 +1,31 @@
+name: Publish check APK 642
+
+on:
+  push:
+    branches: [release/check-apk-642]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17845228343/zip" > artifact.zip
+          echo "7869811fe6d668463a27cd6f33edc5ec5c081ab70a3e4eb8659797da3d9e40b7  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-642.apk > amor-642.apk
+          test -s amor-642.apk
+          unzip -tq amor-642.apk
+          gh release delete app-build-642 --yes || true
+          gh release create app-build-642 amor-642.apk \
+            --target ef9ed5609deb7e2737ebd43d6c86b2cf51d637b9 --prerelease \
+            --title "Amor 第 642 版" \
+            --notes "沿用 check 分支通过编译的 APK。浏览器收藏清单标出正在浏览的网站。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51777848436"
