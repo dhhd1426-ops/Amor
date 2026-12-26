@@ -272,7 +272,7 @@ class DuoHost : Service() {
             if (!gotVd.await(20, TimeUnit.SECONDS) || vd < 0) throw IOException(lastErr.ifEmpty { "虚拟屏没开起来" })
             Duo.note(if (group > 0) "虚拟屏有自己的电源（第 $group 组）" else "虚拟屏和主屏共用电源（第 $group 组），主屏得一直醒着")
             home()
-            Duo.live = true
+            Duo.live = true; DuoPower.reset(); DuoPower.mark(this@DuoHost)
             DuoDiag.session = { listOf(
                 DuoDiag.Row("连接", if (cmd != null) "连着，已用 ${(System.currentTimeMillis() - began) / 60_000} 分钟" else "对面不在，这边挂着", cmd != null),
                 DuoDiag.Row("虚拟屏", (if (group > 0) "自己的电源" else "和主屏共用电源") + "，现在${name(dm.getDisplay(vd)?.state)}，黑过 $blacks 次", blacks == 0)) }
@@ -306,6 +306,7 @@ class DuoHost : Service() {
             private var skip = true
             private var on = true
             private var asked = 0L
+            private var still = 0   // 声音连着多少包是空的
 
             init { thread(name = if (video) "duo-v" else "duo-a") { Duo.rush(); runCatching { read() } } }
 
@@ -323,6 +324,8 @@ class DuoHost : Service() {
                     synchronized(this) {
                         if (flags and 0x40 != 0) { csd = b; out?.put(b); return@synchronized }
                         val o = out?.takeIf { on } ?: return@synchronized
+                        // 好几秒没声了就不发，两台都省电；一有声接着发。先多发一会儿，让对面有数停下播放器
+                        if (!video) { still = if ((12 until b.size).any { b[it].toInt() != 0 }) 0 else still + 1; if (still > 300) return@synchronized }
                         if (skip && flags and 0x20 == 0) return@synchronized
                         skip = false
                         // 网跟不上：攒着的全扔，从新的完整帧接着来，不让画面越拖越晚
@@ -425,7 +428,8 @@ class DuoHost : Service() {
                     "hide" -> relays["v"]?.show(false)
                     "show" -> relays["v"]?.show(true)
                     "end" -> { close("对面断开"); return }
-                    else -> if (s.startsWith("note ")) Duo.note(s.drop(5).take(120))   // 对面量的流畅度，记在这边方便看
+                    else -> if (s.startsWith("bat ")) s.drop(4).toIntOrNull()?.let { n -> thread(name = "duo-power") { runCatching { DuoPower.balance(this@DuoHost, n) { cmd === c } } } }
+                        else if (s.startsWith("note ")) Duo.note(s.drop(5).take(120))   // 对面量的流畅度，记在这边方便看
                 }
             }
             runCatching { c.close() }

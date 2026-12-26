@@ -74,7 +74,7 @@ class DuoStay : Service() {
     }
 
     private fun begin() {
-        me = this; Duo.keep(true); ever = Duo.get("sid").isNotEmpty()
+        me = this; Duo.keep(true); DuoPower.mark(this); ever = Duo.get("sid").isNotEmpty()
         cpu = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "amor:duo-stay").apply { setReferenceCounted(false) }
         @Suppress("DEPRECATION")
         wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "amor:duo-stay").apply { setReferenceCounted(false); acquire() }
@@ -245,10 +245,12 @@ class DuoStay : Service() {
             thread(name = "duo-audio") { runCatching { audio(DataInputStream(a.getInputStream().buffered(32 * 1024))) } }
             // 每 3 秒问一声，对面没了好早点知道
             run("say") {
-                val o = c.getOutputStream(); var last = 0L
+                val o = c.getOutputStream(); var last = 0L; var bat = System.currentTimeMillis() - 55_000   // 连上五秒后报第一次电量
                 while (!closed) {
                     val s = words.poll(1, TimeUnit.SECONDS)
                     val now = System.currentTimeMillis()
+                    // 一分钟报一次电量，三星拿它决定谁给谁供电
+                    if (wired && now - bat > 60_000) { bat = now; o.write("bat ${DuoPower.level(this@DuoStay)}\n".toByteArray()); o.flush() }
                     if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 3000) { last = now; o.write("ping\n".toByteArray()); o.flush(); rung = System.nanoTime() }
                 }
             }

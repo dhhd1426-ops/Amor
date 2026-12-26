@@ -82,22 +82,23 @@ class DuoView : Activity() {
         measure()
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // 系统常把应用压在 60 赫兹，这一页要跑屏幕最快的那档
+        // 系统常把应用压在 60 赫兹，画面动着的时候要跑屏幕最快的那档（见 stir）
         @Suppress("DEPRECATION") windowManager.defaultDisplay.let { d ->
             val m = d.mode; val top = d.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.maxByOrNull { it.refreshRate }
-            if (top != null) window.attributes = window.attributes.apply { preferredDisplayModeId = top.modeId }
+            fast = top?.modeId ?: 0
         }
         root = FrameLayout(this).apply { setBackgroundColor(GROUND) }
         view = TextureView(this).apply {
             setOnTouchListener { v, e ->
                 // 手指的位置来了就发，不等下一次屏幕刷新
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(e)
+                stir(true)
                 touch(e); true
             }
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t); if (on) DuoStay.show(surface) }
                 override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
+                override fun onSurfaceTextureUpdated(t: SurfaceTexture) = stir(false)
                 override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { DuoStay.show(null); surface?.release(); surface = null; return true }
             }
         }
@@ -143,7 +144,7 @@ class DuoView : Activity() {
     private var opened = false
     override fun onStart() {
         super.onStart()
-        on = true; DuoStay.face = this
+        on = true; DuoStay.face = this; stir(true)
         // 后台时被系统关掉过就接着连；是点了断开的，这一页也就完了
         if (DuoStay.me == null && opened) { if (!Duo.hold) { finish(); return }; DuoStay.go(this) }
         opened = true
@@ -240,6 +241,32 @@ class DuoView : Activity() {
     }
 
     // ---- 操作 ----
+
+    // 省电：动着才跑最快的刷新率，停两秒半就交还给系统；两分钟没人碰、画面也没怎么动，屏幕照系统的时间自己熄
+    private var fast = 0
+    private var last = 0L      // 上一帧或上一次碰
+    private var used = 0L      // 上一次真的在用：碰过，或者画面连着动
+    private var frames = 0
+    private var quick = false
+    private val calm = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (quick) {
+                if (now - last < 2500) { root.postDelayed(this, 2500 - (now - last)); return }
+                quick = false; rate(0)
+            }
+            if (now - used < 120_000) root.postDelayed(this, 120_000 - (now - used)) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+    private fun rate(id: Int) { if (window.attributes.preferredDisplayModeId != id) window.attributes = window.attributes.apply { preferredDisplayModeId = id } }
+
+    /** 有新画面，或者手指在动（[hand]）。桌面时钟一分钟跳一下，那种不算在用。 */
+    private fun stir(hand: Boolean) {
+        last = android.os.SystemClock.uptimeMillis()
+        if (!quick) { quick = true; frames = 0; rate(fast); root.removeCallbacks(calm); root.postDelayed(calm, 2500) }
+        if (!hand && ++frames < 90) return
+        used = last; window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
 
     private fun touch(e: MotionEvent) {
         val vw = DuoStay.vw; val vh = DuoStay.vh; val l = DuoStay.me ?: return
@@ -486,7 +513,7 @@ internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray) {
         setInteger(MediaFormat.KEY_PRIORITY, 0)
         if (Build.VERSION.SDK_INT >= 30 && lv > 0) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
         if (lv == 2) {
-            setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            setInteger(MediaFormat.KEY_OPERATING_RATE, 120)   // 够 120 帧就行，跑满频太费电
             setInteger("vendor.qti-ext-dec-picture-order.enable", 1); setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
         }
     }

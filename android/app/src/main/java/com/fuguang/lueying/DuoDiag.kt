@@ -2,13 +2,10 @@ package com.fuguang.lueying
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -55,10 +52,8 @@ internal object DuoDiag {
         val free = pm.isIgnoringBatteryOptimizations(ctx.packageName)
         out += Row("后台耗电", if (free) "不受限制" else "受限制，可能被系统关掉", free)
         if (pm.isPowerSaveMode) out += Row("省电模式", "开着，会变卡", false)
-        add("电量") {
-            val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))!!
-            "${b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)}%，${b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10} 度" + if (b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0) "，在充电" else ""
-        }
+        add("电量") { DuoPower.line(ctx) }
+        if (host) add("供电") { DuoPower.way }
         add("网络") {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
             val c = cm.getNetworkCapabilities(cm.activeNetwork)
