@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api "repos/$GH_REPO/actions/artifacts/17889846443/zip" > artifact.zip
+          gh api "repos/$GH_REPO/actions/artifacts/17894920452/zip" > artifact.zip
           echo "1e75c25b995fbf53dcb08f609b24a468d1a20f51c0e8b99b26efeb94eb8b3965  artifact.zip" | sha256sum -c
           unzip -p artifact.zip amor-644.apk > amor-644.apk
           test -s amor-644.apk
