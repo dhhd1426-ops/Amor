@@ -1,0 +1,37 @@
+name: Publish check APK 645
+
+on:
+  push:
+    branches: [release/check-apk-645]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17889846453/zip" > artifact.zip
+          echo "ab3d8e3a21fe99669c3feb1bde990ea289eac0306bcbca2565b8302c86521878  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-645.apk > amor-645.apk
+          test -s amor-645.apk
+          unzip -tq amor-645.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-645.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-645.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          gh release create app-build-645 amor-645.apk \
+            --target 7afb341b351b7a31ee511cf4ff2419a8c027546d --prerelease \
+            --title "Amor 第 645 版" \
+            --notes "沿用 check 分支通过编译的 APK。双机互联：操控页嵌在页面里，两边常驻不断，加数据线连接。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51938122540"
