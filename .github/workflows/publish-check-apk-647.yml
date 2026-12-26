@@ -1,0 +1,37 @@
+name: Publish check APK 647
+
+on:
+  push:
+    branches: [release/check-apk-647]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17917314745/zip" > artifact.zip
+          echo "b6f1455a7d4de8a0c76a49a06b2b96312892a00b3b743dd552d76b409d026113  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-647.apk > amor-647.apk
+          test -s amor-647.apk
+          unzip -tq amor-647.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-647.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-647.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          gh release create app-build-647 amor-647.apk \
+            --target b8b312c9288a7683b74e08e4d9371625e1d4e3d8 --prerelease \
+            --title "Amor 第 647 版" \
+            --notes "沿用 check 分支通过编译的 APK。双机互联加总开关、诊断、传图；修插线突然卡住，操控更跟手，最近任务上滑关应用，小米省电，无线更容易连上。渐变主题的背景变成流动的沙，在「我的 > 主题 > 渐变」里打开。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51963752647"
