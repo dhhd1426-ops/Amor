@@ -49,6 +49,7 @@ internal object DuoUsb {
 
     private const val ASK = "com.fuguang.lueying.DUO_USB"
     private const val STATE = "android.hardware.usb.action.USB_STATE"
+    private const val REFUSED = "另一台没点「允许」"
     private const val SAMSUNG = 0x04e8
     private const val XIAOMI = 0x2717
 
@@ -58,7 +59,10 @@ internal object DuoUsb {
     private var asked = ""
     private var adb: AdbConnection? = null
     private var bridge: ServerSocket? = null
-    private val work = Executors.newSingleThreadExecutor { Thread(it, "duo-usb") }
+    private var name = ""   // 正用着的那个设备
+    private var miss = 0    // 接连几次没连上
+    @Volatile private var poke = false
+    private val work = Executors.newSingleThreadScheduledExecutor { Thread(it, "duo-usb") }
     private val um by lazy { app.getSystemService(Context.USB_SERVICE) as UsbManager }
 
     /** 从这会儿起盯着线。多次调没关系。 */
@@ -69,7 +73,12 @@ internal object DuoUsb {
             val r = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
                     if (i.action == STATE) turned = i.getBooleanExtra("connected", false) && !i.getBooleanExtra("host_connected", false)
-                    if (i.action == UsbManager.ACTION_USB_DEVICE_DETACHED) { asked = ""; if (find()?.first?.deviceName == null) work.execute { drop() } }
+                    if (i.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                        // 抖一下时新设备可能已经插上了，所以认名字，不看现在有没有设备
+                        @Suppress("DEPRECATION") val gone = i.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.deviceName
+                        asked = ""
+                        work.execute { miss = 0; if (gone == null || gone == name) drop("线拔了，或者松了一下") }
+                    }
                     look()
                 }
             }
@@ -109,17 +118,38 @@ internal object DuoUsb {
             } else note = "没允许用这根线，拔下来再插一次"
             return
         }
-        work.execute { if (port == 0) try { join(hit.first, hit.second) } catch (e: Exception) { drop(); Duo.note("数据线：" + DuoHost.why(e)); note = "数据线没连上：" + DuoHost.why(e) + "。拔下来再插一次" } }
+        work.execute {
+            if (port == 0) try { join(hit.first, hit.second); miss = 0 } catch (e: Exception) {
+                drop(""); miss += 1
+                Duo.note("数据线没连上（第 $miss 次）：" + DuoHost.raw(e))
+                val no = e.message == REFUSED
+                note = "数据线没连上：" + DuoHost.why(e) + if (no) "。拔下来再插一次" else ""
+                // 没点允许的不反复弹；别的原因线还插着就接着试
+                if (!no) again(minOf(30L, 2L + miss * 3))
+            }
+        }
+    }
+
+    private fun again(sec: Long) { work.schedule({ if (port == 0) look() }, sec, TimeUnit.SECONDS) }
+
+    /** 操控断了：马上问一声线那头还在不在，不在就整个重接。 */
+    fun check() { poke = true }
+
+    private fun answers(c: AdbConnection): Boolean {
+        val ok = java.util.concurrent.atomic.AtomicBoolean()
+        thread(name = "duo-usb-ask") { runCatching { if (shell(c, "echo ok", 4) == "ok") ok.set(true) } }.join(6000)
+        return ok.get()
     }
 
     private fun join(d: UsbDevice, i: UsbInterface) {
         note = "正在用数据线连接"
-        val link = UsbSocket(um.openDevice(d) ?: throw IOException("打不开"), i)
+        name = d.deviceName
+        val link = UsbSocket(um.openDevice(d) ?: throw IOException("打不开"), i, if (miss > 0) d.getConfiguration(0) else null)
         val c = try { AdbConnection.over(link, Duo.identity.key, Duo.identity.cert, "Amor@" + Duo.myName.filter { it.code in 33..126 }, 28) } catch (e: Exception) { link.close(); throw e }
         adb = c
         val slow = thread(name = "duo-usb-wait") { try { Thread.sleep(1500); note = "去另一台上点「允许」，勾上「一律允许」" } catch (e: InterruptedException) { } }
         val ok = try { c.connect(90, TimeUnit.SECONDS, false) } finally { slow.interrupt() }
-        if (!ok) throw IOException("另一台没点「允许」")
+        if (!ok) throw IOException(REFUSED)
         note = "正在用数据线连接"
         val me = Base64.encodeToString(Duo.myName.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         var r = ask(c, me)
@@ -139,8 +169,20 @@ internal object DuoUsb {
         port = s.localPort; note = ""
         if (fresh) Duo.fresh = true
         DuoStay.moved()
-        // 线断了 adb 连接自己会结束
-        thread(name = "duo-usb-watch") { while (adb === c && c.isConnectionEstablished) Thread.sleep(500); if (adb === c) work.execute { drop() } }
+        // 线断了 adb 连接自己会结束；线还在、那头却不吭声的，只有问了才知道
+        thread(name = "duo-usb-watch") {
+            var t = 0; var bad = 0; var why = "线那头关了"
+            while (adb === c && c.isConnectionEstablished) {
+                Thread.sleep(500)
+                if (!poke && ++t < 30) continue
+                val now = poke; poke = false; t = 0
+                if (answers(c)) { bad = 0; continue }
+                if (++bad >= if (now) 1 else 2) { why = "线还插着，那头没有回应"; break }
+                t = 20
+            }
+            if (adb === c) work.execute { if (adb === c) { if (why != "线那头关了") miss = 1; drop(why); again(2) } }
+        }
+        Duo.note("数据线接通了")
     }
 
     private fun ask(c: AdbConnection, me: String): JSONObject? {
@@ -169,11 +211,34 @@ internal object DuoUsb {
         runCatching { s?.close() }; runCatching { a.close() }
     }
 
-    private fun drop() {
-        port = 0
+    /** 等一会儿再接：放手要一秒多。 */
+    private fun drop(why: String) {
+        if (port != 0 && why.isNotEmpty()) { Duo.note("数据线断了：$why"); last = why }
+        port = 0; name = ""
         runCatching { bridge?.close() }; bridge = null
         val c = adb; adb = null
         runCatching { c?.close() }
+    }
+
+    private var last = ""
+
+    /** 诊断用：现在什么样，算不算正常。 */
+    fun state(ctx: Context, host: Boolean): Pair<String, Boolean?> {
+        val m = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
+        val i = ctx.registerReceiver(null, IntentFilter(STATE))
+        val far = i?.getBooleanExtra("connected", false) == true
+        if (host) return when {
+            hostNote(ctx).isNotEmpty() -> "插着，方向反了" to false
+            far -> "插着" + (if (i?.getBooleanExtra("adb", false) == true) "，调试通着" else "，调试没通") to (i?.getBooleanExtra("adb", false) == true)
+            else -> "没插" to null
+        }
+        val was = if (last.isEmpty()) "" else "。上次断开：$last"
+        return when {
+            port != 0 -> "插着，通着$was" to true
+            m.deviceList.values.any { it.vendorId == SAMSUNG } -> "插着，没通" + (if (note.isEmpty()) "" else "：$note") + was to false
+            far && turned -> "插着，方向反了$was" to false
+            else -> "没插$was" to null
+        }
     }
 
     /** 兜里那台用：它要是成了主控，对面就连不过来，告诉他怎么切。 */
@@ -184,7 +249,7 @@ internal object DuoUsb {
 }
 
 /** 把 USB 上的 adb 口子当成一个 Socket 用：一次 write 是一整包，头 24 字节和内容要分两次传。 */
-private class UsbSocket(private val c: UsbDeviceConnection, private val face: UsbInterface) : Socket() {
+private class UsbSocket(private val c: UsbDeviceConnection, private val face: UsbInterface, again: android.hardware.usb.UsbConfiguration?) : Socket() {
     private val inp: UsbEndpoint
     private val outp: UsbEndpoint
     private val req = UsbRequest()
@@ -193,6 +258,8 @@ private class UsbSocket(private val c: UsbDeviceConnection, private val face: Us
     init {
         val e = (0 until face.endpointCount).map { face.getEndpoint(it) }.filter { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
         inp = e.first { it.direction == UsbConstants.USB_DIR_IN }; outp = e.first { it.direction == UsbConstants.USB_DIR_OUT }
+        // 上次没接通或者半路不吭声了：让那头的 USB 重新来过，丢掉上次剩下的半截话
+        if (again != null) c.setConfiguration(again)
         if (!c.claimInterface(face, true)) { c.close(); throw IOException("这根线正被别的占着") }
         req.initialize(c, inp)
     }
@@ -250,7 +317,8 @@ private class UsbSocket(private val c: UsbDeviceConnection, private val face: Us
             while (o < end) {
                 if (shut) throw IOException("线断了")
                 val n = c.bulkTransfer(outp, b, o, minOf(CHUNK, end - o), 5000)
-                if (n <= 0) throw IOException("线断了")
+                // 一条消息只发出去半截，后面全乱了：整条线作废，重新接
+                if (n <= 0) { close(); throw IOException("线断了") }
                 o += n
             }
             // 正好是整包时补一个空包，那边才知道完了

@@ -134,12 +134,13 @@ class DuoStay : Service() {
     private fun lost(l: Link, w: String) = main.post {
         if (quit || link !== l) return@post
         link = null; l.close(); tries += 1
+        DuoUsb.check()
         if (!ever && tries >= 4) { tell("fail", w); return@post }
         tell("lost", w)
         main.postDelayed(again, when (tries) { 1 -> 400L; 2 -> 2000L; in 3..5 -> 4000L; in 6..12 -> 10_000L; else -> 30_000L })
     }
 
-    private fun up() = main.post { tries = 0; ever = true; tell("on", "") }
+    private fun up() = main.post { wired = DuoUsb.port != 0; Duo.note("连上了，走" + if (wired) "数据线" else "无线"); tries = 0; ever = true; tell("on", "") }
 
     /** 断开：告诉主机这一场结束，它那边的应用也关掉。 */
     fun end() {
@@ -215,7 +216,7 @@ class DuoStay : Service() {
         @Volatile var video: DuoCodec? = null
 
         private fun open(k: JSONObject): Socket = Duo.dial(host, k).also { s -> synchronized(socks) { if (closed) { s.close(); throw IOException("已退出") }; socks += s } }
-        private fun run(name: String, f: () -> Unit) = thread(name = "duo-$name") { try { f(); fail("主机断开了") } catch (e: Exception) { fail(DuoHost.why(e)) } }
+        private fun run(name: String, f: () -> Unit) = thread(name = "duo-$name") { try { f(); fail("主机断开了") } catch (e: Exception) { if (!closed) Duo.note("断了（$name）：" + DuoHost.raw(e)); fail(DuoHost.why(e)) } }
         private fun fail(s: String) { if (!closed) lost(this, s) }
 
         fun start() = run("cmd") {
@@ -254,7 +255,12 @@ class DuoStay : Service() {
             if (!seen) say("hide")
             up()
             c.soTimeout = 30_000
-            while (true) when (Duo.line(c.getInputStream()) ?: break) { "pong" -> trip = (System.nanoTime() - rung) / 1_000_000; "end" -> { main.post { if (link === this) end() }; return@run } }
+            while (true) {
+                val t = Duo.line(c.getInputStream()) ?: break
+                if (t == "end") { main.post { if (link === this) end() }; return@run }
+                if (t == "pong") trip = (System.nanoTime() - rung) / 1_000_000
+                if (t.startsWith("diag ")) far?.offer(t.drop(5))
+            }
         }
 
         /** 同一根手指的两次移动，前一次可以不发。 */
@@ -276,7 +282,8 @@ class DuoStay : Service() {
             pts = p; at = now
             if (busy > 20_000_000) {
                 val d = video?.cost() ?: 0
-                say("note 流畅度：每秒 ${n * 1_000_000L / busy} 帧，三星少帧 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒")
+                smooth = "每秒 ${n * 1_000_000L / busy} 帧，三星少帧 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒"
+                say("note 流畅度：$smooth"); Duo.note("流畅度：$smooth")
                 n = 0; busy = 0; thin = 0; late = 0
             }
         }
@@ -366,6 +373,21 @@ class DuoStay : Service() {
         @Volatile var vh = 0
             private set
         @Volatile private var surface: Surface? = null
+        /** 现在走的是数据线。 */
+        @Volatile var wired = false
+            private set
+        /** 最近一次量的流畅度。 */
+        @Volatile var smooth = ""
+            private set
+        private var far: java.util.concurrent.ArrayBlockingQueue<String>? = null
+
+        /** 向三星要一份诊断，最多等 5 秒；没连着或者没回应就是空的。别在主线程上叫。 */
+        @Synchronized internal fun ask(): Pair<List<DuoDiag.Row>, String>? {
+            if (phase != "on") return null
+            val q = java.util.concurrent.ArrayBlockingQueue<String>(1); far = q
+            me?.say("diag") ?: return null
+            return q.poll(5, TimeUnit.SECONDS)?.let { runCatching { DuoDiag.unpack(String(android.util.Base64.decode(it, android.util.Base64.NO_WRAP))) }.getOrNull() }
+        }
 
         fun show(s: Surface?) { surface = s; if (s == null) me?.letGo() else me?.say("show") }
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoStay::class.java).setAction(action)) } }

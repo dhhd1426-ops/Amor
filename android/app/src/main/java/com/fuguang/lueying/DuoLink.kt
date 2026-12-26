@@ -103,8 +103,9 @@ object Duo {
     // ---- 记录 ----
 
     private val logFile get() = File(app.filesDir, "duo-log.txt")
-    private val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-    @Synchronized fun logStart() { log = "" }
+    private val clock = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US)
+    /** 新的一场。以前的留着：断线往往要对着前一场看。 */
+    @Synchronized fun logStart() = note("—— 新的一场 ——")
     @Synchronized fun note(s: String) {
         log = (log + clock.format(Date()) + "  " + s + "\n").takeLast(24_000)
         runCatching { logFile.writeText(log) }
@@ -242,7 +243,7 @@ object Duo {
             val c = i.read()
             if (c < 0) return null
             if (c == '\n'.code) return b.toString("UTF-8")
-            if (b.size() > 4096) return null
+            if (b.size() > 64 * 1024) return null
             b.write(c)
         }
     }

@@ -273,6 +273,9 @@ class DuoHost : Service() {
             Duo.note(if (group > 0) "虚拟屏有自己的电源（第 $group 组）" else "虚拟屏和主屏共用电源（第 $group 组），主屏得一直醒着")
             home()
             Duo.live = true
+            DuoDiag.session = { listOf(
+                DuoDiag.Row("连接", if (cmd != null) "连着，已用 ${(System.currentTimeMillis() - began) / 60_000} 分钟" else "对面不在，这边挂着", cmd != null),
+                DuoDiag.Row("虚拟屏", (if (group > 0) "自己的电源" else "和主屏共用电源") + "，现在${name(dm.getDisplay(vd)?.state)}，黑过 $blacks 次", blacks == 0)) }
             nm.notify(ID, status())
             thread(name = "duo-watch") { runCatching { watch() }.onFailure { if (!closed) Duo.note("看守停了：" + why(it)) } }
         }
@@ -414,6 +417,7 @@ class DuoHost : Service() {
             runCatching {
                 while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {
                     "ping" -> tell(c, "pong")
+                    "diag" -> tell(c, "diag " + android.util.Base64.encodeToString(DuoDiag.pack(this@DuoHost).toByteArray(), android.util.Base64.NO_WRAP))
                     "home" -> home()
                     "recents" -> recents()
                     "undo" -> DuoDesk.away()
@@ -471,7 +475,7 @@ class DuoHost : Service() {
         fun close(reason: String, tellEnd: Boolean = false) {
             synchronized(this) { if (closed) return; closed = true }
             Duo.note("结束：$reason，共 ${(System.currentTimeMillis() - began) / 60_000} 分钟，黑过 $blacks 次")
-            if (session === this) { session = null; Duo.live = false; nm.notify(ID, status()) }
+            if (session === this) { session = null; DuoDiag.session = null; Duo.live = false; nm.notify(ID, status()) }
             // 断开按钮在主线程上点，连接的事放后台做
             thread(name = "duo-end") {
                 cmd?.let { c -> if (tellEnd) tell(c, "end"); runCatching { c.close() } }
@@ -497,7 +501,19 @@ class DuoHost : Service() {
         @Volatile private var pairHost = "127.0.0.1"
         @Volatile private var pairPort = 0
 
-        fun why(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
+        /** 给人看的原因。系统给的英文换成中文，原文留在记录里（[raw]）。 */
+        fun why(e: Throwable?): String {
+            val all = generateSequence(e) { it.cause }.take(6).toList(); val s = raw(e)
+            return when {
+                s.any { it in '一'..'鿿' } -> s
+                all.any { it is java.net.SocketTimeoutException } -> "另一台没有回应"
+                all.any { it is javax.net.ssl.SSLException && it.message.orEmpty().contains("ert") } -> "配对对不上，解除配对再连一次"
+                all.any { it is java.net.ConnectException || it is java.net.NoRouteToHostException || it is java.net.UnknownHostException } -> "找不到另一台，插上线或连同一个 Wi-Fi"
+                all.any { it is IOException } -> "连接断了"
+                else -> "出错了：$s"
+            }
+        }
+        fun raw(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
 
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction(action)) } }
         /** 解除配对：停掉，忘掉另一台，顺手删掉登记过的虚拟设备。 */
