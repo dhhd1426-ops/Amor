@@ -71,7 +71,7 @@ public final class DuoShell {
                 new Thread(() -> {
                     try {
                         open(id, what, port, key);
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         String why = Base64.encodeToString(String.valueOf(e.getMessage()).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
                         try {
                             synchronized (out) {

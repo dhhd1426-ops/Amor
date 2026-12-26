@@ -126,7 +126,7 @@ internal object DuoUsb {
         // 那台的 Amor 没开着：替他打开，再问一次
         if (r == null || r.optString("err").contains("没在运行")) { shell(c, "am start -n ${app.packageName}/.MainActivity"); Thread.sleep(2500); r = ask(c, me) ?: throw IOException("另一台没装这一版 Amor") }
         r.optString("err").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
-        r.optString("boot").takeIf { it.isNotEmpty() }?.let { shell(c, it) }
+        r.optString("boot").takeIf { it.isNotEmpty() }?.let { shell(c, it); val s = shell(c, "sleep 2; pidof amor_shell || tail -c 300 ${DuoGate.LOG}"); Duo.note(if (s.firstOrNull()?.isDigit() == true) "授权进程起来了" else "授权进程没起来：" + s.ifEmpty { "没留下原因" }) }
         val host = Duo.parse(r.getString("code")) ?: throw IOException("另一台回的不对")
         val far = host.getInt("port")
         val s = ServerSocket(0, 20, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))

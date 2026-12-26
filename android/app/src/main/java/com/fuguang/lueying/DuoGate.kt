@@ -31,6 +31,9 @@ internal class DuoPipe(val input: InputStream, val output: OutputStream, private
 
 /** 主机这头：等 [DuoShell] 那个常驻小进程连进来，要它开口子。只听本机，两边互验口令。 */
 internal object DuoGate {
+    /** 小进程起不来时，原因在这里。 */
+    const val LOG = "/data/local/tmp/amor_shell.log"
+
     private var server: ServerSocket? = null
     @Volatile private var ctl: Socket? = null
     private val waits = ConcurrentHashMap<String, ArrayBlockingQueue<Any>>()
@@ -93,8 +96,15 @@ internal object DuoGate {
 
     fun quit() { val c = ctl ?: return; runCatching { say(c, "quit"); c.close() } }
 
-    /** 在 shell 里跑这句，把常驻小进程拉起来。无线调试和数据线都用它。 */
-    fun boot(ctx: Context): String = "nohup setsid env CLASSPATH='${ctx.applicationInfo.sourceDir}' AMOR_K=$key app_process /system/bin --nice-name=amor_shell ${DuoShell::class.java.name} ${start()} </dev/null >/dev/null 2>&1 & echo ok"
+    @Volatile private var booted = 0L
+    /** 刚叫过它起来，还在启动：多等一会儿。平时只等它每秒一次的重连。 */
+    val patience: Long get() = if (System.currentTimeMillis() - booted < 15_000) 10_000 else 1500
+
+    /**
+     * 在 shell 里跑这句，把常驻小进程拉起来。无线调试和数据线都用它。
+     * adb 的 shell: 是带终端的，命令一结束就给整组发 HUP，nohup 往往还没来得及生效，所以外层先屏蔽。
+     */
+    fun boot(ctx: Context): String = "trap '' HUP; nohup setsid env CLASSPATH='${ctx.applicationInfo.sourceDir}' AMOR_K=$key app_process /system/bin --nice-name=amor_shell ${DuoShell::class.java.name} ${start()} </dev/null >$LOG 2>&1 & echo ok".also { booted = System.currentTimeMillis() }
 
     fun await(ms: Long): Boolean { val end = System.currentTimeMillis() + ms; while (!ready && System.currentTimeMillis() < end) Thread.sleep(80); return ready }
 }
@@ -104,7 +114,7 @@ internal object DuoSh {
     @Synchronized fun ensure(ctx: Context) {
         DuoGate.start()
         // Amor 刚重启：小进程每秒来连一次，等它一下
-        if (!DuoGate.await(1500)) {
+        if (!DuoGate.await(DuoGate.patience)) {
             if (!Duo.granted) throw IOException("这台重启过或还没授权，插一下数据线，或者开无线调试授权")
             DuoAdb.ensure(ctx)
             DuoAdb.shell(DuoGate.boot(ctx))

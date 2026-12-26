@@ -88,9 +88,9 @@ internal fun DuoPage(onBack: () -> Unit) {
         Duo.role == "" -> "pick"
         Duo.role == "screen" -> if (Duo.peer.isEmpty()) "scan" else "enter"
         Duo.live -> "live"
+        Duo.peer.isNotEmpty() -> "ready"   // 插线配上的不用再授权无线
         !Duo.granted -> "grant"
-        Duo.peer.isEmpty() -> "code"
-        else -> "ready"
+        else -> "code"
     }
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
         CardPageHead("双机互联", onBack = {
