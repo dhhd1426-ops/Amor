@@ -110,7 +110,7 @@ internal fun DuoPage(onBack: () -> Unit) {
                             Art("pocket", Modifier.height(260.dp))
                             Spacer(Modifier.height(18.dp))
                             Line(phoneIc, Duo.peer) { Dot(); Txt("已配对", Page.muted, 13.sp) }
-                            Forget { DuoHost.stop(ctx); Duo.forget() }
+                            Forget { DuoHost.forget(ctx) }
                         }
                     }
                     if (Duo.role == "host" && Duo.log.isNotEmpty()) Log(ctx)

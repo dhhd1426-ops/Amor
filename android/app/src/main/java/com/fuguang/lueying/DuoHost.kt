@@ -217,6 +217,8 @@ class DuoHost : Service() {
         private val streams = HashMap<String, AdbStream>()
         private val socks = ArrayList<Socket>()
         @Volatile private var vd = -1
+        // 虚拟屏落在哪个显示组：0 是主屏那组，-1 没读到
+        @Volatile private var group = -1
         @Volatile private var lastErr = ""
         @Volatile private var closed = false
         private val gotVd = CountDownLatch(1)
@@ -235,7 +237,6 @@ class DuoHost : Service() {
             require(w in 320..8192 && h in 320..8192 && dpi in 80..900) { "屏幕尺寸不对" }
             cpu.acquire(12 * 3600_000L); wifi.acquire()
             DuoAdb.ensure(this@DuoHost)
-            if (!pm.isInteractive) { DuoAdb.shell("input keyevent 224"); Duo.note("主屏睡着，先叫醒"); Thread.sleep(400) }
             // shell 读得到 App 的外部目录，拷到 /data/local/tmp 再跑（scrcpy 的规矩位置，别的 App 改不了）
             val src = File(getExternalFilesDir(null), "scrcpy-server")
             assets.open("duo/scrcpy-server").use { i -> src.outputStream().use { i.copyTo(it) } }
@@ -250,7 +251,9 @@ class DuoHost : Service() {
             for (k in listOf("v", "a", "c")) streams[k] = tap("localabstract:scrcpy_" + "%08x".format(scid))
             // 控制通道回来的东西（剪贴板之类）这版不用，读掉
             thread(name = "duo-drain") { runCatching { val b = ByteArray(4096); val c = streams.getValue("c"); while (c.read(b, 0, b.size) >= 0) Unit } }
-            if (!gotVd.await(12, TimeUnit.SECONDS) || vd < 0) throw IOException(lastErr.ifEmpty { "虚拟屏没开起来" })
+            // 第一次要先登记虚拟设备，慢几秒
+            if (!gotVd.await(20, TimeUnit.SECONDS) || vd < 0) throw IOException(lastErr.ifEmpty { "虚拟屏没开起来" })
+            Duo.note(if (group > 0) "虚拟屏有自己的电源（第 $group 组）" else "虚拟屏和主屏共用电源（第 $group 组），主屏得一直醒着")
             home()
             Duo.live = true
             nm.notify(ID, status())
@@ -277,6 +280,7 @@ class DuoHost : Service() {
                         val s = raw.trim().removePrefix("[server] ")
                         if (s.isEmpty() || s.startsWith("at ")) continue
                         if (s.startsWith("ERROR")) lastErr = s.removePrefix("ERROR: ").take(120)
+                        Regex("""Display group: (-?\d+)""").find(s)?.let { group = it.groupValues[1].toInt() }
                         Regex("""New display: .*\(id=(\d+)\)""").find(s)?.let { vd = it.groupValues[1].toInt(); gotVd.countDown() }
                         if (s.startsWith("ERROR") || s.startsWith("WARN") || s.contains("isplay")) Duo.note("组件：" + s.take(160))
                     }
@@ -314,11 +318,24 @@ class DuoHost : Service() {
 
         private fun name(s: Int?) = when (s) { null -> "看不到"; Display.STATE_OFF -> "灭"; Display.STATE_ON -> "亮"; Display.STATE_DOZE, Display.STATE_DOZE_SUSPEND -> "息屏显示"; else -> "$s" }
 
+        /** 叫醒系统、熄屏时间调到最长，再让对面把主屏面板关掉：看着是黑的，系统其实醒着。 */
+        private fun stayUp() {
+            if (Duo.get("timeout").isEmpty()) {
+                val old = DuoAdb.shell("settings get system screen_off_timeout").toLongOrNull()
+                if (old != null) { Duo.put("timeout", old.toString()); DuoAdb.shell("settings put system screen_off_timeout 2147483647") }
+            }
+            DuoAdb.shell("input keyevent 224")
+            Thread.sleep(500)
+            tell("dark")
+        }
+
         /**
          * 每秒看一眼两块屏。主屏自己睡（到点、误按电源键）不要紧，只要虚拟屏还亮着就不动它，和 DeX 一样；
          * 虚拟屏跟着灭了才救：叫醒、让对面再把主屏面板关掉，并把系统的熄屏时间调到最长，免得半分钟后又来一遍。
          */
         private fun watch() {
+            // 电源没分开：主屏一睡虚拟屏就跟着黑，只能让系统醒着、把主屏面板关掉
+            if (group <= 0) stayUp()
             var was = ""; var fixed = 0L; var tick = 0
             while (!closed) {
                 val v = dm.getDisplay(vd)?.state; val m = dm.getDisplay(Display.DEFAULT_DISPLAY)?.state; val awake = pm.isInteractive
@@ -328,13 +345,7 @@ class DuoHost : Service() {
                 if (dark && System.currentTimeMillis() - fixed > 4000) {
                     blacks += 1; fixed = System.currentTimeMillis()
                     Duo.note("虚拟屏黑了，第 $blacks 次，正在叫醒")
-                    if (Duo.get("timeout").isEmpty()) {
-                        val old = DuoAdb.shell("settings get system screen_off_timeout").toLongOrNull()
-                        if (old != null) { Duo.put("timeout", old.toString()); DuoAdb.shell("settings put system screen_off_timeout 2147483647") }
-                    }
-                    DuoAdb.shell("input keyevent 224")
-                    Thread.sleep(500)
-                    tell("dark")
+                    stayUp()
                 }
                 if (++tick % 300 == 0) Duo.note("已用 ${tick / 60} 分钟，$now，电量 ${battery()}%")
                 Thread.sleep(1000)
@@ -366,6 +377,8 @@ class DuoHost : Service() {
         private const val CH_CODE = "duo-code"
         private const val ID = 4310
         private const val ID_CODE = 4311
+        // 和 duo-server/VirtualDevice.java 里的 MAC 一样
+        private const val VD_MAC = "02:61:6d:6f:72:01"
         // 服务可能在人填码时被重建，端口放在进程里
         @Volatile private var pairHost = "127.0.0.1"
         @Volatile private var pairPort = 0
@@ -373,6 +386,11 @@ class DuoHost : Service() {
         fun why(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
 
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction(action)) } }
+        /** 解除配对：停掉，忘掉另一台，顺手删掉登记过的虚拟设备。 */
+        fun forget(ctx: Context) {
+            stop(ctx); Duo.forget()
+            if (Duo.granted) thread(name = "duo-forget") { runCatching { DuoAdb.ensure(ctx.applicationContext); DuoAdb.shell("cmd companiondevice disassociate 0 com.android.shell $VD_MAC") } }
+        }
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, DuoHost::class.java)) }
         /** App 打开时：放兜里这台把服务带起来。 */
         fun sync(ctx: Context) { Duo.init(ctx); if (Duo.role == "host") go(ctx) }

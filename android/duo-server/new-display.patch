@@ -1,0 +1,90 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java b/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java
+index a7b741f..7bb424e 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java
++++ b/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java
+@@ -29,6 +29,6 @@ public final class AndroidVersions {
+     public static final int API_34_ANDROID_14 = Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+     public static final int API_35_ANDROID_15 = Build.VERSION_CODES.VANILLA_ICE_CREAM;
+     public static final int API_36_ANDROID_16 = Build.VERSION_CODES.BAKLAVA;
+-    public static final int API_37_ANDROID_17 = Build.VERSION_CODES.CINNAMON_BUN;
++    public static final int API_37_ANDROID_17 = 37; // Amor: also compiles against SDK 36
+ 
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+index 47ddb4a..12c6eb5 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+@@ -17,6 +17,7 @@ import com.genymobile.scrcpy.opengl.OpenGLRunner;
+ import com.genymobile.scrcpy.util.AffineMatrix;
+ import com.genymobile.scrcpy.util.Ln;
+ import com.genymobile.scrcpy.wrappers.ServiceManager;
++import com.genymobile.scrcpy.wrappers.VirtualDevice;
+ 
+ import android.graphics.Rect;
+ import android.hardware.display.VirtualDisplay;
+@@ -67,6 +68,7 @@ public class NewDisplayCapture extends SurfaceCapture {
+     private VideoConstraints videoConstraints;
+ 
+     private VirtualDisplay virtualDisplay;
++    private VirtualDevice virtualDevice; // Amor: may be null
+     private Size videoSize;
+     private Size displaySize; // the logical size of the display (including rotation)
+     private Size physicalSize; // the physical size of the display (without rotation)
+@@ -249,10 +251,15 @@ public class NewDisplayCapture extends SurfaceCapture {
+                             | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
+                 }
+             }
+-            VirtualDisplay vd = ServiceManager.getDisplayManager()
+-                    .createNewVirtualDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags);
++            VirtualDisplay vd = createOnVirtualDevice(surface, flags);
++            if (vd == null) {
++                vd = ServiceManager.getDisplayManager()
++                        .createNewVirtualDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface, flags);
++            }
+             setCurrentVirtualDisplay(vd); // used for client resize
+             int virtualDisplayId = vd.getDisplay().getDisplayId();
++            // Amor: must be printed before "New display"
++            Ln.i("Display group: " + VirtualDevice.displayGroup(virtualDisplayId) + " (virtual device: " + (virtualDevice != null) + ")");
+             Ln.i("New display: " + displaySize.getWidth() + "x" + displaySize.getHeight() + "/" + dpi + " (id=" + virtualDisplayId + ")");
+ 
+             if (displayImePolicy != -1) {
+@@ -281,6 +288,28 @@ public class NewDisplayCapture extends SurfaceCapture {
+         }
+     }
+ 
++    // Amor: a display owned by a virtual device gets its own display group, so it stays on while the main screen sleeps
++    private VirtualDisplay createOnVirtualDevice(Surface surface, int flags) {
++        if (Build.VERSION.SDK_INT < AndroidVersions.API_34_ANDROID_14) {
++            return null;
++        }
++        VirtualDevice device = null;
++        try {
++            device = VirtualDevice.create();
++            // The system assigns the group of the device, but only if OWN_DISPLAY_GROUP is not requested
++            VirtualDisplay vd = device.createDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface,
++                    flags & ~VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP);
++            virtualDevice = device;
++            return vd;
++        } catch (Exception | LinkageError | AssertionError e) {
++            Ln.w("Virtual device refused, use a plain display: " + e);
++            if (device != null) {
++                device.close();
++            }
++            return null;
++        }
++    }
++
+     @Override
+     public void start(Surface surface) throws IOException {
+         if (displayTransform != null) {
+@@ -323,6 +352,10 @@ public class NewDisplayCapture extends SurfaceCapture {
+             synchronized (this) {
+                 virtualDisplay.release();
+                 setCurrentVirtualDisplay(null);
++                if (virtualDevice != null) {
++                    virtualDevice.close();
++                    virtualDevice = null;
++                }
+             }
+         }
+     }

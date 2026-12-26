@@ -106,15 +106,17 @@ if (!turnModel.exists() || sha256(turnModel) != turnSha) {
     tmp.renameTo(turnModel)
 }
 
-// 双机互联：scrcpy 的服务端（Genymobile/scrcpy，Apache-2.0），官方 Releases 原样，校验 sha256，打进 assets/duo/。换版本要连 DuoLink.kt 的 SCRCPY 一起换
+// 双机互联：scrcpy 的服务端（Genymobile/scrcpy，Apache-2.0），官方源码加上我们改的建屏方式，编好打进 assets/duo/（见 duo-server/build.sh）
+val duoServerDir = file("../duo-server")
 val scrcpyServer = file("build/duo-assets/duo/scrcpy-server")
-val scrcpySha = "7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739"
-if (!scrcpyServer.exists() || sha256(scrcpyServer) != scrcpySha) {
-    scrcpyServer.parentFile.mkdirs()
-    val tmp = File(scrcpyServer.path + ".part")
-    URI("https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-server-v5.1").toURL().openStream().use { i -> tmp.outputStream().use { i.copyTo(it) } }
-    check(sha256(tmp) == scrcpySha) { "scrcpy-server 校验不对" }
-    tmp.renameTo(scrcpyServer)
+val scrcpyStamp = file("build/duo-server.stamp")
+val duoServerSha = duoServerDir.listFiles()!!.sorted().joinToString("") { sha256(it) }
+if (!scrcpyServer.exists() || !scrcpyStamp.exists() || scrcpyStamp.readText() != duoServerSha) {
+    val log = file("build/duo-server.log").apply { parentFile.mkdirs() }
+    val code = ProcessBuilder("bash", File(duoServerDir, "build.sh").path, androidComponents.sdkComponents.sdkDirectory.get().asFile.path, scrcpyServer.path)
+        .redirectErrorStream(true).redirectOutput(log).start().waitFor()
+    check(code == 0) { "scrcpy-server 没编出来：\n" + log.readText().takeLast(3000) }
+    scrcpyStamp.writeText(duoServerSha)
 }
 
 dependencies {
