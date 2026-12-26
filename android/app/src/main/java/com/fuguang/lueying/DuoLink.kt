@@ -247,6 +247,9 @@ object Duo {
         }
     }
 
+    /** 画面和触摸经过的线程排在前面，别的活不挡它。 */
+    fun rush() { runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) } }
+
     fun pump(i: InputStream, o: java.io.OutputStream) {
         val b = ByteArray(64 * 1024)
         while (true) { val n = i.read(b); if (n < 0) return; if (n > 0) { o.write(b, 0, n); o.flush() } }

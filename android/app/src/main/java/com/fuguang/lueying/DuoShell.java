@@ -127,6 +127,11 @@ public final class DuoShell {
     }
 
     private static void pump(InputStream in, OutputStream out) {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        } catch (RuntimeException ignored) {
+            // 不让提就照常跑
+        }
         byte[] b = new byte[64 * 1024];
         try {
             for (int n; (n = in.read(b)) >= 0;) {

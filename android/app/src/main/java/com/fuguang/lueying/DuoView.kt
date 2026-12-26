@@ -82,9 +82,18 @@ class DuoView : Activity() {
         measure()
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 系统常把应用压在 60 赫兹，这一页要跑屏幕最快的那档
+        @Suppress("DEPRECATION") windowManager.defaultDisplay.let { d ->
+            val m = d.mode; val top = d.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.maxByOrNull { it.refreshRate }
+            if (top != null) window.attributes = window.attributes.apply { preferredDisplayModeId = top.modeId }
+        }
         root = FrameLayout(this).apply { setBackgroundColor(GROUND) }
         view = TextureView(this).apply {
-            setOnTouchListener { _, e -> touch(e); true }
+            setOnTouchListener { v, e ->
+                // 手指的位置来了就发，不等下一次屏幕刷新
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(e)
+                touch(e); true
+            }
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t); if (on) DuoStay.show(surface) }
                 override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
@@ -447,26 +456,49 @@ internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray) {
     @Volatile var alive = true
         private set
     private val out: Thread
+    private val sent = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val sum = java.util.concurrent.atomic.AtomicLong(); private val num = java.util.concurrent.atomic.AtomicInteger()
 
     init {
         try {
-            c.configure(MediaFormat.createVideoFormat("video/avc", w, h).apply {
-                setByteBuffer("csd-0", ByteBuffer.wrap(csd))
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-                if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-            }, surface, null, 0)
-            c.start()
+            // 先要最快的；有的解码器不认高通那几个开关或跑满频，就退一档
+            var lv = 2
+            while (true) try { c.configure(format(w, h, csd, lv), surface, null, 0); c.start(); break } catch (e: Exception) { if (lv-- == 0) throw e; c.reset() }
         } catch (e: Exception) { alive = false; c.release(); throw e }
         out = thread(name = "duo-out") {
+            Duo.rush()
             val info = MediaCodec.BufferInfo()
             try {
-                while (alive) { val i = c.dequeueOutputBuffer(info, 20_000); if (i >= 0) c.releaseOutputBuffer(i, info.size > 0) }
+                while (alive) {
+                    var i = c.dequeueOutputBuffer(info, 20_000); if (i < 0) continue
+                    // 一下子出来好几帧：只画最新的，不排队补放
+                    while (true) { took(info.presentationTimeUs); val k = c.dequeueOutputBuffer(info, 0); if (k < 0) break; c.releaseOutputBuffer(i, false); i = k }
+                    c.releaseOutputBuffer(i, true)
+                }
             } catch (e: IllegalStateException) { alive = false }
             synchronized(this) { alive = false; runCatching { c.stop() }; runCatching { c.release() } }
         }
     }
 
+    /** 高通的两个开关是 Moonlight 也在用的：不按显示顺序攒帧、来一帧出一帧。 */
+    private fun format(w: Int, h: Int, csd: ByteArray, lv: Int) = MediaFormat.createVideoFormat("video/avc", w, h).apply {
+        setByteBuffer("csd-0", ByteBuffer.wrap(csd))
+        setInteger(MediaFormat.KEY_PRIORITY, 0)
+        if (Build.VERSION.SDK_INT >= 30 && lv > 0) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+        if (lv == 2) {
+            setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            setInteger("vendor.qti-ext-dec-picture-order.enable", 1); setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+        }
+    }
+
+    private fun took(p: Long) { val t = sent.remove(p) ?: return; sum.addAndGet(System.nanoTime() - t); num.incrementAndGet() }
+
+    /** 上次问过以后，一帧平均解多久（毫秒）。 */
+    fun cost(): Long { val n = num.getAndSet(0); val s = sum.getAndSet(0); return if (n == 0) 0 else s / n / 1_000_000 }
+
     fun feed(data: ByteArray, pts: Long) {
+        if (sent.size > 200) sent.clear()
+        sent[pts] = System.nanoTime()
         while (alive) synchronized(this) {
             if (!alive) return
             try {

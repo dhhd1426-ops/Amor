@@ -259,7 +259,7 @@ class DuoHost : Service() {
             val cp = DuoSh.shell("cp '${src.path}' $jar && echo done")
             if (!cp.endsWith("done")) throw IOException("组件放不进去：" + cp.take(80))
             val p = DuoSh.open("shell:exec env CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
-                "send_dummy_byte=false send_device_meta=false video_codec=h264 video_bit_rate=12000000 max_fps=60 audio_codec=raw " +
+                "send_dummy_byte=false send_device_meta=false video_codec=h264 video_bit_rate=12000000 max_fps=120 audio_codec=raw " +
                 "new_display=${w}x$h/$dpi vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
             proc = p
             thread(name = "duo-log") { readLog(p) }
@@ -304,7 +304,7 @@ class DuoHost : Service() {
             private var on = true
             private var asked = 0L
 
-            init { thread(name = if (video) "duo-v" else "duo-a") { runCatching { read() } } }
+            init { thread(name = if (video) "duo-v" else "duo-a") { Duo.rush(); runCatching { read() } } }
 
             private fun read() {
                 val n = ByteArray(4); i.readFully(n)
@@ -332,7 +332,7 @@ class DuoHost : Service() {
             private fun ask() { val t = System.currentTimeMillis(); if (t - asked > 800) { asked = t; control(17) } }
 
             fun join(c: Socket) {
-                val s = Sink(c, if (video) 150 else 60)
+                val s = Sink(c, if (video) 40 else 60)
                 val old = synchronized(this) { val o = out; out = s; on = true; id?.let { s.put(it) }; prime(); o }
                 old?.end()
                 if (video) control(17)
@@ -351,6 +351,7 @@ class DuoHost : Service() {
             fun put(b: ByteArray) = q.offer(b)
             fun clear() = q.clear()
             fun run() {
+                Duo.rush()
                 runCatching { val o = c.getOutputStream(); while (!done) { val b = q.poll(1, TimeUnit.SECONDS) ?: continue; o.write(b); if (q.isEmpty()) o.flush() } }
                 runCatching { c.close() }
             }
@@ -398,6 +399,7 @@ class DuoHost : Service() {
 
         fun attach(k: String, c: Socket) {
             if (k != "c") { (relays[k] ?: return c.close()).join(c); return }
+            Duo.rush()
             runCatching { val i = c.getInputStream(); val b = ByteArray(64 * 1024); while (true) { val n = i.read(b); if (n < 0) break; control(*b.copyOf(n)) } }
             runCatching { c.close() }
         }
@@ -410,7 +412,7 @@ class DuoHost : Service() {
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
             c.soTimeout = 40_000
             runCatching {
-                while (true) when (Duo.line(c.getInputStream()) ?: break) {
+                while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {
                     "ping" -> tell(c, "pong")
                     "home" -> home()
                     "recents" -> recents()
@@ -418,6 +420,7 @@ class DuoHost : Service() {
                     "hide" -> relays["v"]?.show(false)
                     "show" -> relays["v"]?.show(true)
                     "end" -> { close("对面断开"); return }
+                    else -> if (s.startsWith("note ")) Duo.note(s.drop(5).take(120))   // 对面量的流畅度，记在这边方便看
                 }
             }
             runCatching { c.close() }

@@ -36,6 +36,9 @@ public final class VirtualDevice {
     private static final String PROFILE = "android.app.role.COMPANION_DEVICE_APP_STREAMING";
     private static final int LOCK_STATE_ALWAYS_UNLOCKED = 1; // VirtualDeviceParams.LOCK_STATE_ALWAYS_UNLOCKED
 
+    // 不写的话系统按 60 建。主屏跑不到这么快时系统自己往下取整
+    private static final float REFRESH_RATE = 120f;
+
     private final Object device; // android.companion.virtual.VirtualDeviceManager.VirtualDevice
 
     private VirtualDevice(Object device) {
@@ -64,7 +67,8 @@ public final class VirtualDevice {
     }
 
     public VirtualDisplay createDisplay(String name, int width, int height, int dpi, Surface surface, int flags) throws Exception {
-        VirtualDisplayConfig config = new VirtualDisplayConfig.Builder(name, width, height, dpi).setFlags(flags).setSurface(surface).build();
+        VirtualDisplayConfig config = new VirtualDisplayConfig.Builder(name, width, height, dpi).setFlags(flags).setSurface(surface)
+                .setRequestedRefreshRate(REFRESH_RATE).build();
         Object display = call(() -> device.getClass()
                 .getMethod("createVirtualDisplay", VirtualDisplayConfig.class, Executor.class, VirtualDisplay.Callback.class)
                 .invoke(device, config, null, null));

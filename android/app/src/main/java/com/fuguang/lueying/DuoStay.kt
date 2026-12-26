@@ -228,7 +228,16 @@ class DuoStay : Service() {
             val sid = r.getString("sid")
             Duo.put("sid", sid)
             val ctl = open(JSONObject().put("k", "c").put("sid", sid))
-            run("ctl") { val o = ctl.getOutputStream(); while (!closed) { val b = out.poll(1, TimeUnit.SECONDS) ?: continue; o.write(b); o.flush() } }
+            run("ctl") { val o = ctl.getOutputStream(); val l = ArrayList<ByteArray>()
+                Duo.rush()
+                while (!closed) {
+                    l.clear(); l += out.poll(1, TimeUnit.SECONDS) ?: continue; out.drainTo(l)
+                    // 攒了好几个位置时只发最新的，别让三星追着旧位置跑
+                    val b = java.io.ByteArrayOutputStream()
+                    for (n in l.indices) if (n + 1 == l.size || !passed(l[n], l[n + 1])) b.write(l[n])
+                    o.write(b.toByteArray()); o.flush()
+                }
+            }
             val v = open(JSONObject().put("k", "v").put("sid", sid))
             run("video") { video(DataInputStream(v.getInputStream().buffered(256 * 1024))) }
             val a = open(JSONObject().put("k", "a").put("sid", sid))
@@ -239,16 +248,41 @@ class DuoStay : Service() {
                 while (!closed) {
                     val s = words.poll(1, TimeUnit.SECONDS)
                     val now = System.currentTimeMillis()
-                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 10_000) { last = now; o.write("ping\n".toByteArray()); o.flush() }
+                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 10_000) { last = now; o.write("ping\n".toByteArray()); o.flush(); rung = System.nanoTime() }
                 }
             }
             if (!seen) say("hide")
             up()
             c.soTimeout = 30_000
-            while (true) when (Duo.line(c.getInputStream()) ?: break) { "end" -> { main.post { if (link === this) end() }; return@run } }
+            while (true) when (Duo.line(c.getInputStream()) ?: break) { "pong" -> trip = (System.nanoTime() - rung) / 1_000_000; "end" -> { main.post { if (link === this) end() }; return@run } }
+        }
+
+        /** 同一根手指的两次移动，前一次可以不发。 */
+        private fun passed(a: ByteArray, b: ByteArray) = a.size == 32 && b.size == 32 && a[0].toInt() == 2 && b[0].toInt() == 2 && a[1].toInt() == 2 && b[1].toInt() == 2 && (2..9).all { a[it] == b[it] }
+
+        @Volatile private var rung = 0L
+        @Volatile private var trip = -1L
+        // 流畅度：动着的时候一秒几帧、三星那头出帧断了几次、路上耽搁了几次
+        private var n = 0; private var busy = 0L; private var thin = 0; private var late = 0; private var pts = 0L; private var at = 0L
+
+        /** 每收一帧量一下，动了大约半分钟记一条到三星的「最近一次」。停着不动的时候不出帧，不算。 */
+        private fun gauge(p: Long) {
+            val now = System.nanoTime() / 1000; val far = p - pts; val near = now - at
+            if (pts != 0L && far in 1..90_000) {
+                n++; busy += far
+                if (far > 34_000) thin++
+                if (near - far > 25_000) late++
+            }
+            pts = p; at = now
+            if (busy > 20_000_000) {
+                val d = video?.cost() ?: 0
+                say("note 流畅度：每秒 ${n * 1_000_000L / busy} 帧，三星少帧 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒")
+                n = 0; busy = 0; thin = 0; late = 0
+            }
         }
 
         private fun video(i: DataInputStream) {
+            Duo.rush()
             val id = i.readInt()
             if (id != 0x68323634) throw IOException("主机没有画面")
             var sw = 0; var sh = 0; var csd: ByteArray? = null; var on: Surface? = null
@@ -269,7 +303,8 @@ class DuoStay : Service() {
                     video = d; on = s
                     main.post { face?.shown() }
                 }
-                d.feed(data, head and ((1L shl 61) - 1))
+                val p = head and ((1L shl 61) - 1)
+                gauge(p); d.feed(data, p)
             }
         }
 

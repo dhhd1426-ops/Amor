@@ -157,12 +157,13 @@ internal object DuoUsb {
     }
 
     private fun pipe(a: Socket, c: AdbConnection, far: Int) {
+        Duo.rush()
         var s: AdbStream? = null
         try {
             a.tcpNoDelay = true
             s = c.open("tcp:$far")
             val up = s
-            thread(name = "duo-usb-up") { runCatching { Duo.pump(a.getInputStream(), up.openOutputStream()) }; runCatching { up.close() }; runCatching { a.close() } }
+            thread(name = "duo-usb-up") { Duo.rush(); runCatching { Duo.pump(a.getInputStream(), up.openOutputStream()) }; runCatching { up.close() }; runCatching { a.close() } }
             Duo.pump(s.openInputStream(), a.getOutputStream())
         } catch (e: Exception) { /* 一头断了，两头都关 */ }
         runCatching { s?.close() }; runCatching { a.close() }
