@@ -40,6 +40,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- 双机互联传图：看得到刚截的图才能弹缩略图，不给也能从相册挑 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
@@ -241,6 +244,11 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
+            android:theme="@style/Theme.Fuguang" />
+        <activity
+            android:name=".DuoDiagView"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
             android:theme="@style/Theme.Fuguang" />
 
         <!-- 手机操控（PhoneSvc.kt）：读屏幕上的控件、替人点按输入。要用户自己去系统「无障碍」里打开 -->

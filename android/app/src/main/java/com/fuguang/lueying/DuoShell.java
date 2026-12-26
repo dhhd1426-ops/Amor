@@ -44,8 +44,8 @@ public final class DuoShell {
             } catch (Exception e) {
                 // Amor 没开着，等会儿再连
             }
-            // 半天都没人要，或者 Amor 被卸载了，就退
-            if (System.currentTimeMillis() - lost > 12 * 3600_000L || (miss % 20 == 19 && !installed())) {
+            // 一个月都没人要，或者 Amor 被卸载了，就退。总开关关着时也留着，再打开不用重新授权
+            if (System.currentTimeMillis() - lost > 30 * 24 * 3600_000L || (miss % 20 == 19 && !installed())) {
                 System.exit(0);
             }
             try {

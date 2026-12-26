@@ -76,7 +76,7 @@ class DuoStay : Service() {
     }
 
     private fun begin() {
-        me = this; Duo.keep(true); DuoPower.mark(this); ever = Duo.get("sid").isNotEmpty()
+        me = this; Duo.keep(true); DuoUsb.start(this); DuoPower.mark(this); ever = Duo.get("sid").isNotEmpty()
         cpu = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "amor:duo-stay").apply { setReferenceCounted(false) }
         @Suppress("DEPRECATION")
         wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "amor:duo-stay").apply { setReferenceCounted(false); acquire() }
@@ -99,6 +99,7 @@ class DuoStay : Service() {
             runCatching { am.unregisterAudioPlaybackCallback(others) }
             am.abandonAudioFocusRequest(focus)
             runCatching { cpu?.release() }; runCatching { wifi?.release() }
+            if (!Duo.hold) DuoUsb.stop()
         }
         super.onDestroy()
     }
@@ -113,7 +114,7 @@ class DuoStay : Service() {
         .apply { if (phase == "lost") setContentText("正在重连") }
         .setOngoing(true).setShowWhen(false).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_TRANSPORT)
         .setContentIntent(PendingIntent.getActivity(this, ID, Intent(this, DuoView::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-        .addAction(act(if (quiet) "打开声音" else "静音", "mute")).addAction(act("断开", "end"))
+        .addAction(act(if (quiet) "打开声音" else "静音", "mute")).addAction(act("关闭", "end"))
         .build()
 
     private fun tell(p: String = phase, w: String = why) {
@@ -227,7 +228,6 @@ class DuoStay : Service() {
             val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("sid", Duo.get("sid")))
             c.soTimeout = 45_000
             val r = JSONObject(Duo.line(c.getInputStream()) ?: throw IOException("主机没有应答"))
-            if (r.has("gone")) { main.post { if (link === this) end() }; return@run }
             if (r.has("err")) throw IOException(r.getString("err"))
             val sid = r.getString("sid")
             Duo.put("sid", sid)
@@ -265,6 +265,7 @@ class DuoStay : Service() {
                 if (t == "end") { main.post { if (link === this) end() }; return@run }
                 if (t == "pong") trip = (System.nanoTime() - rung) / 1_000_000
                 if (t.startsWith("diag ")) far?.offer(t.drop(5))
+                if (t.startsWith("apps ")) names?.offer(String(android.util.Base64.decode(t.drop(5), android.util.Base64.NO_WRAP)))
                 if (t.startsWith("at ")) Duo.spot(t.drop(3))
             }
         }
@@ -395,9 +396,32 @@ class DuoStay : Service() {
             return q.poll(5, TimeUnit.SECONDS)?.let { runCatching { DuoDiag.unpack(String(android.util.Base64.decode(it, android.util.Base64.NO_WRAP))) }.getOrNull() }
         }
 
+        private var names: java.util.concurrent.ArrayBlockingQueue<String>? = null
+        /** 三星上开着哪些应用；两秒没回应就是 null。别在主线程上叫。 */
+        fun apps(): List<String>? {
+            if (phase != "on") return null
+            val q = java.util.concurrent.ArrayBlockingQueue<String>(1); names = q
+            me?.say("apps") ?: return null
+            return q.poll(2, TimeUnit.SECONDS)?.lines()?.filter { it.isNotEmpty() }
+        }
+
+        /** 把一张图送过去，回来的是有没有替他按「粘贴」；失败会抛。别在主线程上叫。 */
+        fun give(ctx: Context, u: android.net.Uri): Boolean {
+            val host = Duo.parse(Duo.get("code")) ?: throw IOException("还没连上另一台")
+            val b = (ctx.contentResolver.openInputStream(u) ?: throw IOException("这张图打不开")).use { it.readBytes() }
+            val type = ctx.contentResolver.getType(u)?.takeIf { it.startsWith("image/") } ?: "image/png"
+            Duo.dial(host, JSONObject().put("k", "p").put("sid", Duo.get("sid")).put("len", b.size).put("mime", type)).use { s ->
+                s.soTimeout = 20_000
+                s.outputStream.apply { write(b); flush() }
+                val r = JSONObject(Duo.line(s.inputStream) ?: throw IOException("另一台没收到"))
+                if (r.has("err")) throw IOException(r.getString("err"))
+                return r.optBoolean("ok")
+            }
+        }
+
         fun show(s: Surface?) { surface = s; if (s == null) me?.letGo() else me?.say("show") }
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoStay::class.java).setAction(action)) } }
-        fun stop(ctx: Context) { me?.end() ?: ctx.stopService(Intent(ctx, DuoStay::class.java)); Duo.keep(false) }
+        fun stop(ctx: Context) { me?.end() ?: run { ctx.stopService(Intent(ctx, DuoStay::class.java)); DuoUsb.stop() }; Duo.keep(false) }
         fun moved() { me?.swap() }
     }
 }

@@ -36,6 +36,9 @@ public final class VirtualDevice {
     private static final String PROFILE = "android.app.role.COMPANION_DEVICE_APP_STREAMING";
     private static final int LOCK_STATE_ALWAYS_UNLOCKED = 1; // VirtualDeviceParams.LOCK_STATE_ALWAYS_UNLOCKED
 
+    private static final int POLICY_TYPE_CLIPBOARD = 4; // VirtualDeviceParams.POLICY_TYPE_CLIPBOARD
+    private static final int DEVICE_POLICY_CUSTOM = 1; // VirtualDeviceParams.DEVICE_POLICY_CUSTOM
+
     // 不写的话系统按 60 建。主屏跑不到这么快时系统自己往下取整
     private static final float REFRESH_RATE = 120f;
 
@@ -45,7 +48,8 @@ public final class VirtualDevice {
         this.device = device;
     }
 
-    public static VirtualDevice create() throws Exception {
+    /** shareClipboard：和手机共用剪贴板。这要系统认可的屏，被拒了就用 false 再建一次，别丢了独立电源。 */
+    public static VirtualDevice create(boolean shareClipboard) throws Exception {
         int association = association();
         Class<?> aidl = Class.forName("android.companion.virtual.IVirtualDeviceManager");
         IInterface service = ServiceManager.getService("virtualdevice", aidl.getName());
@@ -58,6 +62,10 @@ public final class VirtualDevice {
         // 不设的话锁屏会盖到虚拟屏上，里面的应用照样停
         builderClass.getMethod("setLockState", int.class).invoke(builder, LOCK_STATE_ALWAYS_UNLOCKED);
         builderClass.getMethod("setName", String.class).invoke(builder, "Amor");
+        if (shareClipboard) {
+            // 小米传来的图放进手机的剪贴板，虚拟屏上才粘贴得出来
+            builderClass.getMethod("setDevicePolicy", int.class, int.class).invoke(builder, POLICY_TYPE_CLIPBOARD, DEVICE_POLICY_CUSTOM);
+        }
         Object params = builderClass.getMethod("build").invoke(builder);
         Object device = call(() -> manager.getClass().getMethod("createVirtualDevice", int.class, params.getClass()).invoke(manager, association, params));
         if (device == null) {

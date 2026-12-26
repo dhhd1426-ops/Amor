@@ -48,7 +48,7 @@ index 47ddb4a..12c6eb5 100644
              Ln.i("New display: " + displaySize.getWidth() + "x" + displaySize.getHeight() + "/" + dpi + " (id=" + virtualDisplayId + ")");
  
              if (displayImePolicy != -1) {
-@@ -281,6 +288,28 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -281,6 +288,30 @@ public class NewDisplayCapture extends SurfaceCapture {
          }
      }
  
@@ -57,27 +57,29 @@ index 47ddb4a..12c6eb5 100644
 +        if (Build.VERSION.SDK_INT < AndroidVersions.API_34_ANDROID_14) {
 +            return null;
 +        }
-+        VirtualDevice device = null;
-+        try {
-+            device = VirtualDevice.create();
-+            // The system assigns the group of the device, but only if OWN_DISPLAY_GROUP is not requested
-+            VirtualDisplay vd = device.createDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface,
-+                    flags & ~VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP);
-+            virtualDevice = device;
-+            return vd;
-+        } catch (Exception | LinkageError | AssertionError e) {
-+            Ln.w("Virtual device refused, use a plain display: " + e);
-+            if (device != null) {
-+                device.close();
++        for (boolean shareClipboard : new boolean[] {true, false}) {
++            VirtualDevice device = null;
++            try {
++                device = VirtualDevice.create(shareClipboard);
++                // The system assigns the group of the device, but only if OWN_DISPLAY_GROUP is not requested
++                VirtualDisplay vd = device.createDisplay(vdName, displaySize.getWidth(), displaySize.getHeight(), dpi, surface,
++                        flags & ~VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP);
++                virtualDevice = device;
++                return vd;
++            } catch (Exception | LinkageError | AssertionError e) {
++                Ln.w("Virtual device refused (shared clipboard: " + shareClipboard + "): " + e);
++                if (device != null) {
++                    device.close();
++                }
 +            }
-+            return null;
 +        }
++        return null;
 +    }
 +
      @Override
      public void start(Surface surface) throws IOException {
          if (displayTransform != null) {
-@@ -323,6 +352,10 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -323,6 +354,10 @@ public class NewDisplayCapture extends SurfaceCapture {
              synchronized (this) {
                  virtualDisplay.release();
                  setCurrentVirtualDisplay(null);

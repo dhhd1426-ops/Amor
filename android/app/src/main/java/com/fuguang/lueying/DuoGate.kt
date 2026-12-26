@@ -159,6 +159,7 @@ class DuoDoor : ContentProvider() {
         val r = JSONObject()
         if (method != "join") return Bundle()
         if (Duo.role != "host") r.put("err", "先在那台的 Amor 里打开双机互联，选「放兜里」")
+        else if (!Duo.awake) r.put("err", "那台的双机互联关着，打开就能连")
         else {
             DuoHost.go(ctx)
             var n = 0

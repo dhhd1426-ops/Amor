@@ -67,6 +67,7 @@ internal object DuoUsb {
 
     /** 从这会儿起盯着线。多次调没关系。 */
     fun start(ctx: Context) {
+        if (Duo.role != "screen") return
         if (!on) {
             on = true; app = ctx.applicationContext
             val f = IntentFilter(ASK).apply { addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED); addAction(UsbManager.ACTION_USB_DEVICE_DETACHED); addAction(STATE) }
@@ -82,10 +83,21 @@ internal object DuoUsb {
                     look()
                 }
             }
+            ear = r
             // USB 的广播是系统发的；授权结果是自己的 PendingIntent，指了包名
             if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else @Suppress("UnspecifiedRegisterReceiverFlag") app.registerReceiver(r, f)
         }
         look()
+    }
+
+    private var ear: BroadcastReceiver? = null
+
+    /** 总开关关了：不再盯着线，手上这条也放掉。留半秒让「结束」先说出去。 */
+    fun stop() {
+        if (!on) return
+        on = false; asked = ""; note = ""
+        ear?.let { runCatching { app.unregisterReceiver(it) } }; ear = null
+        work.schedule({ if (!on) drop("") }, 600, TimeUnit.MILLISECONDS)
     }
 
     private fun find(): Pair<UsbDevice, UsbInterface>? {
@@ -97,7 +109,7 @@ internal object DuoUsb {
     }
 
     private fun look() {
-        if (Duo.role != "screen") { note = ""; return }
+        if (!on || Duo.role != "screen") { note = ""; return }
         if (port != 0) { note = ""; return }
         val hit = find()
         if (hit == null) {

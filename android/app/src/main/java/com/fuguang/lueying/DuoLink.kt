@@ -68,6 +68,9 @@ object Duo {
     /** 拿手上这台：没点过断开，就一直连着。 */
     var hold by mutableStateOf(false)
         private set
+    /** 放兜里这台的总开关：关着就什么都不跑，只有自己点才打开。拿手上那台的开关就是 [hold]。 */
+    var awake by mutableStateOf(false)
+        private set
     /** 刚配上，界面看到了就直接进操控页。 */
     var fresh by mutableStateOf(false)
     /** 主机：监听端口，0 是还没起来。 */
@@ -85,6 +88,7 @@ object Duo {
         granted = sp.getBoolean("granted", false)
         peer = sp.getString("peer", "").orEmpty()
         hold = sp.getBoolean("hold", false)
+        awake = sp.getBoolean("awake", false)
         log = runCatching { logFile.readText() }.getOrDefault("")
     }
 
@@ -92,13 +96,14 @@ object Duo {
     fun grant(v: Boolean) { granted = v; sp.edit().putBoolean("granted", v).apply() }
     fun link(name: String) { peer = name; sp.edit().putString("peer", name).apply() }
     fun keep(v: Boolean) { hold = v; sp.edit().putBoolean("hold", v).apply() }
+    fun wake(v: Boolean) { awake = v; sp.edit().putBoolean("awake", v).apply() }
     fun get(k: String): String = sp.getString(k, "").orEmpty()
     fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
 
     /** 解除配对：口令换新的，旧的那台再也连不上。 */
     fun forget() {
-        sp.edit().remove("role").remove("peer").remove("token").remove("code").remove("hold").remove("sid").apply()
-        role = ""; peer = ""; hold = false
+        sp.edit().remove("role").remove("peer").remove("token").remove("code").remove("hold").remove("sid").remove("awake").apply()
+        role = ""; peer = ""; hold = false; awake = false
     }
 
     val myName: String get() = Build.MODEL.let { m -> runCatching { android.provider.Settings.Global.getString(app.contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: m }

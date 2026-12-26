@@ -18,6 +18,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Display
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
@@ -93,8 +94,7 @@ class DuoHost : Service() {
 
     // 开一场要好几秒，两条连接同时来时排队
     private val gate = Any()
-    // 在这台上点了断开的那场：对面自动重连时告诉它结束了，别又开起来
-    @Volatile private var ended = ""
+    private var quit = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -105,24 +105,28 @@ class DuoHost : Service() {
         val ok = runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(ID, status(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, status())
         }.isSuccess
-        if (!ok || Duo.role != "host") { stopSelf(); return START_NOT_STICKY }
+        if (!ok || Duo.role != "host" || !Duo.awake) { stopSelf(); return START_NOT_STICKY }
         when (i?.action) {
             "pair" -> startPair()
             "code" -> takeCode(i)
-            "end" -> session?.let { ended = it.sid; it.close("在这台上断开", tellEnd = true) }
+            "off" -> { off(this); return START_NOT_STICKY }
         }
+        me = this
         if (server == null) listen()
         runCatching { DuoGate.start() }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        session?.close("服务停了")
+        quit = true
+        session?.close("在这台上关掉", tellEnd = true)
         runCatching { mdns?.stop() }
         reg?.let { r -> runCatching { (getSystemService(NSD_SERVICE) as NsdManager).unregisterService(r) } }
         runCatching { server?.close() }
-        server = null; Duo.port = 0
+        server = null; Duo.port = 0; if (me === this) me = null
         nm.cancel(ID_CODE)
+        // 无线调试那条连接也放掉；授权进程留着，它没活干时只是等着
+        thread(name = "duo-rest") { Thread.sleep(1500); if (!Duo.awake) runCatching { DuoAdb.disconnect() } }
         super.onDestroy()
     }
 
@@ -132,7 +136,7 @@ class DuoHost : Service() {
         .setContentTitle(if (Duo.live) "正在 ${Duo.peer.ifEmpty { "另一台" }} 上使用" else "双机互联")
         .setOngoing(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PUBLIC)
         .setContentIntent(PendingIntent.getActivity(this, ID, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
-        .apply { if (Duo.live) addAction(Notification.Action.Builder(Icon.createWithResource(this@DuoHost, R.drawable.ic_notify), "断开", pi("end")).build()) }
+        .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "关闭", pi("off")).build())
         .build()
 
     // ---- 授权 ----
@@ -200,8 +204,6 @@ class DuoHost : Service() {
             "end" -> { c.close(); session?.close("对面断开") }
             "bye" -> { Duo.link(""); c.close() }
             "open" -> {
-                val want = hi.optString("sid")
-                if (want.isNotEmpty() && want == ended) { reply(JSONObject().put("gone", 1)); return c.close() }
                 val s = synchronized(gate) {
                     session ?: run {
                         val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"))
@@ -215,6 +217,13 @@ class DuoHost : Service() {
                 }
                 reply(JSONObject().put("sid", s.sid))
                 s.serve(c)
+            }
+            "p" -> {
+                val s = session?.takeIf { it.sid == hi.optString("sid") } ?: return c.close()
+                c.soTimeout = 15_000
+                reply(runCatching { JSONObject().put("ok", s.take(c.getInputStream(), hi.optLong("len"), hi.optString("mime"))) }
+                    .getOrElse { Duo.note("传图没成：" + raw(it)); JSONObject().put("err", why(it)) })
+                c.close()
             }
             "v", "a", "c" -> session?.takeIf { it.sid == hi.optString("sid") }?.attach(k, c) ?: c.close()
             else -> c.close()
@@ -391,18 +400,54 @@ class DuoHost : Service() {
             if (r.contains("Error") || r.contains("Exception")) Duo.note("桌面没打开：" + r.takeLast(160))
         }
 
-        /** 这块屏上开着的应用，最近用的在前。 */
+        /** 开着的应用叫什么。 */
+        fun names(): List<String> = tasks().map { t -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(t.pkg, 0)).toString() }.getOrDefault(t.pkg) }
+
         private fun recents() {
+            DuoDesk.tasks = tasks()
+            DuoDesk.onKill = { id -> thread(name = "duo-kill") { runCatching { DuoSh.shell("am stack remove $id") }.onSuccess { if (it.isNotEmpty()) Duo.note("没关掉：" + it.take(120)) } } }
+            home(true)
+        }
+
+        /** 这块屏上开着的应用，最近用的在前。 */
+        private fun tasks(): List<DuoDesk.Task> {
             val list = ArrayList<DuoDesk.Task>(); var root = -1; var here = false
             for (l in DuoSh.shell("am stack list").lines()) {
                 Regex("""^\s*(?:RootTask|Stack) id=(\d+).*displayId=(\d+)""").find(l)?.let { root = it.groupValues[1].toInt(); here = it.groupValues[2].toInt() == vd }
                 val t = Regex("""taskId=(\d+): ([\w.]+)/""").find(l) ?: continue
                 if (here && t.groupValues[2] != packageName && list.none { it.pkg == t.groupValues[2] }) list += DuoDesk.Task(root, t.groupValues[2])
             }
-            DuoDesk.tasks = list
-            DuoDesk.onKill = { id -> thread(name = "duo-kill") { runCatching { DuoSh.shell("am stack remove $id") }.onSuccess { if (it.isNotEmpty()) Duo.note("没关掉：" + it.take(120)) } } }
-            home(true)
+            return list
         }
+
+        /**
+         * 收一张图：先存进相册，再放进剪贴板，往正开着的应用里按一下「粘贴」。
+         * 输入框没点开、或者那个应用不收图，粘贴就没有反应，从相册选就是。
+         */
+        fun take(i: java.io.InputStream, len: Long, type: String): Boolean {
+            require(len in 1..80_000_000 && type.startsWith("image/")) { "这张图传不了" }
+            val r = contentResolver
+            val v = android.content.ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "Amor_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US).format(java.util.Date()))
+                put(MediaStore.Images.Media.MIME_TYPE, type); put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/双机互联"); put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val u = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: throw IOException("相册存不进去")
+            try {
+                (r.openOutputStream(u) ?: throw IOException("相册存不进去")).use { o ->
+                    val b = ByteArray(64 * 1024); var left = len
+                    while (left > 0) { val n = i.read(b, 0, minOf(left, b.size.toLong()).toInt()); if (n < 0) throw IOException("传到一半断了"); o.write(b, 0, n); left -= n }
+                }
+                r.update(u, android.content.ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) { runCatching { r.delete(u, null, null) }; throw e }
+            // 图已经在相册里了，粘贴成不成都不算失败
+            return runCatching {
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newUri(r, "图片", u))
+                Thread.sleep(150)
+                press(279)   // KEYCODE_PASTE
+            }.onFailure { Duo.note("图存好了，没粘贴：" + raw(it)) }.isSuccess
+        }
+
+        private fun press(key: Int) { for (a in 0..1) control(*ByteBuffer.allocate(14).put(0).put(a.toByte()).putInt(key).putInt(0).putInt(0).array()) }
 
         fun attach(k: String, c: Socket) {
             if (k != "c") { (relays[k] ?: return c.close()).join(c); return }
@@ -427,6 +472,7 @@ class DuoHost : Service() {
                     // 这两样要跑命令，慢的时候好几秒，不能挡着回话
                     "home" -> thread(name = "duo-home") { runCatching { home() } }
                     "recents" -> thread(name = "duo-recents") { runCatching { recents() } }
+                    "apps" -> thread(name = "duo-names") { tell(c, "apps " + android.util.Base64.encodeToString(runCatching { names() }.getOrDefault(emptyList()).joinToString("\n").toByteArray(), android.util.Base64.NO_WRAP)) }
                     "undo" -> DuoDesk.away()
                     "hide" -> relays["v"]?.show(false)
                     "show" -> relays["v"]?.show(true)
@@ -491,7 +537,7 @@ class DuoHost : Service() {
         fun close(reason: String, tellEnd: Boolean = false) {
             synchronized(this) { if (closed) return; closed = true }
             Duo.note("结束：$reason，共 ${(System.currentTimeMillis() - began) / 60_000} 分钟，黑过 $blacks 次")
-            if (session === this) { session = null; DuoDiag.session = null; Duo.live = false; nm.notify(ID, status()) }
+            if (session === this) { session = null; DuoDiag.session = null; Duo.live = false; if (!quit) nm.notify(ID, status()) }
             // 断开按钮在主线程上点，连接的事放后台做
             thread(name = "duo-end") {
                 cmd?.let { c -> if (tellEnd) tell(c, "end"); runCatching { c.close() } }
@@ -524,7 +570,7 @@ class DuoHost : Service() {
                 s.any { it in '一'..'鿿' } -> s
                 all.any { it is java.net.SocketTimeoutException } -> "另一台没有回应"
                 all.any { it is javax.net.ssl.SSLException && it.message.orEmpty().contains("ert") } -> "配对对不上，解除配对再连一次"
-                all.any { it is java.net.ConnectException || it is java.net.NoRouteToHostException || it is java.net.UnknownHostException } -> "找不到另一台，插上线或连同一个 Wi-Fi"
+                all.any { it is java.net.ConnectException || it is java.net.NoRouteToHostException || it is java.net.UnknownHostException } -> "找不到另一台，看看它的双机互联开没开，线插没插"
                 all.any { it is IOException } -> "连接断了"
                 else -> "出错了：$s"
             }
@@ -538,7 +584,17 @@ class DuoHost : Service() {
             thread(name = "duo-forget") { runCatching { DuoSh.ensure(ctx.applicationContext); DuoSh.shell("cmd companiondevice disassociate 0 com.android.shell $VD_MAC") }; DuoGate.quit() }
         }
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, DuoHost::class.java)) }
-        /** App 打开时：放兜里这台把服务带起来；拿手上这台没点过断开，就接着连。 */
-        fun sync(ctx: Context) { Duo.init(ctx); if (Duo.role == "host") go(ctx) else if (Duo.role == "screen") { DuoUsb.start(ctx); if (Duo.hold) DuoStay.go(ctx) } }
+        fun on(ctx: Context) { Duo.wake(true); go(ctx) }
+        /** 总开关关掉：服务、通知、锁都停，开着的应用一起关。授权和配对留着。 */
+        fun off(ctx: Context) { Duo.wake(false); stop(ctx) }
+        @Volatile private var me: DuoHost? = null
+        /** 三星上现在开着哪些应用的名字。要跑命令，别在主线程上叫。 */
+        fun apps(): List<String> = runCatching { me?.session?.names() }.getOrNull().orEmpty()
+        /** App 打开时：总开关开着才把服务带起来，关着什么都不启动。 */
+        fun sync(ctx: Context) {
+            Duo.init(ctx)
+            if (Duo.role == "host") { if (Duo.peer.isNotEmpty()) { if (Duo.awake) go(ctx) else runCatching { DuoGate.start() } } }   // 口子留着，授权进程连上就不用反复来找
+            else if (Duo.role == "screen" && Duo.hold) DuoStay.go(ctx)
+        }
     }
 }

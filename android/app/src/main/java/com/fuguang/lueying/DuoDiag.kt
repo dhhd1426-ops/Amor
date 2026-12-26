@@ -85,6 +85,7 @@ internal object DuoDiag {
         fun part(rows: List<Row>, log: String) { rows.forEach { append(if (it.ok == false) "✗ " else "· ").append(it.name).append("：").append(it.value).append('\n') }; if (log.isNotEmpty()) append("记录\n").append(log).append('\n') }
         append("双机互联诊断 ").append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(Date())).append("\n\n【这台】\n")
         part(mine(ctx), tail())
+        if (Duo.role == "host") return@buildString   // 问不到对面，要两台的就在拿手上那台点
         append("\n【另一台】\n")
         if (far == null) append("没有回应，拿不到\n") else part(far.first, far.second)
     }

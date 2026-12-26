@@ -14,12 +14,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,12 +54,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -68,35 +81,46 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal val duoIc = Ic("M5.5 3.5h6A1.5 1.5 0 0 1 13 5v3M8 17.5H5.5A1.5 1.5 0 0 1 4 16V5a1.5 1.5 0 0 1 1.5-1.5M12.500 8h6A1.5 1.5 0 0 1 20 9.5v9.500a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 11 19V9.5A1.5 1.5 0 0 1 12.500 8M14.700 17.800h1.600")
+private val pulseIc = Ic("M3.500 12.500h4l2.500-7 4 13 2.500-6h4")
 private val keyIc = Ic("M11.200 12.300L20 3.500M16 7.500l3 3", circles = listOf(floatArrayOf(8f, 15.500f, 4.500f)))
 private val cableIc = Ic("M12 21v-6M8 9h8v3a4 4 0 0 1-8 0zM10 9V4.500M14 9V4.500")
 private val phoneIc = Ic("M8.500 3h7A1.5 1.5 0 0 1 17 4.500v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.500v-15A1.5 1.5 0 0 1 8.500 3M11 18h2")
 
 /**
  * 「我的 › 功能 › 双机互联」（原型 Xo9MTQTXF9uYcrFaV2f3Tz）：先选这台放兜里还是拿手上。
- * 放兜里：插数据线，或者授权无线调试再亮码 → 等用 / 连着（断开）。拿手上：插线或扫码 → 操控页（DuoView）；没断开过，点进来直接就是操控页。
+ * 放兜里：插数据线，或者授权无线调试再亮码 → 等用 / 连着。拿手上：插线或扫码 → 操控页（DuoView）；开着时点进来直接就是操控页。
+ * 配好以后右上角是总开关：关着什么都不跑，只有自己点才打开，不用重新配对。
  */
 @Composable
 internal fun DuoPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     remember { Duo.init(ctx); 0 }
-    LaunchedEffect(Duo.role) { if (Duo.role == "screen") DuoUsb.start(ctx) }
+    // 还没配上时才在这儿盯着线；配好以后跟着总开关走
+    LaunchedEffect(Duo.role) { if (Duo.role == "screen" && Duo.peer.isEmpty()) DuoUsb.start(ctx) }
+    DisposableEffect(Unit) { onDispose { if (!Duo.hold) DuoUsb.stop() } }
     LaunchedEffect(Duo.hold, Duo.fresh, Duo.peer) {
-        if (Duo.role == "screen" && Duo.peer.isNotEmpty() && (Duo.hold || Duo.fresh)) { Duo.fresh = false; DuoView.open(ctx); onBack() }
+        if (Duo.role == "screen" && Duo.peer.isNotEmpty() && (Duo.hold || Duo.fresh)) { Duo.keep(true); Duo.fresh = false; DuoView.open(ctx); onBack() }
     }
     val step = when {
         Duo.role == "" -> "pick"
         Duo.role == "screen" -> if (Duo.peer.isEmpty()) "scan" else "enter"
-        Duo.live -> "live"
         Duo.peer.isNotEmpty() -> "ready"   // 插线配上的不用再授权无线
         !Duo.granted -> "grant"
         else -> "code"
     }
+    // 配对到一半：服务得在，二维码和授权才有
+    LaunchedEffect(step) { if ((step == "grant" || step == "code") && !Duo.awake) DuoHost.on(ctx) }
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
-        CardPageHead("双机互联", onBack = {
-            // 还没配上时，返回先回到「选哪台」
-            if (step == "scan" || step == "grant" || step == "code") { DuoHost.stop(ctx); Duo.pick("") } else onBack()
-        })
+        Box {
+            CardPageHead("双机互联", onBack = {
+                // 还没配上时，返回先回到「选哪台」
+                if (step == "scan" || step == "grant" || step == "code") { DuoHost.off(ctx); DuoUsb.stop(); Duo.pick("") } else onBack()
+            })
+            if (Duo.role != "") Row(Modifier.align(Alignment.TopEnd).padding(end = 44.dp).height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                PressSurface({ DuoDiagView.open(ctx) }, Modifier.size(40.dp), shape = CircleShape, fill = Color.Transparent, pressScale = .9f, label = "诊断") { SvgIcon(pulseIc, Page.muted, 20.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+                if (step == "ready" || step == "enter") { Spacer(Modifier.width(6.dp)); Power(ctx) }
+            }
+        }
         AnimatedContent(step, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn(tween(260, 60)) togetherWith fadeOut(tween(180)) }, label = "duo") { s ->
             when (s) {
                 "pick" -> Pick(ctx)
@@ -106,19 +130,14 @@ internal fun DuoPage(onBack: () -> Unit) {
                         "grant" -> Grant(ctx)
                         "code" -> Code()
                         "enter" -> Enter(ctx)
-                        "live" -> {
-                            Art("pocket-in", Modifier.height(260.dp))
-                            Big(Duo.peer)
-                            LiquidPill("断开", duoIc, { DuoHost.go(ctx, "end") })
-                        }
                         else -> {
-                            Art("pocket", Modifier.height(260.dp))
-                            Spacer(Modifier.height(18.dp))
-                            Line(phoneIc, Duo.peer) { Dot(); Txt("等它连接", Page.muted, 13.sp) }
-                            Forget { DuoHost.forget(ctx) }
+                            Sleepy(Duo.awake) { Art(if (Duo.live) "pocket-in" else "pocket", Modifier.height(260.dp)) }
+                            Big(Duo.peer)
+                            How(if (Duo.live) "正在使用" else if (Duo.awake) "等它连接" else "")
+                            if (!Duo.awake) Forget { DuoHost.forget(ctx) }
                         }
                     }
-                    if (s == "ready" || s == "live" || s == "enter") Stay(ctx)
+                    if (s == "ready" || s == "enter") Stay(ctx)
                     if (Duo.log.isNotEmpty()) Log(ctx)
                     Spacer(Modifier.height(24.dp))
                 }
@@ -130,7 +149,7 @@ internal fun DuoPage(onBack: () -> Unit) {
 @Composable
 private fun Pick(ctx: Context) {
     Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
-        Tile("放兜里", "pocket", Modifier.weight(1f)) { Duo.pick("host"); DuoHost.go(ctx) }
+        Tile("放兜里", "pocket", Modifier.weight(1f)) { Duo.pick("host"); DuoHost.on(ctx) }
         Spacer(Modifier.height(10.dp))
         Tile("拿手上", "hand", Modifier.weight(1f)) { Duo.pick("screen") }
     }
@@ -156,6 +175,61 @@ private fun Art(name: String, modifier: Modifier) {
             }.getOrNull()
         }
         if (bmp != null) Image(bmp, null, Modifier.fillMaxSize())
+    }
+}
+
+/** 关着的时候画淡下去，像睡了。 */
+@Composable
+private fun Sleepy(on: Boolean, art: @Composable () -> Unit) {
+    val a by animateFloatAsState(if (on) 1f else .42f, tween(420), label = "sleep")
+    Box(Modifier.graphicsLayer { alpha = a }) { art() }
+}
+
+@Composable
+private fun How(text: String) = Crossfade(text, Modifier.height(24.dp), tween(200), label = "how") { Txt(it, Page.muted, 14.sp, align = TextAlign.Center) }
+
+/** 总开关。三星上还开着应用时，先说清楚哪些会一起关；拿手上那台关的时候在操控页里问，这里只管打开。 */
+@Composable
+private fun Power(ctx: Context) {
+    val scope = rememberCoroutineScope()
+    val host = Duo.role == "host"
+    var ask by remember { mutableStateOf<List<String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    CardSwitch(if (host) Duo.awake else Duo.hold, "双机互联") { v ->
+        if (busy) return@CardSwitch
+        if (!host) { if (v) Duo.fresh = true }
+        else if (v) DuoHost.on(ctx)
+        else if (!Duo.live) DuoHost.off(ctx)
+        else { busy = true; scope.launch { val a = withContext(Dispatchers.IO) { DuoHost.apps() }; busy = false; if (a.isEmpty()) DuoHost.off(ctx) else ask = a } }
+    }
+    Ask(ask, { ask = null }) { ask = null; DuoHost.off(ctx) }
+}
+
+@Composable
+private fun Ask(apps: List<String>?, onNo: () -> Unit, onYes: () -> Unit) {
+    val t = remember { Animatable(0f) }
+    var kept by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(apps) {
+        if (apps != null) { kept = apps; t.animateTo(1f, spring(dampingRatio = .78f, stiffness = 380f)) }
+        else if (kept != null) { t.animateTo(0f, tween(200)); kept = null }
+    }
+    val a = apps ?: kept ?: return
+    Popup(
+        popupPositionProvider = remember { object : PopupPositionProvider { override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) = IntOffset.Zero } },
+        onDismissRequest = onNo, properties = PopupProperties(focusable = true),
+    ) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = t.value.coerceIn(0f, 1f) }.background(Color.Black.copy(alpha = .5f)).pointerInput(Unit) { detectTapGestures { onNo() } }, contentAlignment = Alignment.Center) {
+            Column(Modifier.padding(horizontal = 40.dp).widthIn(max = 320.dp).fillMaxWidth().graphicsLayer { val k = .9f + .1f * t.value; scaleX = k; scaleY = k }
+                .pointerInput(Unit) { detectTapGestures { } }.background(Skin.pop, RoundedCornerShape(22.dp)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Txt(a.take(4).joinToString("、") + if (a.size > 4) " 等 ${a.size} 个应用会一起关" else " 会一起关", Page.ink, 16.sp, Modifier.padding(vertical = 6.dp), align = TextAlign.Center, lineHeight = 24.sp)
+                Spacer(Modifier.height(12.dp))
+                Row {
+                    PressSurface(onNo, Modifier.weight(1f).height(42.dp), RoundedCornerShape(12.dp), fill = CardBlock, pressScale = .96f, label = "取消") { Txt("取消", Page.ink, 14.5.sp, Modifier.align(Alignment.Center)) }
+                    Spacer(Modifier.width(8.dp))
+                    PressSurface(onYes, Modifier.weight(1f).height(42.dp), RoundedCornerShape(12.dp), fill = Skin.accent, pressedFill = Skin.accent, pressScale = .96f, label = "关掉") { Txt("关掉", Skin.onAccent, 14.5.sp, Modifier.align(Alignment.Center), weight = FontWeight.SemiBold) }
+                }
+            }
+        }
     }
 }
 
@@ -272,10 +346,8 @@ private fun Scan() {
 
 @Composable
 private fun Enter(ctx: Context) {
-    Art("hand", Modifier.height(300.dp))
+    Sleepy(false) { Art("hand", Modifier.height(300.dp)) }
     Big(Duo.peer)
-    LiquidPill("连接", duoIc, { Duo.fresh = true })
-    if (DuoUsb.note.isNotEmpty()) Txt(DuoUsb.note, Page.muted, 13.5.sp, Modifier.padding(top = 14.dp), align = TextAlign.Center)
     Forget { DuoStay.stop(ctx); DuoView.bye(); Duo.forget() }
 }
 
