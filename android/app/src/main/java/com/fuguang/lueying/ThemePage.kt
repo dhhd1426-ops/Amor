@@ -65,9 +65,9 @@ internal fun ThemePage(onBack: () -> Unit) {
             Skin.grad,
             enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(320, easing = Curves.decel)) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, 80)),
             exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(240, easing = Curves.accel)) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)),
-        ) { GradPalettes() }
+        ) { Column { GradPalettes(); if (SandLook.bad.isNotEmpty()) DiagBox(SandLook.diag(androidx.compose.ui.platform.LocalContext.current)) } }
         }
-        Txt("侧栏、悬浮卡片和聊天页跟着换。暗黑优雅、白色、渐变不放背景画面；看视频、浏览网页的地方一直是深色。", Page.muted.copy(alpha = .8f), 11.5.sp, Modifier.padding(horizontal = 8.dp, vertical = 8.dp), lineHeight = 19.sp)
+        Txt("侧栏、悬浮卡片和聊天页跟着换。暗黑优雅、白色、渐变不放壁纸；看视频、浏览网页的地方一直是深色。", Page.muted.copy(alpha = .8f), 11.5.sp, Modifier.padding(horizontal = 8.dp, vertical = 8.dp), lineHeight = 19.sp)
         Column(Modifier.spot("card")) { CardSection() }
         SideSection()
         Column(Modifier.spot("icon")) { IconSection() }

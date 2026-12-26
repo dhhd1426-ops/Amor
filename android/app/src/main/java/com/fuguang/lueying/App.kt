@@ -175,6 +175,7 @@ fun FuguangApp(prefs: Prefs, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
         val backBlur by androidx.compose.animation.core.animateDpAsState(
             when {
                 zen -> 0.dp
+                Skin.grad -> 0.dp // 流沙不糊：糊了就看不见一粒一粒的沙，聊天时它自己会退淡
                 Walls.clear -> 0.dp // 壁纸页：要看清楚才好调构图
                 chatState.messages.isEmpty() && !chatState.busy -> 0.dp
                 else -> 18.dp
@@ -193,6 +194,11 @@ fun FuguangApp(prefs: Prefs, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
                         onFailed = { paused = true },
                     )
                     Shade(dim = dim / 100f, compact = compact, zen = zen)
+                } else if (Skin.grad) {
+                    // 整页的「我的」、下载页、助理自己的聊天背景会把沙整个盖住：那时停住不画
+                    val covered = Downloads.open || (MineCard.open && Skin.wholeCards && (mineNav.screen == "mine" || mineNav.screen == "usage")) || (!Walls.clear && AssistantExt.of(Memory.active).background != null)
+                    val busyTop = !Shell.cardDown(chatState.messages.isEmpty() && !chatState.busy) || MineCard.open || NoteCard.open || Projects.open
+                    SandSky(playing = playing && !covered, calm = !zen && busyTop)
                 } else Box(Modifier.fillMaxSize().background(Skin.pageBrush))
                 // 助理设置 › 聊天背景
                 if (!Walls.clear) AssistantBackdrop()

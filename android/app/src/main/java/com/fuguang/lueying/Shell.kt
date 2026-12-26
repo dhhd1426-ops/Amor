@@ -132,6 +132,8 @@ object Shell {
     var query by mutableStateOf("")
     /** 现在看得见的是不是对话页。 */
     val chatShown get() = tab == CHAT && !search
+    /** 内容卡沉在底下、背景整张露着：磨砂和渐变主题，对话页还没说话。 */
+    fun cardDown(hello: Boolean) = (Skin.frost || Skin.grad) && hello && chatShown
     /** 项目页右上角的排序菜单（ShellSortMenu）。 */
     var sortOpen by mutableStateOf(false)
     var sortShutAt = 0L
@@ -187,12 +189,12 @@ private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizonta
 
 /**
  * 垫在最底下：内容卡，和另外三页的大标题。
- * 透明磨砂主题、对话页还没说话（[hello]）：卡沉在屏幕底下，背景画面整张露着；发出第一条它从底下升上来，
+ * 透明磨砂、渐变主题，对话页还没说话（[hello]）：卡沉在屏幕底下，背景画面整张露着；发出第一条它从底下升上来，
  * 过头一点再落定（k260、阻尼比 .806），新对话时沉回去（k520、不回弹）。原型 EeMHNaKpPbChs9As4Np5jW。
  */
 @Composable
 internal fun ShellCard(hello: Boolean) {
-    val up = !(Skin.frost && hello && Shell.tab == Shell.CHAT && !Shell.search)
+    val up = !Shell.cardDown(hello)
     val still = Toy.still()
     val rise = remember { Animatable(if (up) 1f else 0f) }
     LaunchedEffect(up) {
