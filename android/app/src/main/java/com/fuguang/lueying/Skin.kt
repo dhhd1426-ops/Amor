@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.SolidColor
  * - frost 透明磨砂（默认）：背景画面一直在，侧栏和悬浮卡片是磨砂玻璃，透出后面的画面。
  * - dark 暗黑优雅：照 Claude App 深色，深灰实底，不放背景画面。
  * - light 白色：照 Claude App 浅色，米白底黑字，不放背景画面。
- * - grad 渐变（第 327 版）：八套「神仙渐变」配色（见 Grad），上下两色竖着渐变铺满，侧栏和卡片是白色磨砂，
+ * - grad 渐变（第 327 版）：八套「神仙渐变」配色（见 Grad），上下两色竖着渐变铺满，上面是同色的流沙（SandSky.kt），侧栏和卡片是白色磨砂，
  *   点缀色（原来的杏色）换成每套的字色，正文是字色压深。配色位置 [pal] 是连续的，主题页滑到两套中间就是两套各一半。
  * 颜色都是普通 getter，读的是 [id] 这个 state：组合和绘制时读到就会跟着换。
  * 播放器、浏览器、作品全屏这些「看东西」的地方一直是深色，用 Page.INK / MUTED / LINE。
@@ -31,7 +31,7 @@ object Skin {
         Option(FROST, "透明磨砂", "透出背景画面"),
         Option(DARK, "暗黑优雅", "深灰实底，安静"),
         Option(LIGHT, "白色", "米白底，黑字"),
-        Option(GRAD, "渐变", "八套配色，滑着换"),
+        Option(GRAD, "渐变", "流动的沙，八套配色"),
     )
 
     var id by mutableStateOf(FROST)
@@ -178,6 +178,13 @@ object Grad {
         )
         lastPos = pos; last = n
         return n
+    }
+
+    /** 上色、下色、字色三个 OKLab，连着九个数（流沙用）。 */
+    fun labs(pos: Float): FloatArray {
+        val p = pos.coerceIn(0f, all.lastIndex.toFloat()); val i = p.toInt().coerceAtMost(all.lastIndex); val j = (i + 1).coerceAtMost(all.lastIndex); val t = p - i
+        val x = labs[i]; val y = labs[j]
+        return listOf(mix(x.first, y.first, t), mix(x.second, y.second, t), mix(x.third, y.third, t)).flatMap { listOf(it.l, it.a, it.b) }.toFloatArray()
     }
 
     /** 主题页上一套的字色（压深一点，放在浅色卡片上看得清）。 */
