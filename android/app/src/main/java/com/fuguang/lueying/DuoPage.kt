@@ -69,16 +69,21 @@ import kotlinx.coroutines.withContext
 
 internal val duoIc = Ic("M5.5 3.5h6A1.5 1.5 0 0 1 13 5v3M8 17.5H5.5A1.5 1.5 0 0 1 4 16V5a1.5 1.5 0 0 1 1.5-1.5M12.500 8h6A1.5 1.5 0 0 1 20 9.5v9.500a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 11 19V9.5A1.5 1.5 0 0 1 12.500 8M14.700 17.800h1.600")
 private val keyIc = Ic("M11.200 12.300L20 3.500M16 7.500l3 3", circles = listOf(floatArrayOf(8f, 15.500f, 4.500f)))
+private val cableIc = Ic("M12 21v-6M8 9h8v3a4 4 0 0 1-8 0zM10 9V4.500M14 9V4.500")
 private val phoneIc = Ic("M8.500 3h7A1.5 1.5 0 0 1 17 4.500v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.500v-15A1.5 1.5 0 0 1 8.500 3M11 18h2")
 
 /**
  * 「我的 › 功能 › 双机互联」（原型 Xo9MTQTXF9uYcrFaV2f3Tz）：先选这台放兜里还是拿手上。
- * 放兜里：授权无线调试 → 亮码 → 等用 / 正在用（收回）。拿手上：扫码 → 进入。
+ * 放兜里：插数据线，或者授权无线调试再亮码 → 等用 / 连着（断开）。拿手上：插线或扫码 → 操控页（DuoView）；没断开过，点进来直接就是操控页。
  */
 @Composable
 internal fun DuoPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     remember { Duo.init(ctx); 0 }
+    LaunchedEffect(Duo.role) { if (Duo.role == "screen") DuoUsb.start(ctx) }
+    LaunchedEffect(Duo.hold, Duo.fresh, Duo.peer) {
+        if (Duo.role == "screen" && Duo.peer.isNotEmpty() && (Duo.hold || Duo.fresh)) { Duo.fresh = false; DuoView.open(ctx); onBack() }
+    }
     val step = when {
         Duo.role == "" -> "pick"
         Duo.role == "screen" -> if (Duo.peer.isEmpty()) "scan" else "enter"
@@ -103,17 +108,18 @@ internal fun DuoPage(onBack: () -> Unit) {
                         "enter" -> Enter(ctx)
                         "live" -> {
                             Art("pocket-in", Modifier.height(260.dp))
-                            Big("正在 ${Duo.peer} 上使用")
-                            LiquidPill("收回", duoIc, { DuoHost.go(ctx, "end") })
+                            Big(Duo.peer)
+                            LiquidPill("断开", duoIc, { DuoHost.go(ctx, "end") })
                         }
                         else -> {
                             Art("pocket", Modifier.height(260.dp))
                             Spacer(Modifier.height(18.dp))
-                            Line(phoneIc, Duo.peer) { Dot(); Txt("已配对", Page.muted, 13.sp) }
+                            Line(phoneIc, Duo.peer) { Dot(); Txt("等它连接", Page.muted, 13.sp) }
                             Forget { DuoHost.forget(ctx) }
                         }
                     }
-                    if (Duo.role == "host" && Duo.log.isNotEmpty()) Log(ctx)
+                    if (s == "ready" || s == "live" || s == "enter") Stay(ctx)
+                    if (Duo.log.isNotEmpty()) Log(ctx)
                     Spacer(Modifier.height(24.dp))
                 }
             }
@@ -177,9 +183,8 @@ private fun Forget(onClick: () -> Unit) {
 /** 授权：配对码在系统设置里，切走就没了，所以在通知里填。通知没开先要通知。 */
 @Composable
 private fun Grant(ctx: Context) {
-    fun toSettings() {
-        DuoHost.go(ctx, "pair")
-        val key = "toggle_adb_wireless"
+    fun toSettings(key: String = "toggle_adb_wireless") {
+        if (key != "enable_adb") DuoHost.go(ctx, "pair")
         val i = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(":settings:fragment_args_key", key).putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) })
         val dev = Settings.Global.getInt(ctx.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
@@ -190,16 +195,25 @@ private fun Grant(ctx: Context) {
         }
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) toSettings() else Duo.pairNote = "要允许通知，配对码在通知里填" }
+    // 线接反了要到系统那边切，这里盯着
+    var turned by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { while (true) { turned = DuoUsb.hostNote(ctx); delay(2000) } }
+    val usb = remember(Keep.ver, turned) { Settings.Global.getInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1 }
     Art("pocket", Modifier.height(260.dp))
     Spacer(Modifier.height(18.dp))
-    Line(keyIc, "无线调试授权") {
+    Line(cableIc, if (usb) "插上数据线就行" else "数据线") {
+        if (usb) Dot() else Go("去打开") { toSettings("enable_adb") }
+    }
+    Spacer(Modifier.height(10.dp))
+    Line(keyIc, "无线") {
         PressSurface({
             if (Build.VERSION.SDK_INT < 30) Duo.pairNote = "这台系统太旧，要安卓 11 以上"
             else if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
             else toSettings()
         }, fill = Skin.accent, pressedFill = Skin.accent, label = "去授权") { Txt("去授权", Skin.onAccent, 13.5.sp, Modifier.padding(horizontal = 16.dp, vertical = 9.dp), weight = FontWeight.SemiBold) }
     }
-    if (Duo.pairNote.isNotEmpty()) Txt(Duo.pairNote, Page.muted, 13.5.sp, Modifier.padding(top = 14.dp), align = TextAlign.Center)
+    val note = turned.ifEmpty { Duo.pairNote }
+    if (note.isNotEmpty()) Txt(note, Page.muted, 13.5.sp, Modifier.padding(top = 14.dp), align = TextAlign.Center)
 }
 
 @Composable
@@ -240,7 +254,7 @@ private fun Scan() {
                         busy = true; note = "正在配对"
                         scope.launch {
                             val got = withContext(Dispatchers.IO) { runCatching { DuoView.pair(t) } }
-                            got.onSuccess { Duo.link(it) }.onFailure { note = "没连上：" + DuoHost.why(it); delay(1800); busy = false }
+                            got.onSuccess { Duo.fresh = true; Duo.link(it) }.onFailure { note = "没连上：" + DuoHost.why(it); delay(1800); busy = false }
                         }
                     }
                     cam.resume()
@@ -250,8 +264,9 @@ private fun Scan() {
             }
             if (busy) LoadRing(Color.White, 30.dp)
         }
-        Big("扫另一台上的码")
-        if (note.isNotEmpty()) Txt(note, Page.muted, 13.5.sp, align = TextAlign.Center)
+        Big("插数据线，或扫另一台上的码")
+        val say = note.ifEmpty { DuoUsb.note }
+        if (say.isNotEmpty()) Txt(say, Page.muted, 13.5.sp, align = TextAlign.Center)
     }
 }
 
@@ -259,8 +274,22 @@ private fun Scan() {
 private fun Enter(ctx: Context) {
     Art("hand", Modifier.height(300.dp))
     Big(Duo.peer)
-    LiquidPill("进入", duoIc, { DuoView.open(ctx) })
-    Forget { DuoView.bye(); Duo.forget() }
+    LiquidPill("连接", duoIc, { Duo.fresh = true })
+    if (DuoUsb.note.isNotEmpty()) Txt(DuoUsb.note, Page.muted, 13.5.sp, Modifier.padding(top = 14.dp), align = TextAlign.Center)
+    Forget { DuoStay.stop(ctx); DuoView.bye(); Duo.forget() }
+}
+
+@Composable
+private fun Go(text: String, onClick: () -> Unit) {
+    PressSurface(onClick, fill = Skin.accent, pressedFill = Skin.accent, label = text) { Txt(text, Skin.onAccent, 13.5.sp, Modifier.padding(horizontal = 16.dp, vertical = 9.dp), weight = FontWeight.SemiBold) }
+}
+
+/** 这台手机还差哪几步才不会在后台把 Amor 关掉（和「让她能按时找你」同一套，开过的不再列）。 */
+@Composable
+private fun Stay(ctx: Context) {
+    val steps = remember(Keep.ver) { runCatching { Keep.needs(ctx).filter { it.key != "exact" } }.getOrDefault(emptyList()) }
+    Spacer(Modifier.height(8.dp))
+    for (s in steps) { Line(keyIc, s.title) { Go("去打开") { s.go(ctx) } }; Spacer(Modifier.height(10.dp)) }
 }
 
 /** 主机最近一场的记录：测熄屏时看黑没黑过，能整段复制。 */

@@ -36,10 +36,10 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
 /**
- * 双机互联（最小版）：一台放兜里当主机，另一台显示它的独立虚拟屏并操作。
+ * 双机互联：一台放兜里当主机，另一台显示它的独立虚拟屏并操作。
  *
- * 主机这边：Amor 用无线调试和自己配对（DuoAdb），拿到 shell 权限后启动 scrcpy-server 5.1，它开虚拟屏、录屏、录声音、注入触摸（DuoHost）。
- * 屏幕这边：扫主机上的码，走 TLS 直连主机的 Amor，解码显示、播声音、回传触摸（DuoView）。
+ * 主机这边：Amor 用无线调试和自己配对（DuoAdb），或者插数据线由另一台授权（DuoUsb、DuoDoor），拿到 shell 权限后启动 scrcpy-server 5.1，它开虚拟屏、录屏、录声音、注入触摸（DuoHost）。
+ * 屏幕这边：扫主机上的码，走 TLS 直连主机的 Amor，常驻后台解码、播声音（DuoStay），操控页在 DuoView。
  * 两台之间的证书是主机自己签的，指纹和口令都在二维码里：别的设备连不上，路上也看不见内容。
  *
  * 这里放两边共用的：身份、配对信息、连接、状态。只存本机（单独一个设置文件，不进备份：换了手机要重新配对）。
@@ -62,6 +62,11 @@ object Duo {
         private set
     /** 主机：正在被对面使用。 */
     var live by mutableStateOf(false)
+    /** 拿手上这台：没点过断开，就一直连着。 */
+    var hold by mutableStateOf(false)
+        private set
+    /** 刚配上，界面看到了就直接进操控页。 */
+    var fresh by mutableStateOf(false)
     /** 主机：监听端口，0 是还没起来。 */
     var port by mutableStateOf(0)
     /** 主机：授权走到哪一步，界面上显示。 */
@@ -76,19 +81,21 @@ object Duo {
         role = sp.getString("role", "").orEmpty()
         granted = sp.getBoolean("granted", false)
         peer = sp.getString("peer", "").orEmpty()
+        hold = sp.getBoolean("hold", false)
         log = runCatching { logFile.readText() }.getOrDefault("")
     }
 
     fun pick(r: String) { role = r; sp.edit().putString("role", r).apply() }
     fun grant(v: Boolean) { granted = v; sp.edit().putBoolean("granted", v).apply() }
     fun link(name: String) { peer = name; sp.edit().putString("peer", name).apply() }
+    fun keep(v: Boolean) { hold = v; sp.edit().putBoolean("hold", v).apply() }
     fun get(k: String): String = sp.getString(k, "").orEmpty()
     fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
 
     /** 解除配对：口令换新的，旧的那台再也连不上。 */
     fun forget() {
-        sp.edit().remove("role").remove("peer").remove("token").remove("code").apply()
-        role = ""; peer = ""
+        sp.edit().remove("role").remove("peer").remove("token").remove("code").remove("hold").remove("sid").apply()
+        role = ""; peer = ""; hold = false
     }
 
     val myName: String get() = Build.MODEL.let { m -> runCatching { android.provider.Settings.Global.getString(app.contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: m }
@@ -161,11 +168,12 @@ object Duo {
     fun bindPort(ctx: SSLContext): java.net.ServerSocket =
         runCatching { ctx.serverSocketFactory.createServerSocket(PORT) }.getOrElse { ctx.serverSocketFactory.createServerSocket(0) }
 
-    /** 屏幕这边连主机，先试记着的地址，不通再在局域网里找（路由器换了地址）。[hello] 是第一行。 */
+    /** 屏幕这边连主机，插着线先走线，再试记着的地址，不通再在局域网里找（路由器换了地址）。[hello] 是第一行。 */
     fun dial(host: JSONObject, hello: JSONObject): SSLSocket {
         val fp = host.getString("fp")
         val spots = host.optString("ip").split(',').filter { it.isNotBlank() }.map { it to host.getInt("port") }
         var err: Exception? = null
+        DuoUsb.port.let { if (it > 0) try { return open("127.0.0.1", it, fp, host, hello) } catch (e: Exception) { err = e } }
         for ((ip, p) in spots) try { return open(ip, p, fp, host, hello) } catch (e: Exception) { err = e }
         val found = find(fp) ?: throw (err ?: java.io.IOException("找不到主机"))
         val s = open(found.first, found.second, fp, host, hello)

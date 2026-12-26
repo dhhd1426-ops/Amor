@@ -1,0 +1,273 @@
+package com.fuguang.lueying
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
+import android.os.Build
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.muntashirakon.adb.AdbConnection
+import io.github.muntashirakon.adb.AdbStream
+import org.json.JSONObject
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlin.concurrent.thread
+
+/**
+ * 拿手上这台的数据线：这台当 USB 主控，用 adb 协议跟兜里那台说话（那台只要开 USB 调试，不用 Wi-Fi，不用配对码）。
+ *
+ * 线上只做三件事：问那台的 Amor 要配对码（DuoDoor）、拉起它那边的常驻小进程（DuoShell）、把那台 Amor 的端口接到本机一个口子上。
+ * 之后走的还是同一套加密连接（[Duo.dial] 先试这个口子），所以拔线就换回无线，插线就换过来，那边开着的应用不受影响。
+ */
+internal object DuoUsb {
+    /** 卡在哪一步、怎么办，界面上显示。空的就是没事。 */
+    var note by mutableStateOf("")
+        private set
+    /** 线那头接到本机的口子，0 是没有。 */
+    @Volatile var port = 0
+        private set
+
+    private const val ASK = "com.fuguang.lueying.DUO_USB"
+    private const val STATE = "android.hardware.usb.action.USB_STATE"
+    private const val SAMSUNG = 0x04e8
+    private const val XIAOMI = 0x2717
+
+    private lateinit var app: Context
+    private var on = false
+    private var turned = false
+    private var asked = ""
+    private var adb: AdbConnection? = null
+    private var bridge: ServerSocket? = null
+    private val work = Executors.newSingleThreadExecutor { Thread(it, "duo-usb") }
+    private val um by lazy { app.getSystemService(Context.USB_SERVICE) as UsbManager }
+
+    /** 从这会儿起盯着线。多次调没关系。 */
+    fun start(ctx: Context) {
+        if (!on) {
+            on = true; app = ctx.applicationContext
+            val f = IntentFilter(ASK).apply { addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED); addAction(UsbManager.ACTION_USB_DEVICE_DETACHED); addAction(STATE) }
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (i.action == STATE) turned = i.getBooleanExtra("connected", false) && !i.getBooleanExtra("host_connected", false)
+                    if (i.action == UsbManager.ACTION_USB_DEVICE_DETACHED) { asked = ""; if (find()?.first?.deviceName == null) work.execute { drop() } }
+                    look()
+                }
+            }
+            // USB 的广播是系统发的；授权结果是自己的 PendingIntent，指了包名
+            if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED) else @Suppress("UnspecifiedRegisterReceiverFlag") app.registerReceiver(r, f)
+        }
+        look()
+    }
+
+    private fun find(): Pair<UsbDevice, UsbInterface>? {
+        for (d in um.deviceList.values) for (n in 0 until d.interfaceCount) {
+            val i = d.getInterface(n)
+            if (i.interfaceClass == 0xff && i.interfaceSubclass == 0x42 && i.interfaceProtocol == 1) return d to i
+        }
+        return null
+    }
+
+    private fun look() {
+        if (Duo.role != "screen") { note = ""; return }
+        if (port != 0) { note = ""; return }
+        val hit = find()
+        if (hit == null) {
+            note = when {
+                um.deviceList.values.any { it.vendorId == SAMSUNG } -> "线插上了，另一台没开 USB 调试。去它的开发者选项里打开"
+                turned -> "线接反了，现在是另一台在主控。在它的通知栏点「USB」那条，把 USB 控制方改成「连接的设备」"
+                else -> ""
+            }
+            return
+        }
+        val d = hit.first
+        if (!um.hasPermission(d)) {
+            note = "在弹窗里点「确定」，让 Amor 用这根线"
+            if (asked != d.deviceName) {
+                asked = d.deviceName
+                val pi = PendingIntent.getBroadcast(app, 0, Intent(ASK).setPackage(app.packageName), if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                um.requestPermission(d, pi)
+            } else note = "没允许用这根线，拔下来再插一次"
+            return
+        }
+        work.execute { if (port == 0) try { join(hit.first, hit.second) } catch (e: Exception) { drop(); Duo.note("数据线：" + DuoHost.why(e)); note = "数据线没连上：" + DuoHost.why(e) + "。拔下来再插一次" } }
+    }
+
+    private fun join(d: UsbDevice, i: UsbInterface) {
+        note = "正在用数据线连接"
+        val link = UsbSocket(um.openDevice(d) ?: throw IOException("打不开"), i)
+        val c = try { AdbConnection.over(link, Duo.identity.key, Duo.identity.cert, "Amor@" + Duo.myName.filter { it.code in 33..126 }, 28) } catch (e: Exception) { link.close(); throw e }
+        adb = c
+        val slow = thread(name = "duo-usb-wait") { try { Thread.sleep(1500); note = "去另一台上点「允许」，勾上「一律允许」" } catch (e: InterruptedException) { } }
+        val ok = try { c.connect(90, TimeUnit.SECONDS, false) } finally { slow.interrupt() }
+        if (!ok) throw IOException("另一台没点「允许」")
+        note = "正在用数据线连接"
+        val me = Base64.encodeToString(Duo.myName.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        var r = ask(c, me)
+        // 那台的 Amor 没开着：替他打开，再问一次
+        if (r == null || r.optString("err").contains("没在运行")) { shell(c, "am start -n ${app.packageName}/.MainActivity"); Thread.sleep(2500); r = ask(c, me) ?: throw IOException("另一台没装这一版 Amor") }
+        r.optString("err").takeIf { it.isNotEmpty() }?.let { throw IOException(it) }
+        r.optString("boot").takeIf { it.isNotEmpty() }?.let { shell(c, it) }
+        val host = Duo.parse(r.getString("code")) ?: throw IOException("另一台回的不对")
+        val far = host.getInt("port")
+        val s = ServerSocket(0, 20, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        bridge = s
+        thread(name = "duo-usb-bridge") {
+            while (!s.isClosed) { val a = runCatching { s.accept() }.getOrNull() ?: continue; thread(name = "duo-usb-pipe") { pipe(a, c, far) } }
+        }
+        val fresh = Duo.peer.isEmpty()
+        Duo.put("code", host.toString()); Duo.link(host.optString("n").ifBlank { "另一台" })
+        port = s.localPort; note = ""
+        if (fresh) Duo.fresh = true
+        DuoStay.moved()
+        // 线断了 adb 连接自己会结束
+        thread(name = "duo-usb-watch") { while (adb === c && c.isConnectionEstablished) Thread.sleep(500); if (adb === c) work.execute { drop() } }
+    }
+
+    private fun ask(c: AdbConnection, me: String): JSONObject? {
+        val t = shell(c, "content call --uri content://${app.packageName}.duo --method join --arg $me", 15)
+        val d = Regex("""\bd=([\w-]+)""").find(t)?.groupValues?.get(1) ?: run { Duo.note("数据线问那台：" + t.take(160)); return null }
+        return runCatching { JSONObject(String(Base64.decode(d, Base64.URL_SAFE))) }.getOrNull()
+    }
+
+    private fun shell(c: AdbConnection, cmd: String, sec: Long = 8): String {
+        val s = c.open("shell:$cmd"); val out = java.io.ByteArrayOutputStream()
+        val t = thread(name = "duo-usb-sh") { val b = ByteArray(8192); runCatching { while (true) { val n = s.read(b, 0, b.size); if (n < 0) break; synchronized(out) { out.write(b, 0, n) } } } }
+        t.join(sec * 1000); runCatching { s.close() }
+        return synchronized(out) { out.toString("UTF-8") }.trim()
+    }
+
+    private fun pipe(a: Socket, c: AdbConnection, far: Int) {
+        var s: AdbStream? = null
+        try {
+            a.tcpNoDelay = true
+            s = c.open("tcp:$far")
+            val up = s
+            thread(name = "duo-usb-up") { runCatching { Duo.pump(a.getInputStream(), up.openOutputStream()) }; runCatching { up.close() }; runCatching { a.close() } }
+            Duo.pump(s.openInputStream(), a.getOutputStream())
+        } catch (e: Exception) { /* 一头断了，两头都关 */ }
+        runCatching { s?.close() }; runCatching { a.close() }
+    }
+
+    private fun drop() {
+        port = 0
+        runCatching { bridge?.close() }; bridge = null
+        val c = adb; adb = null
+        runCatching { c?.close() }
+    }
+
+    /** 兜里那台用：它要是成了主控，对面就连不过来，告诉他怎么切。 */
+    fun hostNote(ctx: Context): String = runCatching {
+        val m = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
+        if (m.deviceList.values.any { it.vendorId == XIAOMI }) "线接反了，现在是这台在主控。下拉通知点「USB」那条，把 USB 控制方改成「连接的设备」" else ""
+    }.getOrDefault("")
+}
+
+/** 把 USB 上的 adb 口子当成一个 Socket 用：一次 write 是一整包，头 24 字节和内容要分两次传。 */
+private class UsbSocket(private val c: UsbDeviceConnection, private val face: UsbInterface) : Socket() {
+    private val inp: UsbEndpoint
+    private val outp: UsbEndpoint
+    private val req = UsbRequest()
+    @Volatile private var shut = false
+
+    init {
+        val e = (0 until face.endpointCount).map { face.getEndpoint(it) }.filter { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+        inp = e.first { it.direction == UsbConstants.USB_DIR_IN }; outp = e.first { it.direction == UsbConstants.USB_DIR_OUT }
+        if (!c.claimInterface(face, true)) { c.close(); throw IOException("这根线正被别的占着") }
+        req.initialize(c, inp)
+    }
+
+    private val input = object : InputStream() {
+        private var buf = ByteArray(0); private var at = 0; private var need = 0
+
+        override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 255 }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            while (at >= buf.size) if (!fill()) return -1
+            val n = minOf(len, buf.size - at)
+            System.arraycopy(buf, at, b, off, n); at += n
+            return n
+        }
+
+        private fun fill(): Boolean {
+            val pack = inp.maxPacketSize
+            if (need == 0) {
+                val h = get(pack) ?: return false
+                if (h.size != 24) return true   // 上一次连接剩下的，丢掉
+                need = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+                buf = h; at = 0
+            } else {
+                // 要读整数个包；那边不会为了凑整补空包
+                val d = get(minOf(CHUNK, (need + pack - 1) / pack * pack)) ?: return false
+                val n = minOf(d.size, need)
+                need -= n; buf = if (n == d.size) d else d.copyOf(n); at = 0
+            }
+            return true
+        }
+
+        private fun get(size: Int): ByteArray? {
+            val bb = ByteBuffer.allocate(size)
+            if (shut || !req.queue(bb)) return null
+            while (true) {
+                if (shut) { req.cancel(); return null }
+                try { c.requestWait(1000) ?: return null; break } catch (e: TimeoutException) { continue }
+            }
+            return bb.array().copyOf(bb.position())
+        }
+    }
+
+    private val output = object : OutputStream() {
+        override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            val head = minOf(24, len)
+            put(b, off, head)
+            if (len > head) put(b, off + head, len - head)
+        }
+
+        private fun put(b: ByteArray, off: Int, len: Int) {
+            var o = off; val end = off + len
+            while (o < end) {
+                if (shut) throw IOException("线断了")
+                val n = c.bulkTransfer(outp, b, o, minOf(CHUNK, end - o), 5000)
+                if (n <= 0) throw IOException("线断了")
+                o += n
+            }
+            // 正好是整包时补一个空包，那边才知道完了
+            if (len % outp.maxPacketSize == 0) c.bulkTransfer(outp, b, 0, 0, 1000)
+        }
+    }
+
+    override fun getInputStream() = input
+    override fun getOutputStream() = output
+    override fun isConnected() = !shut
+    override fun isClosed() = shut
+    override fun setTcpNoDelay(on: Boolean) {}
+
+    override fun close() {
+        synchronized(this) { if (shut) return; shut = true }
+        // 读的线程最多一秒后看到 shut 退出来，再放手
+        thread(name = "duo-usb-close") { Thread.sleep(1300); runCatching { req.close() }; runCatching { c.releaseInterface(face) }; runCatching { c.close() } }
+    }
+
+    private companion object { const val CHUNK = 16 * 1024 }
+}

@@ -106,7 +106,7 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
         Column(Modifier.spot("duo")) {
         MineRow(5, 1f, "双机互联", Duo.peer, onDuo, glyph = { SvgIcon(duoIc, warm, 19.dp, stroke = 1.6f) }) {
             if (Duo.peer.isNotEmpty()) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
-            Txt(if (Duo.live) "使用中" else if (Duo.peer.isNotEmpty()) "已配对" else "未连接", Page.muted, 13.sp)
+            Txt(if (Duo.live || Duo.hold) "连着" else if (Duo.peer.isNotEmpty()) "已配对" else "未连接", Page.muted, 13.sp)
             Spacer(Modifier.width(4.dp))
             SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
         }

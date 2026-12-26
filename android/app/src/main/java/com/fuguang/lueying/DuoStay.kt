@@ -1,0 +1,340 @@
+package com.fuguang.lueying
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.AudioTrack
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.view.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.Socket
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * 拿手上这台的连接，像音乐软件那样一直挂在后台：切去别的应用、锁屏都不断，断网了自己接着连，点「断开」才停。
+ * 画面在 [DuoView]，它不在前台时这里只留声音，画面让主机先别发。协议照 scrcpy 5.1 的 Streamer（视频、声音）。
+ *
+ * 声音和别的应用讲礼貌：对面真出声了才去要音频焦点；被抖音之类拿走就静音，它停了再接着响。
+ */
+class DuoStay : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private val nm by lazy { getSystemService(NOTIFICATION_SERVICE) as NotificationManager }
+    private val am by lazy { getSystemService(AUDIO_SERVICE) as AudioManager }
+    private var link: Link? = null
+    private var tries = 0
+    private var ever = false
+    private var quit = false
+    private var seen = false
+    private var cpu: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+    private var net: ConnectivityManager.NetworkCallback? = null
+    private val again = Runnable { if (link == null) connect() }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        Duo.init(this)
+        nm.createNotificationChannel(NotificationChannel(CH, "双机互联操控", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        val ok = runCatching {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, card(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(ID, card())
+        }.isSuccess
+        if (!ok || Duo.role != "screen" || Duo.get("code").isEmpty() || (i == null && !Duo.hold)) { stopSelf(); return START_NOT_STICKY }
+        when (i?.action) {
+            "end" -> { end(); return START_NOT_STICKY }
+            "mute" -> if (me === this) { mute(); return START_STICKY }
+        }
+        if (me !== this) begin()
+        if (link == null) { tries = 0; main.removeCallbacks(again); connect() }
+        return START_STICKY
+    }
+
+    private fun begin() {
+        me = this; Duo.keep(true); ever = Duo.get("sid").isNotEmpty()
+        cpu = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "amor:duo-stay").apply { setReferenceCounted(false) }
+        @Suppress("DEPRECATION")
+        wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "amor:duo-stay").apply { setReferenceCounted(false); acquire() }
+        renew()
+        // 网一回来马上重连，不等下一次定时
+        net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { main.post { if (!quit && link == null) { tries = 1; main.removeCallbacks(again); main.postDelayed(again, 500) } } } }
+        runCatching { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(net!!) }
+        am.registerAudioPlaybackCallback(others, main)
+    }
+
+    private fun renew() { cpu?.acquire(3600_000L); main.postDelayed({ if (!quit) renew() }, 1800_000L) }
+
+    override fun onDestroy() {
+        quit = true; main.removeCallbacksAndMessages(null)
+        link?.close(); link = null
+        if (me === this) {
+            me = null; phase = ""
+            runCatching { net?.let { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } }
+            runCatching { am.unregisterAudioPlaybackCallback(others) }
+            am.abandonAudioFocusRequest(focus)
+            runCatching { cpu?.release() }; runCatching { wifi?.release() }
+        }
+        super.onDestroy()
+    }
+
+    // ---- 通知 ----
+
+    private fun pi(action: String) = PendingIntent.getService(this, action.hashCode(), Intent(this, DuoStay::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    private fun act(name: String, action: String) = Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), name, pi(action)).build()
+
+    private fun card(): Notification = Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_notify)
+        .setContentTitle(Duo.peer.ifEmpty { "双机互联" })
+        .apply { if (phase == "lost") setContentText("正在重连") }
+        .setOngoing(true).setShowWhen(false).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_TRANSPORT)
+        .setContentIntent(PendingIntent.getActivity(this, ID, Intent(this, DuoView::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        .addAction(act(if (quiet) "打开声音" else "静音", "mute")).addAction(act("断开", "end"))
+        .build()
+
+    private fun tell(p: String = phase, w: String = why) {
+        phase = p; why = w
+        if (!quit) runCatching { nm.notify(ID, card()) }
+        face?.sync()
+    }
+
+    // ---- 连接 ----
+
+    private fun connect() {
+        if (quit) return
+        val host = Duo.parse(Duo.get("code")) ?: return end()
+        if (phase != "lost") tell("go", "")
+        val l = Link(host)
+        link = l
+        l.start()
+    }
+
+    /** 断了：连成过就一直试，越隔越久；一次都没连成过，试几次就停下来说原因。 */
+    private fun lost(l: Link, w: String) = main.post {
+        if (quit || link !== l) return@post
+        link = null; l.close(); tries += 1
+        if (!ever && tries >= 4) { tell("fail", w); return@post }
+        tell("lost", w)
+        main.postDelayed(again, when (tries) { 1 -> 400L; 2 -> 2000L; in 3..5 -> 4000L; in 6..12 -> 10_000L; else -> 30_000L })
+    }
+
+    private fun up() = main.post { tries = 0; ever = true; tell("on", "") }
+
+    /** 断开：告诉主机这一场结束，它那边的应用也关掉。 */
+    fun end() {
+        if (quit) return
+        quit = true; Duo.keep(false); Duo.put("sid", "")
+        // 正断着网时说不上话：单独去说一声，免得那边一直挂着
+        if (phase == "on") link?.say("end")
+        else Duo.parse(Duo.get("code"))?.let { h -> thread(name = "duo-end") { runCatching { Duo.dial(h, JSONObject().put("k", "end")).close() } } }
+        tell("", ""); face?.over()
+        main.postDelayed({ stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }, 250)
+    }
+
+    fun retry() { if (link == null) { tries = 0; main.removeCallbacks(again); tell("go", ""); connect() } }
+
+    /** 换路（插上了线）：断掉重连，主机那边是同一场，应用都还在。 */
+    private fun swap() = main.post { val l = link ?: return@post retry(); link = null; l.close(); tries = 0; tell("lost", ""); connect() }
+
+    fun see(v: Boolean) { seen = v; link?.say(if (v) "show" else "hide") }
+    fun say(s: String) { link?.say(s) }
+    fun send(b: ByteArray) { link?.send(b) }
+
+    // ---- 声音 ----
+
+    @Volatile private var playing = false
+    @Volatile private var held = false      // 焦点在手里
+    @Volatile private var pushed = false    // 被别的应用挤下来了
+    private var asking = false
+
+    private val focus by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(ATTR).setOnAudioFocusChangeListener({ c ->
+            when (c) {
+                AudioManager.AUDIOFOCUS_GAIN -> { held = true; pushed = false; refresh() }
+                AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> { held = c == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT; pushed = true; refresh() }
+            }
+        }, main).build()
+    }
+
+    // 焦点被长期拿走后系统不会还回来：看别的应用都不出声了，过一秒半自己接着响
+    private val others = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(c: MutableList<AudioPlaybackConfiguration>) { main.removeCallbacks(calm); if (pushed && !held) main.postDelayed(calm, 1500) }
+    }
+    private val calm = Runnable {
+        val n = am.activePlaybackConfigurations.count { it.audioAttributes.usage.let { u -> u == AudioAttributes.USAGE_MEDIA || u == AudioAttributes.USAGE_GAME || u == AudioAttributes.USAGE_UNKNOWN } }
+        if (pushed && !held && n - (if (playing) 1 else 0) <= 0) { pushed = false; refresh() }
+    }
+
+    private fun refresh() { quiet = muted || pushed; tell() }
+
+    fun mute() {
+        // 现在没声：打开，并且把焦点要回来；现在有声：静音，焦点让出去
+        if (quiet) { muted = false; pushed = false; held = false } else { muted = true; held = false; am.abandonAudioFocusRequest(focus) }
+        refresh()
+    }
+
+    /** 对面刚出声：去要焦点。要不到（正在打电话之类）就先静着。 */
+    private fun claim() {
+        if (asking || held || quiet) return
+        asking = true
+        main.post {
+            asking = false
+            if (quit || held || quiet) return@post
+            held = am.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (!held) { pushed = true; refresh() }
+        }
+    }
+
+    /** 一条连接：命令、视频、声音、控制各一个口。 */
+    private inner class Link(val host: JSONObject) {
+        private val socks = ArrayList<Socket>()
+        private val out = LinkedBlockingQueue<ByteArray>(400)
+        private val words = LinkedBlockingQueue<String>(50)
+        @Volatile var closed = false
+        @Volatile var video: DuoCodec? = null
+
+        private fun open(k: JSONObject): Socket = Duo.dial(host, k).also { s -> synchronized(socks) { if (closed) { s.close(); throw IOException("已退出") }; socks += s } }
+        private fun run(name: String, f: () -> Unit) = thread(name = "duo-$name") { try { f(); fail("主机断开了") } catch (e: Exception) { fail(DuoHost.why(e)) } }
+        private fun fail(s: String) { if (!closed) lost(this, s) }
+
+        fun start() = run("cmd") {
+            val (w, h, dpi) = Duo.get("size").split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 } ?: throw IOException("屏幕尺寸没拿到")
+            val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("sid", Duo.get("sid")))
+            c.soTimeout = 45_000
+            val r = JSONObject(Duo.line(c.getInputStream()) ?: throw IOException("主机没有应答"))
+            if (r.has("gone")) { main.post { if (link === this) end() }; return@run }
+            if (r.has("err")) throw IOException(r.getString("err"))
+            val sid = r.getString("sid")
+            Duo.put("sid", sid)
+            val ctl = open(JSONObject().put("k", "c").put("sid", sid))
+            run("ctl") { val o = ctl.getOutputStream(); while (!closed) { val b = out.poll(1, TimeUnit.SECONDS) ?: continue; o.write(b); o.flush() } }
+            val v = open(JSONObject().put("k", "v").put("sid", sid))
+            run("video") { video(DataInputStream(v.getInputStream().buffered(256 * 1024))) }
+            val a = open(JSONObject().put("k", "a").put("sid", sid))
+            thread(name = "duo-audio") { runCatching { audio(DataInputStream(a.getInputStream().buffered(32 * 1024))) } }
+            // 每 10 秒问一声，对面没了好早点知道
+            run("say") {
+                val o = c.getOutputStream(); var last = 0L
+                while (!closed) {
+                    val s = words.poll(1, TimeUnit.SECONDS)
+                    val now = System.currentTimeMillis()
+                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 10_000) { last = now; o.write("ping\n".toByteArray()); o.flush() }
+                }
+            }
+            if (!seen) say("hide")
+            up()
+            c.soTimeout = 30_000
+            while (true) when (Duo.line(c.getInputStream()) ?: break) { "end" -> { main.post { if (link === this) end() }; return@run } }
+        }
+
+        private fun video(i: DataInputStream) {
+            val id = i.readInt()
+            if (id != 0x68323634) throw IOException("主机没有画面")
+            var sw = 0; var sh = 0; var csd: ByteArray? = null; var on: Surface? = null
+            while (!closed) {
+                val head = i.readLong(); val size = i.readInt()
+                if (head < 0) { sw = (head and 0xffffffffL).toInt(); sh = size; main.post { vw = sw; vh = sh; face?.sync() }; continue }   // 新尺寸：标记 4 字节、宽 4 字节、高 4 字节
+                if (size !in 1..16_000_000) throw IOException("画面数据不对")
+                val data = ByteArray(size); i.readFully(data)
+                if (head and (1L shl 62) != 0L) { csd = data; video?.stop(); video = null; continue }
+                val key = head and (1L shl 61) != 0L
+                val s = surface; val cfg = csd
+                if (s == null || cfg == null) { video?.stop(); video = null; continue }
+                var d = video?.takeIf { it.alive && on === s }
+                if (d == null) {
+                    video?.stop(); video = null
+                    if (!key) continue   // 等关键帧再开
+                    d = runCatching { DuoCodec(s, sw, sh, cfg) }.getOrElse { if (surface !== s) null else throw it } ?: continue
+                    video = d; on = s
+                    main.post { face?.shown() }
+                }
+                d.feed(data, head and ((1L shl 61) - 1))
+            }
+        }
+
+        private fun audio(i: DataInputStream) {
+            if (i.readInt() != 0x00726177) return   // 主机录不到声音，只看画面
+            val fmt = AudioFormat.Builder().setSampleRate(48000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
+            val least = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+            val t = AudioTrack.Builder().setAudioFormat(fmt).setBufferSizeInBytes(maxOf(least * 2, 48000 * 4 / 12)).setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).setAudioAttributes(ATTR).build()
+            var still = 0   // 连着多少包没声
+            try {
+                while (!closed) {
+                    val head = i.readLong(); val size = i.readInt()
+                    if (size !in 1..1_000_000) return
+                    val b = ByteArray(size); i.readFully(b)
+                    if (head and (1L shl 62) != 0L) continue
+                    still = if (b.any { it.toInt() != 0 }) 0 else still + 1
+                    if (still == 0) claim()
+                    // 静音或者好一阵没声：停下播放器，别占着系统的声音
+                    val go = held && !quiet && still < 150
+                    if (go != playing) { if (go) t.play() else { t.pause(); t.flush() }; playing = go }
+                    if (go) t.write(b, 0, size, AudioTrack.WRITE_NON_BLOCKING)   // 塞不下就丢，不让声音越拖越晚
+                }
+            } finally { playing = false; runCatching { t.stop() }; t.release() }
+        }
+
+        fun send(b: ByteArray) { out.offer(b) }
+        fun say(s: String) { words.offer(s) }
+
+        fun close() {
+            synchronized(socks) { if (closed) return; closed = true }
+            // 关 TLS 会发数据，不能在主线程
+            thread { video?.stop(); synchronized(socks) { socks.forEach { runCatching { it.close() } } } }
+        }
+    }
+
+    /** 画面要被收走了：等解码器放手再回去。 */
+    private fun letGo() { link?.video?.stop() }
+
+    companion object {
+        private const val CH = "duo-stay"
+        private const val ID = 4312
+        private val ATTR = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+
+        @Volatile var me: DuoStay? = null
+            private set
+        /** 主线程上用。 */
+        var face: DuoView? = null
+        /** "" 没连、go 正在连、on 连着、lost 断了在重连、fail 没连上。 */
+        var phase by mutableStateOf("")
+            private set
+        var why by mutableStateOf("")
+            private set
+        /** 现在有没有声：自己静音的，或者被别的应用挤下来的。 */
+        @Volatile var quiet = false
+            private set
+        @Volatile private var muted = false
+        @Volatile var vw = 0
+            private set
+        @Volatile var vh = 0
+            private set
+        @Volatile private var surface: Surface? = null
+
+        fun show(s: Surface?) { surface = s; if (s == null) me?.letGo() else me?.say("show") }
+        fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoStay::class.java).setAction(action)) } }
+        fun stop(ctx: Context) { me?.end() ?: ctx.stopService(Intent(ctx, DuoStay::class.java)); Duo.keep(false) }
+        fun moved() { me?.swap() }
+    }
+}

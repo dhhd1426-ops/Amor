@@ -190,18 +190,39 @@ public class AdbConnection implements Closeable {
      */
     @WorkerThread
     private AdbConnection(@NonNull String host, int port, @NonNull KeyPair keyPair, int api) throws IOException {
+        this(dial(host, port), host, port, keyPair, api);
+    }
+
+    private static Socket dial(@NonNull String host, int port) throws IOException {
+        try {
+            return new Socket(host, port);
+        } catch (Throwable th) {
+            //noinspection UnnecessaryInitCause
+            throw (IOException) new IOException().initCause(th);
+        }
+    }
+
+    /**
+     * Amor 改动：连接已经有了（数据线，见 DuoUsb.kt 的 UsbSocket），直接在上面说 adb。
+     */
+    @WorkerThread
+    @NonNull
+    public static AdbConnection over(@NonNull Socket socket, @NonNull PrivateKey privateKey, @NonNull Certificate certificate,
+                                     @NonNull String deviceName, int api) throws IOException {
+        AdbConnection c = new AdbConnection(socket, "usb", 0, new KeyPair(privateKey, certificate), api);
+        c.setDeviceName(deviceName);
+        return c;
+    }
+
+    @WorkerThread
+    private AdbConnection(@NonNull Socket socket, @NonNull String host, int port, @NonNull KeyPair keyPair, int api) throws IOException {
         this.mHost = Objects.requireNonNull(host);
         this.mPort = port;
         this.mApi = api;
         this.mProtocolVersion = AdbProtocol.getProtocolVersion(mApi);
         this.mMaxData = AdbProtocol.getMaxData(api);
         this.mKeyPair = Objects.requireNonNull(keyPair);
-        try {
-            this.mSocket = new Socket(host, port);
-        } catch (Throwable th) {
-            //noinspection UnnecessaryInitCause
-            throw (IOException) new IOException().initCause(th);
-        }
+        this.mSocket = socket;
         this.mPlainInputStream = mSocket.getInputStream();
         this.mPlainOutputStream = mSocket.getOutputStream();
 
