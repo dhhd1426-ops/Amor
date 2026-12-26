@@ -243,18 +243,18 @@ class DuoStay : Service() {
             run("video") { video(DataInputStream(v.getInputStream().buffered(256 * 1024))) }
             val a = open(JSONObject().put("k", "a").put("sid", sid))
             thread(name = "duo-audio") { runCatching { audio(DataInputStream(a.getInputStream().buffered(32 * 1024))) } }
-            // 每 10 秒问一声，对面没了好早点知道
+            // 每 3 秒问一声，对面没了好早点知道
             run("say") {
                 val o = c.getOutputStream(); var last = 0L
                 while (!closed) {
                     val s = words.poll(1, TimeUnit.SECONDS)
                     val now = System.currentTimeMillis()
-                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 10_000) { last = now; o.write("ping\n".toByteArray()); o.flush(); rung = System.nanoTime() }
+                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 3000) { last = now; o.write("ping\n".toByteArray()); o.flush(); rung = System.nanoTime() }
                 }
             }
             if (!seen) say("hide")
             up()
-            c.soTimeout = 30_000
+            c.soTimeout = 10_000   // 三秒问一声，十秒没动静就当断了，赶紧重接
             while (true) {
                 val t = Duo.line(c.getInputStream()) ?: break
                 if (t == "end") { main.post { if (link === this) end() }; return@run }

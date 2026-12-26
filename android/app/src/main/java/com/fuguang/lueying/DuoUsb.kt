@@ -180,7 +180,7 @@ internal object DuoUsb {
                 if (++bad >= if (now) 1 else 2) { why = "线还插着，那头没有回应"; break }
                 t = 20
             }
-            if (adb === c) work.execute { if (adb === c) { if (why != "线那头关了") miss = 1; drop(why); again(2) } }
+            if (adb === c) work.execute { if (adb === c) { miss = 1; drop(why); again(2) } }
         }
         Duo.note("数据线接通了")
     }
@@ -265,7 +265,7 @@ private class UsbSocket(private val c: UsbDeviceConnection, private val face: Us
     }
 
     private val input = object : InputStream() {
-        private var buf = ByteArray(0); private var at = 0; private var need = 0
+        private var buf = ByteArray(0); private var at = 0; private var need = 0; private var empty = 0
 
         override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 255 }
 
@@ -300,6 +300,8 @@ private class UsbSocket(private val c: UsbDeviceConnection, private val face: Us
                 if (shut) { req.cancel(); return null }
                 try { c.requestWait(1000) ?: return null; break } catch (e: TimeoutException) { continue }
             }
+            // 传输出错时系统不报，只给一个空的；口子一卡住就永远是空的。偶尔一个是正常的收尾，连着来就是坏了
+            if (bb.position() > 0) empty = 0 else if (++empty > 3) { Duo.note("数据线传输出错，整条重接"); return null }
             return bb.array().copyOf(bb.position())
         }
     }

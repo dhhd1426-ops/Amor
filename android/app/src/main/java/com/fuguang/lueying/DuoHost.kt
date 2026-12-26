@@ -418,8 +418,9 @@ class DuoHost : Service() {
                 while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {
                     "ping" -> tell(c, "pong")
                     "diag" -> tell(c, "diag " + android.util.Base64.encodeToString(DuoDiag.pack(this@DuoHost).toByteArray(), android.util.Base64.NO_WRAP))
-                    "home" -> home()
-                    "recents" -> recents()
+                    // 这两样要跑命令，慢的时候好几秒，不能挡着回话
+                    "home" -> thread(name = "duo-home") { runCatching { home() } }
+                    "recents" -> thread(name = "duo-recents") { runCatching { recents() } }
                     "undo" -> DuoDesk.away()
                     "hide" -> relays["v"]?.show(false)
                     "show" -> relays["v"]?.show(true)
