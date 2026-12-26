@@ -9,6 +9,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -20,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.TextClock
 import android.widget.TextView
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
  * 虚拟屏上的桌面：主机里装的应用，点一个就在这块屏上打开。
@@ -106,10 +109,76 @@ class DuoDesk : Activity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             addView(face, LinearLayout.LayoutParams(-1, dp(340))); addView(x, LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(16) })
-            x.setOnClickListener {
-                x.isEnabled = false; onKill?.invoke(t.id); tasks = tasks - t
-                animate().translationY(-dp(90).toFloat()).alpha(0f).setDuration(220).withEndAction { row.removeView(this); if (row.childCount == 0) hide() }
+            x.setOnClickListener { leave(this, t, row, 0f) }
+            swipe(face, this, t, row)
+        }
+    }
+
+    private val ease = android.view.animation.PathInterpolator(.05f, .7f, .1f, 1f)
+
+    /** 卡片上滑关掉那个应用：跟着手指走，过了四分之一或者甩得够快就关，不够就弹回来。横着滑还是翻卡片。 */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun swipe(face: View, box: View, t: Task, row: LinearLayout) {
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var x0 = 0f; var y0 = 0f; var from = 0f; var drag = false; var v: VelocityTracker? = null
+        face.setOnTouchListener { _, e ->
+            if (box.tag != null) return@setOnTouchListener true   // 正在飞走
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    // 还在弹回的路上又按住：从现在的位置接着走
+                    box.animate().cancel(); x0 = e.rawX; y0 = e.rawY; from = box.translationY; drag = false
+                    v?.recycle(); v = VelocityTracker.obtain()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = e.rawY - y0
+                    if (!drag && abs(dy) > slop && abs(dy) > abs(e.rawX - x0)) {
+                        drag = true; y0 = e.rawY; row.parent.requestDisallowInterceptTouchEvent(true)
+                        // 已经是滑动，别再当成点开
+                        MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL; face.onTouchEvent(this); recycle() }
+                    }
+                    if (drag) lift(box, from + e.rawY - y0)
+                }
             }
+            // 卡片自己在动，速度按屏幕上的位置算
+            MotionEvent.obtain(e).apply { setLocation(e.rawX, e.rawY); v?.addMovement(this); recycle() }
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                v?.computeCurrentVelocity(1000); val speed = v?.yVelocity ?: 0f; v?.recycle(); v = null
+                val go = drag && e.actionMasked == MotionEvent.ACTION_UP && speed < dp(300) && (box.translationY < -face.height / 4f || speed < -dp(800))
+                if (go) leave(box, t, row, speed) else if (box.translationY != 0f) box.animate().translationY(0f).alpha(1f).setDuration(320).setInterpolator(ease).withEndAction(null)
+            }
+            drag
+        }
+    }
+
+    /** 往下拉给阻力，往上越远越淡。 */
+    private fun lift(box: View, y: Float) {
+        box.translationY = if (y > 0) y * .2f else y
+        box.alpha = 1f - .5f * (-y / dp(340)).coerceIn(0f, 1f)
+    }
+
+    /** 飞出去、关掉，后面的卡片滑过来补上。 */
+    private fun leave(box: View, t: Task, row: LinearLayout, speed: Float) {
+        if (box.tag != null) return
+        box.tag = t; onKill?.invoke(t.id); tasks = tasks - t
+        val end = -(box.bottom + dp(20)).toFloat()
+        val ms = if (speed < 0) ((box.translationY - end) / -speed * 1000 * 1.6f).toLong().coerceIn(140, 260) else 260L
+        box.animate().translationY(end).alpha(0f).setDuration(ms).setInterpolator(android.view.animation.PathInterpolator(.3f, .3f, .6f, 1f)).withEndAction {
+            val rest = (0 until row.childCount).map { row.getChildAt(it) }.filter { it !== box }
+            fun at(w: View) = IntArray(2).also { w.getLocationOnScreen(it) }[0]
+            val was = rest.map { at(it) }
+            row.removeView(box)
+            if (rest.isEmpty()) return@withEndAction hide()
+            row.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    row.viewTreeObserver.removeOnPreDrawListener(this)
+                    rest.forEachIndexed { i, w ->
+                        val d = (was[i] - at(w)).toFloat()
+                        // 只补横向，正被手指拖着的那张竖向不受影响
+                        if (d != 0f) android.animation.ObjectAnimator.ofFloat(w, View.TRANSLATION_X, w.translationX + d, 0f).apply { duration = 340; interpolator = ease; setAutoCancel(true); start() }
+                    }
+                    return true
+                }
+            })
         }
     }
 

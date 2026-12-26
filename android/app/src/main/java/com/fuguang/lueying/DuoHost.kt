@@ -393,7 +393,7 @@ class DuoHost : Service() {
                 if (here && t.groupValues[2] != packageName && list.none { it.pkg == t.groupValues[2] }) list += DuoDesk.Task(root, t.groupValues[2])
             }
             DuoDesk.tasks = list
-            DuoDesk.onKill = { id -> thread(name = "duo-kill") { runCatching { DuoSh.shell("am stack remove $id") } } }
+            DuoDesk.onKill = { id -> thread(name = "duo-kill") { runCatching { DuoSh.shell("am stack remove $id") }.onSuccess { if (it.isNotEmpty()) Duo.note("没关掉：" + it.take(120)) } } }
             home(true)
         }
 
