@@ -1,0 +1,35 @@
+name: Publish check APK 643
+
+on:
+  push:
+    branches: [release/check-apk-643]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17889846433/zip" > artifact.zip
+          echo "30e2bac22ad33aff26af3ac9316708749e3c5949e44bd2995c58b8cd0025966b  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-643.apk > amor-643.apk
+          test -s amor-643.apk
+          unzip -tq amor-643.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-643.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          gh release delete app-build-643 --yes || true
+          gh release create app-build-643 amor-643.apk \
+            --target 8871918412117cc2b610fd0c72aec2fdc10c7d4c --prerelease \
+            --title "Amor 第 643 版" \
+            --notes "沿用 check 分支通过编译的 APK。双机互联：虚拟屏改建在虚拟设备上，有自己的电源，三星熄屏时不跟着黑。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51890061658"
