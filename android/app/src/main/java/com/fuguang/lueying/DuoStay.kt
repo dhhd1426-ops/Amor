@@ -17,6 +17,8 @@ import android.media.AudioPlaybackConfiguration
 import android.media.AudioTrack
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -81,7 +83,8 @@ class DuoStay : Service() {
         renew()
         // 网一回来马上重连，不等下一次定时
         net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { main.post { if (!quit && link == null) { tries = 1; main.removeCallbacks(again); main.postDelayed(again, 500) } } } }
-        runCatching { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(net!!) }
+        // 只盯 Wi-Fi，不要求能上网：三星开的热点没流量时，系统不把它当默认网络，但照样能连
+        runCatching { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), net!!) }
         am.registerAudioPlaybackCallback(others, main)
     }
 
@@ -262,6 +265,7 @@ class DuoStay : Service() {
                 if (t == "end") { main.post { if (link === this) end() }; return@run }
                 if (t == "pong") trip = (System.nanoTime() - rung) / 1_000_000
                 if (t.startsWith("diag ")) far?.offer(t.drop(5))
+                if (t.startsWith("at ")) Duo.spot(t.drop(3))
             }
         }
 

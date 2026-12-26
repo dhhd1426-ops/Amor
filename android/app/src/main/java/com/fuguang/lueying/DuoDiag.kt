@@ -37,6 +37,7 @@ internal object DuoDiag {
             val s = runCatching { session?.invoke() }.getOrNull()
             if (s == null) out += Row("连接", "没人在用", null) else out += s
             out += Row("授权进程", if (DuoGate.ready) "在" else "不在", DuoGate.ready)
+            out += Row("重启后", if (Duo.granted) "连上 Wi-Fi 能自己恢复" else "要再插一次线")
             val dbg = Settings.Global.getInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
             out += Row("USB 调试", if (dbg) "开着" else "关着", dbg)
         } else {

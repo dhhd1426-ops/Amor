@@ -231,6 +231,7 @@ class DuoHost : Service() {
         private val relays = HashMap<String, Relay>()
         // 现在连着的对面，没有就是它离开了
         @Volatile private var cmd: Socket? = null
+        @Volatile private var felt = System.nanoTime() - 60_000_000_000L   // 上次收到触摸
         @Volatile private var vd = -1
         // 虚拟屏落在哪个显示组：0 是主屏那组，-1 没读到
         @Volatile private var group = -1
@@ -241,7 +242,7 @@ class DuoHost : Service() {
         private var blacks = 0
         private val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
         private val pm = getSystemService(POWER_SERVICE) as PowerManager
-        // 兜里熄着屏：处理器和无线网都不能睡
+        // 兜里熄着屏：处理器不能睡。Wi-Fi 锁在息屏后多半不算数，见 warm
         private val cpu = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "amor:duo").apply { setReferenceCounted(false) }
         @Suppress("DEPRECATION")
         private val wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "amor:duo")
@@ -406,7 +407,7 @@ class DuoHost : Service() {
         fun attach(k: String, c: Socket) {
             if (k != "c") { (relays[k] ?: return c.close()).join(c); return }
             Duo.rush()
-            runCatching { val i = c.getInputStream(); val b = ByteArray(64 * 1024); while (true) { val n = i.read(b); if (n < 0) break; control(*b.copyOf(n)) } }
+            runCatching { val i = c.getInputStream(); val b = ByteArray(64 * 1024); while (true) { val n = i.read(b); if (n < 0) break; felt = System.nanoTime(); control(*b.copyOf(n)) } }
             runCatching { c.close() }
         }
 
@@ -417,9 +418,11 @@ class DuoHost : Service() {
             // 兜里那台要黑着：连上就把主屏面板关掉
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
             c.soTimeout = 40_000
+            if (!c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
+            var spots = ""; var n = 0
             runCatching {
                 while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {
-                    "ping" -> tell(c, "pong")
+                    "ping" -> { tell(c, "pong"); if (n++ % 5 == 0) Duo.myIps().joinToString(",").let { if (it != spots) { spots = it; tell(c, "at $it") } } }
                     "diag" -> tell(c, "diag " + android.util.Base64.encodeToString(DuoDiag.pack(this@DuoHost).toByteArray(), android.util.Base64.NO_WRAP))
                     // 这两样要跑命令，慢的时候好几秒，不能挡着回话
                     "home" -> thread(name = "duo-home") { runCatching { home() } }
@@ -434,6 +437,14 @@ class DuoHost : Service() {
             }
             runCatching { c.close() }
             if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂") }
+        }
+
+        /**
+         * 走无线时，手刚动过的几秒里一直有小包出去，不让 Wi-Fi 打盹：三星息屏后系统不认 Wi-Fi 锁（安卓 14 起只给亮屏的前台应用），
+         * 打着盹时一下点按要等下一个信标，一百毫秒往上。没人动就停，不多费电。
+         */
+        private fun warm(c: Socket) {
+            while (!closed && cmd === c) { if (System.nanoTime() - felt < 5_000_000_000L) { tell(c, "."); Thread.sleep(50) } else Thread.sleep(200) }
         }
 
         private fun tell(c: Socket, s: String) { runCatching { synchronized(c) { c.getOutputStream().apply { write((s + "\n").toByteArray()); flush() } } } }

@@ -1,6 +1,9 @@
 package com.fuguang.lueying
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -169,25 +172,59 @@ object Duo {
     fun bindPort(ctx: SSLContext): java.net.ServerSocket =
         runCatching { ctx.serverSocketFactory.createServerSocket(PORT) }.getOrElse { ctx.serverSocketFactory.createServerSocket(0) }
 
-    /** 屏幕这边连主机，插着线先走线，再试记着的地址，不通再在局域网里找（路由器换了地址）。[hello] 是第一行。 */
+    /** 主机的地址变了（换了 Wi-Fi、开了热点）：记下来，拔了线马上就能接上。 */
+    fun spot(ips: String) {
+        val o = parse(get("code")) ?: return
+        if (ips.isNotEmpty() && o.optString("ip") != ips) put("code", o.put("ip", ips).toString())
+    }
+
+    /** 现在连着的 Wi-Fi，不算 VPN。没有就是空的。 */
+    @Suppress("DEPRECATION")
+    private fun wifi(): Network? = runCatching {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        cm.allNetworks.firstOrNull { n -> cm.getNetworkCapabilities(n)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) } == true }
+    }.getOrNull()
+
+    /** Wi-Fi 的网关。连的是主机开的热点时，网关就是主机。 */
+    private fun gate(n: Network): String? = runCatching {
+        app.getSystemService(ConnectivityManager::class.java).getLinkProperties(n)?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
+    }.getOrNull()
+
+    /**
+     * 屏幕这边连主机：插着线先走线，再试记着的地址，再试网关（主机开的热点），都不通才在局域网里找（路由器换了地址）。[hello] 是第一行。
+     * 同一条连接要开四个口，通了的地址排到最前，后面几个不用再把死地址等一遍。
+     */
     fun dial(host: JSONObject, hello: JSONObject): SSLSocket {
         val fp = host.getString("fp")
         val spots = host.optString("ip").split(',').filter { it.isNotBlank() }.map { it to host.getInt("port") }
         var err: Exception? = null
         DuoUsb.port.let { if (it > 0) try { return open("127.0.0.1", it, fp, host, hello) } catch (e: Exception) { err = e } }
-        for ((ip, p) in spots) try { return open(ip, p, fp, host, hello) } catch (e: Exception) { err = e }
+        val net = wifi()
+        val near = net?.let { gate(it) }?.takeIf { g -> spots.none { it.first == g } }?.let { listOf(it to host.getInt("port")) }.orEmpty()
+        for ((ip, p) in spots + near) try {
+            return open(ip, p, fp, host, hello, net).also { host.put("ip", (listOf(ip) + spots.map { it.first }.filter { it != ip }).joinToString(",")) }
+        } catch (e: Exception) { err = e }
         val found = find(fp) ?: throw (err ?: java.io.IOException("找不到主机"))
-        val s = open(found.first, found.second, fp, host, hello)
+        val s = open(found.first, found.second, fp, host, hello, net)
         // 记下新地址
         host.put("ip", found.first).put("port", found.second)
         if (get("code").isNotEmpty()) put("code", host.toString())
         return s
     }
 
-    private fun open(ip: String, port: Int, fp: String, host: JSONObject, hello: JSONObject): SSLSocket {
-        val raw = Socket()
+    /** 先认准 Wi-Fi 走：开着 VPN、或者热点不能上网系统改走流量时，不指定就到不了旁边那台。走不了再按系统的路走。 */
+    private fun reach(ip: String, port: Int, net: Network?): Socket {
+        if (net != null) {
+            val s = Socket()
+            try { net.bindSocket(s); s.connect(InetSocketAddress(ip, port), 2500); return s } catch (e: Exception) { runCatching { s.close() } }
+        }
+        val s = Socket()
+        try { s.connect(InetSocketAddress(ip, port), if (net == null) 2500 else 1200); return s } catch (e: Exception) { runCatching { s.close() }; throw e }
+    }
+
+    private fun open(ip: String, port: Int, fp: String, host: JSONObject, hello: JSONObject, net: Network? = null): SSLSocket {
+        val raw = reach(ip, port, net)
         try {
-            raw.connect(InetSocketAddress(ip, port), 2500)
             raw.tcpNoDelay = true
             val s = clientContext(fp).socketFactory.createSocket(raw, ip, port, true) as SSLSocket
             s.soTimeout = 8000
