@@ -1,0 +1,37 @@
+name: Publish check APK 646
+
+on:
+  push:
+    branches: [release/check-apk-646]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17910260231/zip" > artifact.zip
+          echo "510d2914bd3354523268d2c2aa4cd1a757f7669fe0eecfcb81dbd467c0b2c1ec  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-646.apk > amor-646.apk
+          test -s amor-646.apk
+          unzip -tq amor-646.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-646.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-646.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          gh release create app-build-646 amor-646.apk \
+            --target c2a0a9f03f8cfcdc6dba0f40a1ff1cc411d16bc6 --prerelease \
+            --title "Amor 第 646 版" \
+            --notes "沿用 check 分支通过编译的 APK。双机互联：修插线后三星报「还没授权」。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/51941279152"
