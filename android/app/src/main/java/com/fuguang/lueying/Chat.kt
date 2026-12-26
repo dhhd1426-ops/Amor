@@ -428,7 +428,7 @@ class ChatState(val history: ConvStore) {
                     (if (on("file")) listOf(SentFiles.spec) else emptyList()) + (if (on("pic")) listOf(SentPics.spec) else emptyList()) +
                     (if (on("pact")) Pacts.specs else emptyList()) + (if (on("worldbook")) listOf(WbTools.spec) else emptyList()) + (if (on("material")) Materials.specs else emptyList()) + (if (on("video")) VideoParse.specs else emptyList()) +
                     (if (!on("motion")) emptyList() else if (videoRefs.isEmpty()) MotionTools.specs.filter { it.name == MotionTools.RENDER } else MotionTools.specs) +
-                    (if (on("pan")) PanTools.specs else emptyList()) + (if (on(BookTools.GROUP)) BookTools.specs else emptyList()) + (if (on("clock")) ClockTools.specs else emptyList()) + (if (Whale.active) listOf(WhaleTools.spec) else emptyList()) +
+                    (if (on("pan")) PanTools.specs else emptyList()) + (if (on(BookTools.GROUP)) BookTools.specs else emptyList()) + (if (on("clock")) ClockTools.specs else emptyList()) + (if (on(CookTools.GROUP)) listOf(CookTools.spec) else emptyList()) + (if (Whale.active) listOf(WhaleTools.spec) else emptyList()) +
                     WebHand.specs.filter { if (it.name == WebHand.ASK) on("ask") else on("web") } + skills + (if (web) listOf(WebSearch.spec) else emptyList()) +
                     (if (novels.isNotEmpty()) listOf(Novel.spec) else emptyList()) + (if (recall) listOf(Recall.spec, Recall.openSpec) else emptyList()) + (if (folded != null) listOf(Fold.spec) else emptyList()) + mcp +
                     LocalTools.specs(ax) + (if (on(SbxTools.GROUP)) SbxTools.specs else emptyList()) +
@@ -454,6 +454,7 @@ class ChatState(val history: ConvStore) {
                     if (on("pan")) append("\n").append(PanTools.system(Memory.userCall))
                     if (on(BookTools.GROUP)) append("\n").append(BookTools.system(Memory.userCall))
                     if (on("clock")) append("\n").append(ClockTools.system(Memory.userCall))
+                    if (on(CookTools.GROUP)) append("\n").append(CookTools.system(Memory.userCall)).append(CookTools.note(history.takeLast(16).flatMap { it.clips }))
                     WhaleTools.system(Memory.userCall).takeIf { it.isNotEmpty() }?.let { append("\n").append(it) }
                     if (on("web") || on("ask")) append("\n").append(WebHand.system(Memory.userCall))
                     if (on("works") || on("file")) append("\n\n").append(Craft.system())
@@ -545,6 +546,7 @@ class ChatState(val history: ConvStore) {
                                 android.os.Handler(android.os.Looper.getMainLooper()).post { if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d) }
                             }
                             else if (n in ClockTools.names) ClockTools.run(n, a, who.id) { l -> RingData.parse(l)?.id?.let { x -> pendingClips.removeAll { q -> RingData.isRef(q) && RingData.parse(q)?.id == x } }; if (l !in pendingClips) pendingClips.add(l) }
+                            else if (n == CookTools.TOOL) CookTools.run(a, who.id) { l -> pendingClips.removeAll(CookData::isRef); pendingClips.add(l) }
                             else if (n == Materials.OPEN || n == Materials.LOOK) Materials.run(n, a, Attach.vision(p.id, model0))
                             else if (n == Skills.OPEN || n == Skills.FIND || n == Skills.LEARN) Skills.run(n, a)
                             else if (n == Pacts.SET || n == Pacts.DROP) Pacts.run(n, a, who) { ref -> pendingWorks.add(ref); pendingWorkAt.add(partial.length) }
@@ -1326,8 +1328,8 @@ private fun LiveTurn(chat: ChatState, store: AssistantStore, compact: Boolean, o
     SbxAskHost(compact)
     ReplyFlow(chat.partial.take(ceil(chat.shown).toInt()), works, workAt, chat.workDraft, chat.shown < chat.partial.length + 1, onWork, chat, store) { t, f -> Reply(t, compact, f) }
     NoteImageRow(imgs, onImage)
-    // 天气卡、闹钟卡、计时卡等她把话说完再跟上来，免得被一行行长出来的字往下顶
-    ClipCards(remember(clips) { clips.filterNot { Wx.isRef(it) || RingData.isRef(it) } })
+    // 天气卡、闹钟卡、计时卡、步骤卡等她把话说完再跟上来，免得被一行行长出来的字往下顶
+    ClipCards(remember(clips) { clips.filterNot { Wx.isRef(it) || RingData.isRef(it) || CookData.isRef(it) } })
 }
 
 @Composable

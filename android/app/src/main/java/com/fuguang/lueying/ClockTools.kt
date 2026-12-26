@@ -106,7 +106,7 @@ object ClockTools {
 
     private val TIME = Regex("(\\d{1,2})[:：点](\\d{0,2})")
     /** 还差哪几样它才响得准：如实告诉她。 */
-    private suspend fun gaps(ctx: Context): String {
+    internal suspend fun gaps(ctx: Context): String {
         if (android.os.Build.VERSION.SDK_INT >= 33) Perms.need(ctx, Manifest.permission.POST_NOTIFICATIONS)
         val n = runCatching { Rings.needs(ctx) }.getOrDefault(emptyList())
         return if (n.isEmpty()) "" else "还有 ${n.size} 样没开，可能不响：" + n.joinToString("、") { it.title } + "。请他点开那张卡，底下点一下就能去开。"

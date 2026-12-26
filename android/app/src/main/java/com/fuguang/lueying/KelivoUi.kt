@@ -122,6 +122,7 @@ object KI {
     val globe = Ic("M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20", listOf(floatArrayOf(12f, 12f, 10f)))
     val pic = Ic("M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM21 15l-3-3L6 21", listOf(floatArrayOf(9f, 9f, 2f)))
     val clock = Ic("M12 6v6l4 2", listOf(floatArrayOf(12f, 12f, 10f)))
+    val steps = Ic("M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8")
     val pact = Ic("M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z")
     val film = Ic("M4 2h16a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5")
     val cloud = Ic("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z")
@@ -139,7 +140,7 @@ object KI {
     val worldBook = Ic("M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20")
     val quote = Ic("M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z")
     fun group(key: String) = when (key) {
-        "globe" -> globe; "sparkle" -> sparkle; "doc" -> doc; "pic" -> pic; "clock" -> clock; "pact" -> pact; "book" -> book; "film" -> film
+        "globe" -> globe; "sparkle" -> sparkle; "doc" -> doc; "pic" -> pic; "clock" -> clock; "steps" -> steps; "pact" -> pact; "book" -> book; "film" -> film
         "cloud" -> cloud; "hand" -> hand; "ask" -> ask; "clip" -> clip; "speak" -> speak; "calc" -> calc; "pin" -> pin; "sun" -> sun; "terminal" -> terminal; else -> sparkle
     }
 }

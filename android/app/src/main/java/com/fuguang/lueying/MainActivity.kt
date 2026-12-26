@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         ReplyRuntime.init(this)
         Steps.init(this)
         Notify.init(this)
-        ClockTools.init(this)
+        ClockTools.init(this); Cooks.init(this)
         Yiyan.init(this)
         val prefs = Prefs(this)
         ModelUsage.init(prefs)

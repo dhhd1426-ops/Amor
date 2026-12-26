@@ -49,6 +49,7 @@ object LocalTools {
         Group("file", "doc", "发文件", "把内容写成 PDF、Word 发给你。"),
         Group("pic", "pic", "发图片", "把网上或你发来的图片发给你，可存到相册。"),
         Group("clock", "clock", "闹钟和日历", "定闹钟、倒计时，查、加、改、删日程。"),
+        Group(CookTools.GROUP, "steps", "步骤卡", "问怎么做菜、怎么装这类要动手的事，出一张能一步步点、能计时的卡。"),
         Group("pact", "pact", "约定", "按约定的时间主动来找你，比如早报。"),
         Group("material", "book", "素材", "翻看你存下的素材。"),
         Group("worldbook", "book", "写世界书", "把人物、场景这些设定直接写进世界书，写完勾到这个对话。"),

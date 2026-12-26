@@ -112,8 +112,11 @@ import kotlin.math.truncate
  * 卡片只存编号和当时的样子，活的数据在 Rings.all：别处改了，卡上跟着变。
  */
 
+/** 聊天里的卡现在在哪、多大：升起来从那儿出发，落回那儿。闹钟、计时（[LifeUi]）和步骤（CookUi）共用一层悬浮。 */
+internal sealed class CardSpot { var at = Offset.Zero; var size = Size.Zero }
+
 /** 一张卡的界面状态：聊天里那张和悬浮那张共用。 */
-internal class LifeUi(val snap: Ring) {
+internal class LifeUi(val snap: Ring) : CardSpot() {
     val live = LifeLive()
     val ring get() = Rings.get(snap.id) ?: snap.let { if (it.timer) it.copy(endAt = 0, left = 0, done = true) else it.copy(on = false, again = 0) }
     /** 湖上现在是几点的光（不回头，可以超过 24）。 */
@@ -128,8 +131,6 @@ internal class LifeUi(val snap: Ring) {
     /** 关着的闹钟压暗多少。 */
     var dim by mutableFloatStateOf(if (snap.timer || snap.on) 0f else 1f)
     var now by mutableLongStateOf(System.currentTimeMillis())
-    var at = Offset.Zero
-    var size = Size.Zero
 
     fun real(r: Ring = ring, t: Long = now) = if (r.total <= 0) 0f else RingData.left(r, t).toFloat() / r.total
     fun frac(): Float { val r = ring; return if (hold) manual else (real(r) + lag).coerceIn(0f, 1f) }
@@ -140,10 +141,10 @@ internal class LifeUi(val snap: Ring) {
 }
 
 internal object LifeFloat {
-    var ui by mutableStateOf<LifeUi?>(null)
+    var ui by mutableStateOf<CardSpot?>(null)
     var open by mutableStateOf(false)
     var lifted by mutableStateOf(false)
-    fun rise(u: LifeUi) { if (ui != null && ui !== u) return; if (ui == null) lifted = false; ui = u; open = true }
+    fun rise(u: CardSpot) { if (ui != null && ui !== u) return; if (ui == null) lifted = false; ui = u; open = true }
 }
 
 private val White = Color.White
@@ -151,7 +152,7 @@ private val TextShade = Shadow(Color.Black.copy(alpha = .36f), Offset(0f, 2f), 1
 private fun rgb(c: FloatArray, a: Float = 1f) = Color(c[0].coerceIn(0f, 255f) / 255f, c[1].coerceIn(0f, 255f) / 255f, c[2].coerceIn(0f, 255f) / 255f, a)
 private fun soft(k: Float, c: Float) = spring<Float>(dampingRatio = c / (2 * sqrt(k)), stiffness = k)
 
-private class LifeClip(val h: Float, val r: Float) : Shape {
+internal class LifeClip(val h: Float, val r: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         Outline.Rounded(RoundRect(0f, 0f, size.width, min(h, size.height), CornerRadius(r, r)))
 }
@@ -269,7 +270,7 @@ private val BARS = listOf(floatArrayOf(7f, 5f, 10.6f, 5f, 10.6f, 19f, 7f, 19f), 
 private val TRI = listOf(floatArrayOf(7.5f, 4.5f, 13f, 8.2f, 13f, 15.8f, 7.5f, 19.5f), floatArrayOf(12.9f, 8.1f, 19.5f, 12f, 19.5f, 12f, 12.9f, 15.9f))
 /** 1 = 暂停（两根），0 = 播放（三角）。 */
 @Composable
-private fun PlayPause(k: Float) {
+internal fun PlayPause(k: Float) {
     Canvas(Modifier.size(22.dp)) {
         val s = size.width / 24f
         BARS.forEachIndexed { i, b -> val a = TRI[i]; val p = Path(); for (j in 0 until 4) { val x = Wx.lerp(a[j * 2], b[j * 2], k) * s; val y = Wx.lerp(a[j * 2 + 1], b[j * 2 + 1], k) * s; if (j == 0) p.moveTo(x, y) else p.lineTo(x, y) }; p.close(); drawPath(p, White) }
@@ -277,7 +278,7 @@ private fun PlayPause(k: Float) {
 }
 
 @Composable
-private fun Line(left: String, right: String, up: () -> Float) {
+internal fun CardLine(left: String, right: String, up: () -> Float) {
     Row(Modifier.fillMaxWidth().layout { m, c -> val e = (28.dp.toPx() * up().coerceIn(0f, 1f)).roundToInt(); val w = max(0, c.maxWidth - e); val q = m.measure(c.copy(minWidth = w, maxWidth = w)); layout(c.maxWidth, q.height) { q.place(0, 0) } }) {
         Txt(left, White, 13.sp, Modifier.weight(1f), maxLines = 1, shadow = TextShade)
         if (right.isNotBlank()) Txt(right, White, 13.sp, Modifier.padding(start = 12.dp), maxLines = 1, shadow = TextShade)
@@ -288,7 +289,7 @@ private fun Line(left: String, right: String, up: () -> Float) {
 private fun AlarmText(ui: LifeUi, r0: Ring, up: () -> Float, off: Float) {
     val now = ui.now; val r = ui.pick?.let { RingData.settle(r0.copy(h = it.first, m = it.second, on = true), now) } ?: r0; val t = RingData.next(r, now)
     Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - .38f * off }.padding(start = 15.dp, end = 15.dp, top = 10.dp, bottom = 11.dp)) {
-        Line(RingData.whenWord(r, now), r.label, up)
+        CardLine(RingData.whenWord(r, now), r.label, up)
         Spacer(Modifier.weight(1f))
         // 展开后底下就是数字滚轮，这里的大字让开
         Txt(RingData.hm(r.h, r.m), White, 46.sp, Modifier.graphicsLayer { alpha = 1f - up().coerceIn(0f, 1f) }, lineHeight = 48.sp, weight = FontWeight.Light, maxLines = 1, shadow = TextShade)
@@ -302,7 +303,7 @@ private fun TimerText(ui: LifeUi, r: Ring, up: () -> Float) {
     val sec by remember(ui) { derivedStateOf { ceil(ui.frac() * ui.ring.total / 1000f - .001f).toInt().coerceAtLeast(0) } }
     val done = r.done && !ui.hold && ui.lag == 0f
     Column(Modifier.fillMaxSize().padding(start = 15.dp, end = 15.dp, top = 10.dp, bottom = 11.dp)) {
-        Line(r.label, if (!done && r.endAt == 0L && !ui.hold) "停着" else "", up)
+        CardLine(r.label, if (!done && r.endAt == 0L && !ui.hold) "停着" else "", up)
         if (done) { val a = remember { Animatable(0f) }; LaunchedEffect(Unit) { a.animateTo(1f, tween(240, easing = Curves.decel)) }
             Txt(r.short.ifBlank { "到点了" }, White, 34.sp, Modifier.padding(top = 10.dp).graphicsLayer { alpha = a.value; translationY = (1 - a.value) * 8.dp.toPx() }, lineHeight = 42.sp, maxLines = 1, shadow = TextShade) }
         else RollTime(sec, 46.sp, Modifier.padding(top = 3.dp))
@@ -381,7 +382,7 @@ internal fun BoatLayer(ui: LifeUi, playing: Boolean) {
 /* ---------- 展开后的内容 ---------- */
 
 /** 第 n 样依次浮出来：开卡后 70ms 起，每样晚 40ms，各走 340ms；收的时候跟着一起淡。 */
-private fun Modifier.lifeRise(n: Int, rise: Animatable<Float, *>, p: () -> Float) = graphicsLayer {
+internal fun Modifier.lifeRise(n: Int, rise: Animatable<Float, *>, p: () -> Float) = graphicsLayer {
     val e = Curves.decel.transform(((rise.value * 700f - 70f - 40f * n) / 340f).coerceIn(0f, 1f))
     alpha = e * ((p() - .35f) / .4f).coerceIn(0f, 1f); translationY = (1f - e) * 8.dp.toPx()
 }
@@ -412,8 +413,8 @@ private fun AlarmDetail(ui: LifeUi, rise: Animatable<Float, *>, p: () -> Float) 
                 }
             }
         }
-        Seg(listOf("铃声", "Amor 的声音", "只震动"), r.mode, ink, Modifier.lifeRise(2, rise, p).padding(top = 8.dp)) { Rings.mode(r, it) }
-        Fixes(Modifier.lifeRise(3, rise, p))
+        CardSeg(listOf("铃声", "Amor 的声音", "只震动"), r.mode, ink, Modifier.lifeRise(2, rise, p).padding(top = 8.dp)) { Rings.mode(r, it) }
+        RingFixes(Modifier.lifeRise(3, rise, p))
     }
 }
 
@@ -444,7 +445,7 @@ private fun TimerDetail(ui: LifeUi, rise: Animatable<Float, *>, p: () -> Float) 
                 }) { Txt(t, White, 14.sp, Modifier.padding(vertical = 4.dp), maxLines = 1) }
             }
         }
-        Fixes(Modifier.lifeRise(2, rise, p))
+        RingFixes(Modifier.lifeRise(2, rise, p))
     }
 }
 
@@ -458,7 +459,7 @@ private fun Tile(modifier: Modifier, label: String, onClick: () -> Unit, content
 
 /** 真的会让它不响的几样，点了直接去开；都好了这里就没有东西。 */
 @Composable
-private fun Fixes(modifier: Modifier) {
+internal fun RingFixes(modifier: Modifier) {
     val ctx = LocalContext.current; var n by remember { mutableIntStateOf(0) }
     val list = remember(Keep.ver, n) { runCatching { Rings.needs(ctx) }.getOrDefault(emptyList()) }
     if (list.isEmpty()) return
@@ -475,7 +476,7 @@ private fun Fixes(modifier: Modifier) {
 
 /** 几格里选一个：白底滑过去，盖住的字变深。 */
 @Composable
-private fun Seg(items: List<String>, sel: Int, ink: Color, modifier: Modifier, onPick: (Int) -> Unit) {
+internal fun CardSeg(items: List<String>, sel: Int, ink: Color, modifier: Modifier, onPick: (Int) -> Unit) {
     val x by animateFloatAsState(sel.toFloat(), soft(420f, 31f), label = "seg"); val haptic = LocalHapticFeedback.current
     BoxWithConstraints(modifier.fillMaxWidth().height(48.dp).background(White.copy(alpha = .12f), RoundedCornerShape(14.dp)).padding(3.dp)) {
         val w = maxWidth / items.size
@@ -523,7 +524,7 @@ private val closeIc = Ic("M6 6l12 12M18 6L6 18")
 internal fun LifeFloatLayer() {
     val ui = LifeFloat.ui ?: return
     val open = LifeFloat.open; val ready = LifeFloat.lifted; val haptic = LocalHapticFeedback.current
-    LifeDrive(ui, true)
+    when (ui) { is LifeUi -> LifeDrive(ui, true); is CookUi -> CookDrive(ui, true) }
     val p = remember(ui) { Animatable(0f) }; val rise = remember(ui) { Animatable(0f) }
     LaunchedEffect(ui) { delay(400); LifeFloat.lifted = true }
     LaunchedEffect(ui, open, ready) {
@@ -545,7 +546,7 @@ internal fun LifeFloatLayer() {
         val w = min(320f, maxWidth.value - 40f).dp; val maxH = min(560f, maxHeight.value - top.value - 24f).dp
         val fullW = maxWidth; val fullH = maxHeight
         var pos by remember { mutableStateOf(Offset.Zero) }
-        val base = rgb(Life.panel(if (ui.snap.timer) 20.2f else ui.hour, ui.dim)); val scroll = rememberScrollState()
+        val base = rgb(when (ui) { is LifeUi -> Life.panel(if (ui.snap.timer) 20.2f else ui.hour, ui.dim); is CookUi -> Life.panel(ui.hour, 0f) }); val scroll = rememberScrollState()
         LaunchedEffect(open) { if (!open && scroll.value > 0) scroll.animateScrollTo(0, tween(160, easing = Curves.accel)) }
         Column(
             Modifier
@@ -564,16 +565,19 @@ internal fun LifeFloatLayer() {
                 .background(base).pointerInput(Unit) { detectTapGestures { } },
         ) {
             Box {
-                LifeTop(ui, { p.value }, draw = true, playing = true, onPress = {}, onTap = { if (!LifeFloat.open) LifeFloat.open = true }, onFirst = { LifeFloat.lifted = true })
+                val tap = { if (!LifeFloat.open) LifeFloat.open = true }; val first = { LifeFloat.lifted = true }
+                when (ui) { is LifeUi -> LifeTop(ui, { p.value }, draw = true, playing = true, onPress = {}, onTap = tap, onFirst = first); is CookUi -> CookTop(ui, { p.value }, draw = true, playing = true, onPress = {}, onTap = tap, onFirst = first) }
                 Box(Modifier.align(Alignment.TopEnd).graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }) {
                     Pressable({ LifeFloat.open = false }, Modifier.size(44.dp).offset(1.dp, (-3).dp), label = "关闭") { on -> SvgIcon(closeIc, White.copy(alpha = if (on) .6f else 1f), 18.dp, stroke = 2f) }
                 }
             }
+            // 步骤卡：「步骤 / 用料」那一格不跟着滚
+            if (ui is CookUi) CookTabs(ui, rise) { p.value }
             Column(
                 Modifier.layout { m, c -> val e = 3.dp.roundToPx(); val q = m.measure(c.copy(maxHeight = if (c.hasBoundedHeight) c.maxHeight + e else c.maxHeight)); layout(q.width, max(0, q.height - e)) { q.place(0, -e) } }
-                    .weight(1f, fill = false).background(base).verticalScroll(scroll),
+                    .weight(1f, fill = false).background(base).then(if (ui is CookUi) Modifier.edgeFade(0.dp, 28.dp) else Modifier).verticalScroll(scroll),
             ) {
-                if (ui.snap.timer) TimerDetail(ui, rise) { p.value } else AlarmDetail(ui, rise) { p.value }
+                when (ui) { is LifeUi -> if (ui.snap.timer) TimerDetail(ui, rise) { p.value } else AlarmDetail(ui, rise) { p.value }; is CookUi -> CookDetail(ui, rise, scroll) { p.value } }
                 if (WxStage.error.isNotEmpty()) Box(Modifier.padding(12.dp)) { DiagBox("湖没画出来：${WxStage.error}\n${WxStage.info}\n${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · 安卓 ${android.os.Build.VERSION.RELEASE}") }
             }
         }

@@ -92,6 +92,7 @@ object Trail {
         Skills.OPEN -> "正在翻开本事"; Skills.FIND -> "正在 GitHub 上找本事"; Skills.LEARN -> "等你点头"
         Materials.OPEN -> "正在打开网页"; Materials.LOOK -> "正在看素材"; VideoParse.TOOL -> "正在解析抖音"; VideoParse.SAVE -> "正在存视频"
         PanTools.OPEN -> "正在打开网盘分享"; PanTools.GET -> "正在下网盘里的文件"
+        CookTools.TOOL -> CookTools.LIVE
         in ClockTools.names -> ClockTools.liveTitle(n)
         in WebHand.names -> WebHand.liveTitle(n)
         in PhoneTools.names -> PhoneTools.liveTitle(n)
@@ -128,6 +129,7 @@ object Trail {
         PanTools.OPEN, PanTools.GET -> PanTools.doneTitle(n, a)
         in BookTools.names -> BookTools.doneTitle(n, a)
         in LocalTools.names -> LocalTools.doneTitle(n)
+        CookTools.TOOL -> CookTools.doneTitle(a)
         in ClockTools.names -> ClockTools.doneTitle(n, a)
         in WebHand.names -> WebHand.doneTitle(n, a)
         in PhoneTools.names -> PhoneTools.doneTitle(n, a)
@@ -178,6 +180,7 @@ object Trail {
         in BookTools.names -> KI.book
         ClockTools.ALARM, ClockTools.TIMER, ClockTools.NEXT, ClockTools.OFF -> alarmIcon
         in ClockTools.names -> calIcon
+        CookTools.TOOL -> KI.steps
         in WebHand.names -> globe
         in PhoneTools.names -> KI.hand
         in SbxTools.names -> SbxI.tool(n)
