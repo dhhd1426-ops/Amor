@@ -96,6 +96,7 @@ object Duo {
         awake = sp.getBoolean("awake", false)
         need = sp.getBoolean("need", false)
         log = runCatching { logFile.readText() }.getOrDefault("")
+        DuoFar.init(app)
     }
 
     fun pick(r: String) { role = r; sp.edit().putString("role", r).apply() }
@@ -109,6 +110,7 @@ object Duo {
 
     /** 解除配对：口令换新的，旧的那台再也连不上。 */
     fun forget() {
+        DuoFar.forget()
         sp.edit().remove("role").remove("peer").remove("token").remove("code").remove("hold").remove("sid").remove("awake").remove("need").apply()
         role = ""; peer = ""; hold = false; awake = false; need = false; paired = false
     }
@@ -207,17 +209,32 @@ object Duo {
      * 屏幕这边连主机：插着线先走线，再试记着的地址，再试网关（主机开的热点），都不通才在局域网里找（路由器换了地址）。[hello] 是第一行。
      * 同一条连接要开四个口，通了的地址排到最前，后面几个不用再把死地址等一遍。
      */
-    fun dial(host: JSONObject, hello: JSONObject): SSLSocket {
+    fun dial(host: JSONObject, hello: JSONObject): Socket {
+        val pick = hello.optString("k").let { it == "open" || it == "auth" }
+        // 一场里的几个口走同一条路，走哪条由打头的 open 定
+        if (DuoFar.via && !pick && DuoUsb.port == 0) return DuoFar.open(host, hello)
+        return try { near(host, hello).also { if (hello.optString("k") == "open") DuoFar.via = false } } catch (e: Exception) {
+            if (!DuoFar.set || !pick) throw e
+            DuoFar.open(host, hello).also { if (hello.optString("k") == "open") DuoFar.via = true }
+        }
+    }
+
+    /** 和这台手机在同一段地址里。 */
+    private fun beside(ip: String) = myIps().any { it.substringBeforeLast('.') == ip.substringBeforeLast('.') }
+
+    /** 旁边那台：数据线、同一个网。配了外网的，明摆着不在旁边的地址就不等了，早点改走外网。 */
+    fun near(host: JSONObject, hello: JSONObject): SSLSocket {
         val fp = host.getString("fp")
-        val spots = host.optString("ip").split(',').filter { it.isNotBlank() }.map { it to host.getInt("port") }
+        val spots = host.optString("ip").split(',').filter { it.isNotBlank() && (!DuoFar.set || hello.optString("k") == "far" || beside(it)) }.map { it to host.getInt("port") }
         var err: Exception? = null
         DuoUsb.port.let { if (it > 0) try { return open("127.0.0.1", it, fp, host, hello) } catch (e: Exception) { err = e } }
         val net = wifi()
         val near = net?.let { gate(it) }?.takeIf { g -> spots.none { it.first == g } }?.let { listOf(it to host.getInt("port")) }.orEmpty()
         for ((ip, p) in spots + near) try {
-            return open(ip, p, fp, host, hello, net).also { host.put("ip", (listOf(ip) + spots.map { it.first }.filter { it != ip }).joinToString(",")) }
+            return open(ip, p, fp, host, hello, net).also { host.put("ip", (listOf(ip) + host.optString("ip").split(',').filter { it.isNotBlank() && it != ip }).joinToString(",")) }
         } catch (e: Exception) { err = e }
-        val found = find(nsdName(fp)) ?: throw (err ?: java.io.IOException("找不到主机"))
+        if (DuoFar.set && net == null && myIps().isEmpty()) throw (err ?: java.io.IOException("找不到主机"))
+        val found = find(nsdName(fp), if (DuoFar.set) 2 else 5) ?: throw (err ?: java.io.IOException("找不到主机"))
         val s = open(found.first, found.second, fp, host, hello, net)
         // 记下新地址
         host.put("ip", found.first).put("port", found.second)
@@ -235,7 +252,7 @@ object Duo {
         try { s.connect(InetSocketAddress(ip, port), if (net == null) 2500 else 1200); return s } catch (e: Exception) { runCatching { s.close() }; throw e }
     }
 
-    private fun open(ip: String, port: Int, fp: String, host: JSONObject, hello: JSONObject, net: Network? = null): SSLSocket {
+    internal fun open(ip: String, port: Int, fp: String, host: JSONObject, hello: JSONObject, net: Network? = null): SSLSocket {
         val raw = reach(ip, port, net)
         try {
             raw.tcpNoDelay = true
@@ -260,7 +277,7 @@ object Duo {
     }
 
     @Suppress("DEPRECATION")
-    private fun find(name: String): Pair<String, Int>? {
+    private fun find(name: String, wait: Long = 5): Pair<String, Int>? {
         val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
         val got = AtomicReference<Pair<String, Int>?>(null)
         val done = CountDownLatch(1)
@@ -279,7 +296,7 @@ object Duo {
             }
         }
         runCatching { nsd.discoverServices(SERVICE, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { return null }
-        done.await(5, TimeUnit.SECONDS)
+        done.await(wait, TimeUnit.SECONDS)
         runCatching { nsd.stopServiceDiscovery(l) }
         return got.get()
     }

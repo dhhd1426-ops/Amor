@@ -1,4 +1,5 @@
 import java.net.URI
+import java.util.zip.ZipFile
 import java.security.MessageDigest
 
 plugins {
@@ -66,6 +67,8 @@ android {
         getByName("main") {
             // 与网站共用同一份背景视频、静帧与掠影内容
             assets.srcDirs("../../public/assets", "../../public/content", "build/turn-assets", "build/duo-assets")
+            // 出门也能连的 EasyTier 库，见下面
+            jniLibs.srcDirs("build/duo-far")
         }
     }
 }
@@ -119,6 +122,29 @@ if (!scrcpyServer.exists() || !scrcpyStamp.exists() || scrcpyStamp.readText() !=
     scrcpyStamp.writeText(duoServerSha)
 }
 
+// 出门也能连（DuoFar.kt）：EasyTier（LGPL-3.0）。手机上的库从官方源码编（duo-far/build.sh，头一次十几分钟，CI 有缓存）；
+// 装到用户服务器上的是官方发布的 Linux 程序，核对过 sha256，打进 assets/duo/，由手机传上去（国内服务器从 GitHub 下太慢）
+val farBuild = file("../duo-far/build.sh")
+for (abi in if (project.hasProperty("motionProbe")) listOf("x86_64") else listOf("arm64-v8a")) {
+    val so = file("build/duo-far/$abi/libeasytier_android_jni.so")
+    if (so.exists()) continue
+    val log = file("build/duo-far-$abi.log").apply { parentFile.mkdirs() }
+    val code = ProcessBuilder("bash", farBuild.path, androidComponents.sdkComponents.sdkDirectory.get().asFile.path, abi, so.path)
+        .redirectErrorStream(true).redirectOutput(log).start().waitFor()
+    check(code == 0) { "EasyTier 没编出来：\n" + log.readText().takeLast(3000) }
+}
+val farCore = file("build/duo-assets/duo/easytier-core")
+if (!farCore.exists()) {
+    farCore.parentFile.mkdirs()
+    val zip = file("build/easytier-linux.zip")
+    URI("https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-linux-x86_64-v2.7.2.zip").toURL().openStream().use { i -> zip.outputStream().use { i.copyTo(it) } }
+    check(sha256(zip) == "5778924eea15fc83f5019cbc26f578bb7d20e9e597c9306244d3561304b1329f") { "EasyTier 的服务器程序校验不对" }
+    val part = File(farCore.path + ".part")
+    ZipFile(zip).use { z -> z.getInputStream(z.getEntry("easytier-linux-x86_64/easytier-core")).use { i -> part.outputStream().use { i.copyTo(it) } } }
+    part.renameTo(farCore)
+    zip.delete()
+}
+
 dependencies {
     // 双机互联：和自己配对无线调试（libadb-android 的源码在 io/github/muntashirakon/adb，改了一处）要的加密库、签证书
     implementation("com.github.MuntashirAkon.spake2-java:spake2-android:2.2.1")
@@ -142,6 +168,8 @@ dependencies {
     // 内置浏览器提速：往返缓存、网页一开始就塞样式、内核提前启动（WebPool.kt）
     implementation("androidx.webkit:webkit:1.16.0")
     implementation("org.jsoup:jsoup:1.18.3")
+    // 出门也能连：登上用户自己的服务器装中转（DuoFarSsh.kt，BSD）
+    implementation("com.github.mwiede:jsch:2.28.1")
     // 书源（Legado 格式，BsCore / BsRule / BsParse）：XPath、JSONPath 和跑书源脚本的 Rhino，版本照 Legado
     implementation("cn.wanghaomiao:JsoupXpath:2.5.3")
     implementation("com.jayway.jsonpath:json-path:2.10.0")
