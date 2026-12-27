@@ -15,6 +15,10 @@ git -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" https://gith
 [ "$(git -C "$WORK/et" rev-parse HEAD)" = "$COMMIT" ] || { echo "EasyTier 的提交号对不上"; exit 1; }
 cd "$WORK/et/easytier-contrib/easytier-android-jni"
 rustup target add "$T"
+# 编协议要 protoc，用官方那版
+curl -fsSL --retry 5 --retry-all-errors -o "$WORK/pc.zip" https://github.com/protocolbuffers/protobuf/releases/download/v35.1/protoc-35.1-linux-x86_64.zip
+unzip -q "$WORK/pc.zip" -d "$WORK/pc"
+export PROTOC="$WORK/pc/bin/protoc" PATH="$WORK/pc/bin:$PATH"
 command -v cargo-ndk > /dev/null || (cd / && cargo install cargo-ndk --version 4.1.2 --locked)
 # 安卓 15 起有的手机一页 16 KB，本机库要按 16 KB 对齐
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
