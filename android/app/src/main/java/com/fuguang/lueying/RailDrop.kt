@@ -17,7 +17,7 @@ import kotlin.math.sqrt
 
 /**
  * 导航选中底的「拉丝」切换（原型 VrxM48q42qHVeDWAtKKTXv）：宽屏左边一列竖着走，手机底部一排（[bar]）横着走。单位都是 dp。
- * 停着就是原来那块平涂胶囊（一列 60×44，底栏 78×48），途中也是同一块颜色：头先走，尾巴粘在原处、越拽越紧，离远了颈子拉细，但一直连着，再收成一块。
+ * 停着就是原来那块平涂胶囊（一列 60×44，底栏 78×48），途中透亮一点（[wet]）：头先走，尾巴粘在原处、越拽越紧，离远了颈子拉细，但一直连着，再收成一块。
  * 到位就停：弹簧全是临界阻尼，不回弹、不晃（用户：「最后停住后不要像果冻一样颤」）。
  * 头尾两团水按距离平滑并成一个形状。形状沿走的方向两边对称，逐行求半宽连成路径，不用着色器，哪个安卓版本都一样。
  */
@@ -108,7 +108,7 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     private fun step(dt: Float) {
         age += dt
         head.step(to + lean, 520f, dt)
-        tail.step(head.x, 150f + 330f * smooth(0f, .3f, age), dt)
+        tail.step(head.x, 40f + 460f * smooth(.08f, .34f, age), dt)
         val sp = 1f - exp(-abs(head.v) / (620f * wide))
         stretch.step(.12f * sp, 900f, dt)
         pear.step(-sign(head.v) * .075f * sp, 900f, dt)
@@ -120,6 +120,9 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     /** 第 [i] 格图标从线框变实心多少：头盖过来才亮，只是路过的不亮。 */
     fun on(i: Int) = lit[i] * (1f - smooth(12f * wide, 32f * wide, abs(head.x - at(i))))
 
+    /** 水拉开了多少：途中透亮，停下是 0。 */
+    fun wet() = smooth(1f, 14f, abs(head.x - tail.x) / wide)
+
     /** 图标被水带着走多远。 */
     fun ride(i: Int) = (head.x - at(i)) * .22f * on(i)
 
@@ -130,12 +133,12 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     fun outline(path: Path, mid: Float) {
         path.reset()
         val sep = abs(head.x - tail.x) / wide
-        val a = smooth(4f, 48f, sep)
-        val rh = half * (1f - .07f * a)
-        val rt = half * (1f - .5f * a)
+        val a = smooth(2f, 40f, sep)
+        val rh = half * (1f - .16f * a)
+        val rt = half * (1f - .46f * a)
         // 底栏的直边顺着走的方向，途中收短，两头才圆得起来、中间才有腰
-        val fh = if (bar) flat * (1f - .45f * a) else flat * rh / half
-        val ft = if (bar) flat * (1f - .7f * a) else flat * rt / half
+        val fh = if (bar) flat * (1f - .8f * a) else flat * rh / half
+        val ft = if (bar) flat * (1f - .95f * a) else flat * rt / half
         // 融合的宽度跟着缝隙走：拉得再远中间也连着，不会断开再接上
         val near = smooth(0f, 26f, sep)
         val gap = abs(head.x - tail.x) - rh - rt - if (bar) fh + ft else 0f
@@ -162,9 +165,9 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
             if (first) path.moveTo(px, py) else path.lineTo(px, py)
         }
         // 一直是一整块：两头各找一次边，中间逐行求半宽
-        // 头尾中间收出颈子，离得越远越细，最细也留三成多
+        // 头尾中间收出颈子，离得越远越细，最细留四分之一
         val span = head.x - tail.x
-        val thin = .64f * smooth(20f, 74f, sep)
+        val thin = .74f * smooth(10f, 44f, sep)
         fun neck(v: Float): Float {
             if (thin <= 0f) return 1f
             val t = ((v - tail.x) / span).coerceIn(0f, 1f)

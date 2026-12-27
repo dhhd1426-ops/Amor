@@ -171,6 +171,8 @@ internal fun sideScale(fold: Boolean, q: Float, f: Float): Float =
 /** 比卡亮一档的块（原型 --block）、再亮一档（--up）。 */
 internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
+/** 导航的水在途中的颜色：色块原色在暗壁纸上看不见，途中透亮，在哪都比壁纸亮一档；停下回到 [ShellBlock]。 */
+private val ShellWet: Color get() = veil(.2f)
 private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
 
 internal val ShellMenuIc = Ic("M6 9.5h12M6 14.5h7")
@@ -676,6 +678,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     if (hov >= 0) tipText = Shell.title(Shell.order[hov])
 
     val block = ShellBlock
+    val wet = ShellWet
     val up = ShellUp
     val press = veil(.095f)
     val off = TabOff
@@ -750,7 +753,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
             Canvas(Modifier.matchParentSize()) {
                 drop.tick
                 drop.outline(dropPath, 24f)
-                scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, up, spillA)) }
+                scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, kotlin.math.max(spillA, drop.wet()))) }
             }
             Row {
                 cells.forEachIndexed { i, c ->
@@ -809,6 +812,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val cells = remember { List(4) { TabCell(it == sel) } }
     val paths = remember { TabPaths() }
     val block = ShellBlock
+    val wet = ShellWet
     val off = TabOff
     val ink = Page.ink
     val still = Toy.still()
@@ -838,7 +842,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
             Modifier.drawBehind {
                 drop.tick
                 drop.outline(dropPath, 32f)
-                scale(density, density, Offset.Zero) { drawPath(dropPath, block) }
+                scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, drop.wet())) }
             },
         ) {
             cells.forEachIndexed { i, c ->
