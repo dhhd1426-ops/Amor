@@ -1,0 +1,49 @@
+name: Publish check APK 655
+
+on:
+  push:
+    branches: [release/check-apk-655]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17986735940/zip" > artifact.zip
+          echo "ccb26f22a072a5447802186600235d533a2bef81c6d0de72f1f2f8ab065b53d9  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-655.apk > amor-655.apk
+          test -s amor-655.apk
+          unzip -tq amor-655.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-655.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-655.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          # 确认出门操控要的两样在包里
+          unzip -l amor-655.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 双机互联：出门也能连，经你自己的服务器操控三星
+          - 底部和左边导航切换时不再变灰，停着和切换同一个颜色；磨砂主题的选中胶囊更清楚，渐变主题统一成浅灰
+          - 侧栏底部换成暗齿轮、白新对话，搜索框是浅凹槽，「全部对话」的搜索框也一样
+          - 「项目」「作品」标题挪到菜单键右边，和 Code 同一位置，内容跟着上移
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52133246417
+          E
+          gh release create app-build-655 amor-655.apk \
+            --target 990f9129b46fb73a2922d8421c6375ae799f38dd --prerelease \
+            --title "Amor 第 655 版" \
+            --notes-file notes.md
