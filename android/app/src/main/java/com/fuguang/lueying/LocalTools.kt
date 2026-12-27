@@ -248,6 +248,12 @@ object LocalTools {
         return JSONObject(body)
     }
 
+    /** 双机互联的桌面用：现在几度、体感、天气代码。没有记着的位置、没网就是 null。 */
+    suspend fun now(ctx: Context): JSONObject? {
+        val s = spot(ctx, false) ?: return null; val o = forecast(s.lat, s.lon).getJSONObject("current")
+        return JSONObject().put("t", Math.round(o.getDouble("temperature_2m")).toInt()).put("f", Math.round(o.getDouble("apparent_temperature")).toInt()).put("c", o.getInt("weather_code")).put("at", System.currentTimeMillis())
+    }
+
     /** 做成一张卡：场景从这种天气能用的里挑最久没出现的，记下这次用了哪个。 */
     private fun card(ctx: Context, o: JSONObject, city: String, from: Int): String {
         val p = Prefs(ctx); val used = runCatching { JSONArray(p.string(USED) ?: "[]").let { a -> List(a.length()) { a.getString(it) } } }.getOrDefault(emptyList())

@@ -229,6 +229,14 @@ class DuoHost : Service() {
                     .getOrElse { Duo.note("传图没成：" + raw(it)); JSONObject().put("err", why(it)) })
                 c.close()
             }
+            // 视频：先回收到哪儿了，从那儿接着传；"x" 是不传了
+            "f" -> {
+                val s = session?.takeIf { it.sid == hi.optString("sid") } ?: return c.close()
+                c.soTimeout = 15_000
+                runCatching { s.film(c, hi) { reply(it) } }.onFailure { e -> Duo.note("传视频停了：" + raw(e)); if (e !is IOException) runCatching { reply(JSONObject().put("err", why(e))) } }
+                c.close()
+            }
+            "x" -> { session?.scrap(hi.optString("id")); c.close() }
             "v", "a", "c" -> session?.takeIf { it.sid == hi.optString("sid") }?.attach(k, c) ?: c.close()
             else -> c.close()
         }
@@ -467,13 +475,52 @@ class DuoHost : Service() {
                 }
                 r.update(u, android.content.ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
             } catch (e: Exception) { runCatching { r.delete(u, null, null) }; throw e }
-            // 图已经在相册里了，粘贴成不成都不算失败
-            return runCatching {
-                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newUri(r, "图片", u))
-                Thread.sleep(150)
-                press(279)   // KEYCODE_PASTE
-            }.onFailure { Duo.note("图存好了，没粘贴：" + raw(it)) }.isSuccess
+            return paste(u, "图片")
         }
+
+        /** 已经在相册里了，粘贴成不成都不算失败。 */
+        private fun paste(u: android.net.Uri, name: String) = runCatching {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newUri(contentResolver, name, u))
+            Thread.sleep(150)
+            press(279)   // KEYCODE_PASTE
+        }.onFailure { Duo.note("${name}存好了，没粘贴：" + raw(it)) }.isSuccess
+
+        /** 收到一半的视频。断了留着，同一个再来就接着写。 */
+        private inner class Part(val u: android.net.Uri, val len: Long) { var at = 0L; @Volatile var c: Socket? = null; @Volatile var dead = false }
+        private val parts = java.util.concurrent.ConcurrentHashMap<String, Part>()
+
+        fun film(c: Socket, hi: JSONObject, reply: (JSONObject) -> Unit) {
+            val id = hi.optString("id"); val len = hi.optLong("len"); val type = hi.optString("mime")
+            require(id.length in 8..40 && len > 0 && type.startsWith("video/")) { "这个视频传不了" }
+            val r = contentResolver
+            val p = synchronized(parts) { parts[id] ?: run {
+                check(android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes > len + 200_000_000) { "三星空间不够了" }
+                val u = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, "Amor_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US).format(java.util.Date()))
+                    put(MediaStore.Video.Media.MIME_TYPE, type); put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/双机互联"); put(MediaStore.Video.Media.IS_PENDING, 1)
+                }) ?: error("相册存不进去")
+                Part(u, len).also { parts[id] = it }
+            } }
+            // 上一条断得不干净的先关掉，等它放手
+            p.c?.let { o -> runCatching { o.close() } }
+            synchronized(p) {
+                if (p.dead) return
+                p.c = c; reply(JSONObject().put("at", p.at))
+                (r.openFileDescriptor(p.u, "rw") ?: error("相册存不进去")).use { f ->
+                    java.io.FileOutputStream(f.fileDescriptor).use { o ->
+                        o.channel.position(p.at)
+                        val i = c.getInputStream(); val b = ByteArray(64 * 1024)
+                        while (p.at < p.len) { val n = i.read(b, 0, minOf(p.len - p.at, b.size.toLong()).toInt()); if (n < 0) throw IOException("传到一半断了"); o.write(b, 0, n); p.at += n }
+                    }
+                }
+                r.update(p.u, android.content.ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+                parts.remove(id)
+            }
+            reply(JSONObject().put("ok", paste(p.u, "视频")))
+        }
+
+        /** 不传了：收到一半的删掉。 */
+        fun scrap(id: String) { val p = parts.remove(id) ?: return; p.dead = true; runCatching { p.c?.close() }; synchronized(p) { runCatching { contentResolver.delete(p.u, null, null) } } }
 
         private fun press(key: Int) { for (a in 0..1) control(*ByteBuffer.allocate(14).put(0).put(a.toByte()).putInt(key).putInt(0).putInt(0).array()) }
 
@@ -496,7 +543,7 @@ class DuoHost : Service() {
             var spots = ""; var n = 0
             runCatching {
                 while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {
-                    "ping" -> { tell(c, "pong"); ease(); if (n++ % 5 == 0) Duo.myIps().joinToString(",").let { if (it != spots) { spots = it; tell(c, "at $it") } } }
+                    "ping" -> { tell(c, "pong"); ease(); if (n % 10 == 0) thread(name = "duo-sam") { runCatching { tell(c, "sam " + self()) } }; if (n++ % 5 == 0) Duo.myIps().joinToString(",").let { if (it != spots) { spots = it; tell(c, "at $it") } } }
                     "diag" -> tell(c, "diag " + android.util.Base64.encodeToString(DuoDiag.pack(this@DuoHost).toByteArray(), android.util.Base64.NO_WRAP))
                     // 这两样要跑命令，慢的时候好几秒，不能挡着回话
                     "home" -> thread(name = "duo-home") { runCatching { home() } }
@@ -554,6 +601,19 @@ class DuoHost : Service() {
             if (s != hz) { hz = s; Duo.note("三星出帧节拍：$s") }
         }
 
+        /** 这台的电量、上网用的那张卡是几G、几格：小米全屏时画在右上角。没插卡或读不到的写 -。 */
+        private fun self(): String {
+            val sub = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId(); val slot = android.telephony.SubscriptionManager.getSlotIndex(sub)
+            val none = "${battery()} - -1"
+            if (slot < 0) return none
+            val bars = runCatching { (getSystemService(TELEPHONY_SERVICE) as android.telephony.TelephonyManager).createForSubscriptionId(sub).signalStrength?.level }.getOrNull() ?: return none
+            // 几G要电话权限才读得到，shell 看得见。每张卡一段，认准上网的那张
+            val t = DuoSh.shell("dumpsys telephony.registry | grep -E 'Phone Id=|mTelephonyDisplayInfo='").substringAfter("Phone Id=$slot", "").substringBefore("Phone Id=")
+            val net = Regex("network=(\\w+)").find(t)?.groupValues?.get(1).orEmpty(); val over = Regex("overrideNetwork=(\\w+)").find(t)?.groupValues?.get(1).orEmpty()
+            val g = when { net == "NR" || over.startsWith("NR") -> "5G"; net.startsWith("LTE") || net == "IWLAN" -> "4G"; net in setOf("UMTS", "HSDPA", "HSUPA", "HSPA", "HSPAP", "TD_SCDMA") || net.startsWith("EVDO") -> "3G"; net in setOf("GPRS", "EDGE", "GSM", "CDMA") -> "2G"; else -> "-" }
+            return "${battery()} $g $bars"
+        }
+
         /** 叫醒系统、熄屏时间调到最长，再把主屏面板关掉：看着是黑的，系统其实醒着。 */
         private fun stayUp() {
             if (Duo.get("timeout").isEmpty()) {
@@ -603,6 +663,7 @@ class DuoHost : Service() {
                 cmd?.let { c -> if (tellEnd) tell(c, "end"); runCatching { c.close() } }
                 relays.values.forEach { it.drop() }
                 runCatching { ctl?.close() }
+                parts.keys.toList().forEach { scrap(it) }
                 Thread.sleep(300)
                 runCatching { proc?.close() }
                 runCatching { Duo.get("timeout").takeIf { it.isNotEmpty() }?.let { DuoSh.shell("settings put system screen_off_timeout $it"); Duo.put("timeout", "") } }

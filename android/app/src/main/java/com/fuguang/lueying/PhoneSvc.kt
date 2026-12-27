@@ -67,8 +67,39 @@ class PhoneA11y : AccessibilityService() {
         super.onDestroy()
     }
 
+    // ---- 双机互联锁手势 ----
+
+    private var taker: Any? = null
+    private var waiter: android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener? = null
+
+    /**
+     * 手指先交给 [to]，系统的上滑、侧滑、下拉都收不到；给 null 就还回去。安卓 13 起。
+     * 靠的是「触摸探索」加接管触摸：开关打开后系统要一会儿才备好，早挂的回调会丢（手指被拦住却没人收到），所以等它说好了再挂。
+     */
+    fun hold(to: ((android.view.MotionEvent) -> Unit)?) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val am = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        val c = getTouchInteractionController(Display.DEFAULT_DISPLAY)
+        waiter?.let { am.removeTouchExplorationStateChangeListener(it) }; waiter = null
+        (taker as? android.accessibilityservice.TouchInteractionController.Callback)?.let { runCatching { c.unregisterCallback(it) } }; taker = null
+        val bits = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE or android.accessibilityservice.AccessibilityServiceInfo.FLAG_SEND_MOTION_EVENTS
+        val info = serviceInfo ?: return
+        if (to == null) { if (info.flags and bits != 0) { info.flags = info.flags and bits.inv(); serviceInfo = info }; return }
+        val cb = object : android.accessibilityservice.TouchInteractionController.Callback {
+            override fun onMotionEvent(e: android.view.MotionEvent) = to(e)
+            override fun onStateChanged(s: Int) {}
+        }
+        taker = cb
+        val h = android.os.Handler(mainLooper)
+        fun hook() { h.postDelayed({ if (taker === cb) runCatching { c.registerCallback(mainExecutor, cb) }.onFailure { Duo.note("手势没锁住：${it.message?.take(80)}") } }, 150) }
+        if (am.isTouchExplorationEnabled) hook()
+        else waiter = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { on -> if (on) { waiter?.let { am.removeTouchExplorationStateChangeListener(it) }; waiter = null; hook() } }.also { am.addTouchExplorationStateChangeListener(it) }
+        info.flags = info.flags or bits; serviceInfo = info
+    }
+
     private fun gone() {
         if (live !== this) return
+        DuoView.freed()
         runCatching { unregisterReceiver(screenOff) }
         PhoneTools.halt("无障碍服务断开了")
         PhoneOverlay.drop()

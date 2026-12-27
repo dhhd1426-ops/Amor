@@ -137,7 +137,7 @@ class DuoStay : Service() {
     /** 断了：连成过就一直试，越隔越久；一次都没连成过，试几次就停下来说原因。 */
     private fun lost(l: Link, w: String) = main.post {
         if (quit || link !== l) return@post
-        link = null; l.close(); tries += 1
+        link = null; l.close(); tries += 1; halt()
         DuoUsb.check()
         if (!ever && tries >= 4) { tell("fail", w); return@post }
         tell("lost", w)
@@ -150,6 +150,7 @@ class DuoStay : Service() {
     fun end() {
         if (quit) return
         quit = true; Duo.keep(false); Duo.put("sid", "")
+        films.forEach { it.gone = true; it.close() }; films.clear(); halt()
         // 正断着网时说不上话：单独去说一声，免得那边一直挂着
         if (phase == "on") link?.say("end")
         else Duo.parse(Duo.get("code"))?.let { h -> thread(name = "duo-end") { runCatching { Duo.dial(h, JSONObject().put("k", "end")).close() } } }
@@ -160,11 +161,82 @@ class DuoStay : Service() {
     fun retry() { if (link == null) { tries = 0; main.removeCallbacks(again); tell("go", ""); connect() } }
 
     /** 换路（插上了线）：断掉重连，主机那边是同一场，应用都还在。 */
-    private fun swap() = main.post { val l = link ?: return@post retry(); link = null; l.close(); tries = 0; tell("lost", ""); connect() }
+    private fun swap() = main.post { val l = link ?: return@post retry(); link = null; l.close(); halt(); tries = 0; tell("lost", ""); connect() }
 
     fun see(v: Boolean) { seen = v; link?.say(if (v) "show" else "hide") }
     fun say(s: String) { link?.say(s) }
     fun send(b: ByteArray) { link?.send(b) }
+
+    // ---- 传视频 ----
+
+    /** 一个要传的视频。文件一直开着：断了从三星收到的地方接着传，离开这一页也不影响。 */
+    class Film(private val fd: android.os.ParcelFileDescriptor, val len: Long, val type: String, val face: android.graphics.Bitmap?) {
+        val id = java.util.UUID.randomUUID().toString().replace("-", "")
+        val file = java.io.FileInputStream(fd.fileDescriptor)
+        @Volatile var sent = 0L
+        @Volatile var gone = false
+        fun close() { runCatching { file.close() }; runCatching { fd.close() } }
+    }
+    private val lane = Object()
+    @Volatile private var pipe: Socket? = null
+    @Volatile private var hauling = false
+    private fun halt() { pipe?.let { p -> thread(name = "duo-halt") { runCatching { p.close() } } } }
+
+    /** 排上队，一次传一个。 */
+    fun haul(f: Film) {
+        films += f; face?.film()
+        synchronized(lane) { if (hauling) return; hauling = true }
+        thread(name = "duo-film") {
+            while (true) {
+                val n = synchronized(lane) { films.firstOrNull().also { if (it == null) hauling = false } } ?: break
+                val r = runCatching { push(n) }
+                n.close(); films.remove(n)
+                main.post { face?.film(); if (!n.gone && !quit) face?.carried(r) }
+            }
+        }
+    }
+
+    /** 不传了。三星那边收到一半的也删掉。 */
+    fun drop(f: Film) {
+        f.gone = true; if (films.firstOrNull() === f) halt() else { films.remove(f); f.close() }
+        face?.film()
+        val host = Duo.parse(Duo.get("code")) ?: return
+        thread(name = "duo-drop") { runCatching { Duo.dial(host, JSONObject().put("k", "x").put("id", f.id)).close() } }
+    }
+
+    private fun push(f: Film): Boolean {
+        var bad = 0; var last = -1L
+        while (!f.gone && !quit) {
+            if (phase != "on") { Thread.sleep(300); continue }
+            try {
+                val host = Duo.parse(Duo.get("code")) ?: throw IOException("还没连上另一台")
+                Duo.dial(host, JSONObject().put("k", "f").put("sid", Duo.get("sid")).put("id", f.id).put("len", f.len).put("mime", f.type)).use { s ->
+                    pipe = s; s.soTimeout = 20_000
+                    val a = JSONObject(Duo.line(s.inputStream) ?: throw IOException("另一台没收到"))
+                    if (a.has("err")) throw IllegalStateException(a.getString("err"))
+                    var at = a.getLong("at"); f.file.channel.position(at); f.sent = at
+                    // 小块送：同一根线上还走着手指和画面，别让它们排在大块后面
+                    val b = ByteArray(32 * 1024); val o = s.outputStream; var told = 0L
+                    while (at < f.len) {
+                        if (f.gone) return false
+                        val n = f.file.read(b, 0, minOf(f.len - at, b.size.toLong()).toInt()); if (n < 0) throw IllegalStateException("这个视频读不全")
+                        o.write(b, 0, n); at += n; f.sent = at
+                        val now = System.nanoTime(); if (now - told > 60_000_000) { told = now; main.post { face?.carry(f) } }
+                    }
+                    o.flush(); main.post { face?.carry(f) }
+                    val r = JSONObject(Duo.line(s.inputStream) ?: throw IOException("另一台没收到"))
+                    if (r.has("err")) throw IllegalStateException(r.getString("err"))
+                    return r.optBoolean("ok")
+                }
+            } catch (e: IOException) {
+                if (f.gone || quit) break
+                // 有进展就不算数，原地连着断五次才放弃
+                if (f.sent > last) { bad = 0; last = f.sent } else if (phase == "on" && ++bad >= 5) throw e
+                Thread.sleep(800)
+            } finally { pipe = null }
+        }
+        return false
+    }
 
     // ---- 声音 ----
 
@@ -266,6 +338,7 @@ class DuoStay : Service() {
                 if (t == "pong") trip = (System.nanoTime() - rung) / 1_000_000
                 if (t.startsWith("diag ")) far?.offer(t.drop(5))
                 if (t.startsWith("apps ")) names?.offer(String(android.util.Base64.decode(t.drop(5), android.util.Base64.NO_WRAP)))
+                if (t.startsWith("sam ")) t.split(' ').let { a -> if (a.size == 4) { sam = Sam(a[1].toIntOrNull() ?: -1, a[2].takeIf { it != "-" }.orEmpty(), a[3].toIntOrNull() ?: -1); main.post { face?.sam() } } }
                 if (t.startsWith("at ")) Duo.spot(t.drop(3))
             }
         }
@@ -394,6 +467,12 @@ class DuoStay : Service() {
             private set
         @Volatile var vh = 0
             private set
+        /** 三星的电量、几G、几格；读不到的是 -1 或空。 */
+        class Sam(val level: Int, val net: String, val bars: Int)
+        @Volatile var sam: Sam? = null
+            private set
+        /** 正在传和排着队的视频，头一个是正在传的。 */
+        val films = java.util.concurrent.CopyOnWriteArrayList<Film>()
         @Volatile private var surface: Surface? = null
         /** 现在走的是数据线。 */
         @Volatile var wired = false
