@@ -82,7 +82,7 @@ private val warmInk: Color get() = Skin.onAccent
 /** 页面深度：往深处走新页从右边进，往回走从左边进。 */
 private fun depth(s: String) = when {
     s == "mine" -> 0
-    s == "assistant" || s == "usage" || s == "mcp" || s == "about" || s == "features" || s == "theme" || s == "wallpaper" || s == "whale" || s == "voice" -> 1
+    s == "assistant" || s == "usage" || s == "mcp" || s == "about" || s == "update" || s == "features" || s == "theme" || s == "wallpaper" || s == "whale" || s == "voice" -> 1
     s == "worldbook" -> 1
     s.startsWith("worldbook/") -> 2
     s == "persona" || s == "voice/api" || s.startsWith("mcp/") || s == "search" || s == "skills" || s == "gallery" || s == "gpt" || s == "phone" || s == "duo" -> 2
@@ -100,6 +100,7 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
         onBack = {
             when (nav.screen) {
                 "about", "theme", "wallpaper", "whale", "voice" -> { nav.screen = "mine"; true }
+                "update" -> { nav.up("mine"); true }
                 "voice/api" -> { nav.screen = "voice"; true }
                 else -> nav.screen != "mine" && nav.back()
             }
@@ -119,6 +120,7 @@ fun MineCardLayer(store: AssistantStore, nav: MineNav) {
                 }
             }
             "about" -> AboutPage { nav.screen = "mine" }
+            "update" -> AmorUpPage { nav.up("mine") }
             "whale" -> WhalePage({ nav.screen = "mine" }, { MineCard.open = false; Whale.edit(true) }, { MineCard.open = false; Whale.dress(true) })
             "theme" -> ThemePage { nav.screen = "mine" }
             "wallpaper" -> WallpaperPage { nav.up("mine") }
@@ -245,6 +247,12 @@ private fun MineCardList(store: AssistantStore, t: Float, onGo: (String) -> Unit
     }
     MineGroup(6, t) {
         Column(Modifier.spot("backup")) { BackupRow(0, 1f, flat = true) { onGo("assistant") } }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(MineCard.open) { if (MineCard.open) AmorUp.peek(ctx) }
+        MineRow(0, 1f, "更新", "", { onGo("update") }, glyph = { SvgIcon(upIc, ico, 21.dp, stroke = 1.6f) }, flat = true) {
+            if (AmorUp.fresh) { Box(Modifier.size(7.dp).background(Skin.accent, CircleShape)); Spacer(Modifier.width(8.dp)) }
+            MineTail(if (AmorUp.fresh) "${AmorUp.rel?.ver}" else if (AmorUp.mine > 0) "${AmorUp.mine}" else "")
+        }
         MineRow(0, 1f, "关于 Amor", "", { onGo("about") }, glyph = { SvgIcon(Icons.spark, ico, 21.dp, stroke = 1.2f) }, flat = true) {}
     }
 }

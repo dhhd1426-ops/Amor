@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 下载页点「安装」：把下好的安装包交给系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 更新自己时不用人点（AmorUp.kt，安卓 12 起） -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- 双机互联：拿手上这台在后台接着放主机的声音；插线时当 USB 主控 -->
@@ -153,6 +155,14 @@
             android:exported="false" />
 
         <!-- 约定（Pacts.kt）：到点叫醒她、开机和更新后把闹钟重新定一遍、她想话时的前台服务 -->
+        <!-- 更新自己（AmorUp.kt）：安装的答复，和装完换过版 -->
+        <receiver
+            android:name=".UpBack"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".PactAlarm"
             android:exported="false" />

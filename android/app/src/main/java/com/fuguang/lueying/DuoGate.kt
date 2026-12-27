@@ -165,6 +165,8 @@ class DuoDoor : ContentProvider() {
         if (method == "diag" && Duo.role == "host") return Bundle().apply { putString("d", Base64.encodeToString(DuoDiag.pack(ctx).toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)) }
         // 拉着不放：这次调用不返回，系统就一直把 Amor 当前台的用，见 DuoHost 的 hold
         if (method == "hold") { DuoHost.stay(); return Bundle() }
+        // 更新完由授权进程来叫一声，接着等人连
+        if (method == "back") { DuoHost.sync(ctx); return Bundle() }
         if (method != "join") return Bundle()
         if (Duo.role != "host") r.put("err", "先在那台的 Amor 里打开双机互联，选「放兜里」")
         else if (!Duo.awake) r.put("err", "那台的双机互联关着，打开就能连")
