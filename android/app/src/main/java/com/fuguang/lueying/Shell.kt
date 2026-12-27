@@ -77,8 +77,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -175,46 +173,13 @@ internal fun sideScale(fold: Boolean, q: Float, f: Float): Float =
 /** 比卡亮一档的块（原型 --block）、再亮一档（--up）。 */
 internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
-/** 导航选中的底。渐变主题不用白的，和白色主题同一块灰（用户：「渐变色统一按照这个灰色来」），实色，不被底下的渐变染色；别的主题就是 [ShellBlock]。 */
-private val ShellNav: Color get() = if (Skin.grad) Color(0xFFECEAE5) else ShellBlock
-
 /**
- * 导航的水在途中的颜色，停下都回到 [ShellNav]。渐变、暗黑的色块本来就清楚，全程不变色；白色主题同色加深一点点。
- * 磨砂看导航边上的壁纸（[dim]，[NavShade] 量的）：暗的地方原色看不见，透亮；亮的地方还是原色，只加实。
+ * 导航选中的底，停着和途中都是它。磨砂是一层亮的灰玻璃：深色半透明叠在暗壁纸上看不见（用户：「磨砂主题不够明显，不够统一」），白色薄层在哪都比壁纸亮一档。
+ * 渐变和白色主题同一块灰（用户：「渐变色统一按照这个灰色来」），实色，不被底下的渐变染色。暗黑、白色就是 [ShellBlock]。
  */
-private fun shellWet(dim: Boolean): Color = when {
-    Skin.frost -> if (dim) veil(.16f) else Skin.tint(.8f)
-    Skin.id == Skin.LIGHT -> Color(0xFFE5E2DA)
-    else -> ShellNav
-}
-
-/** 量导航边上的壁纸亮不亮：手指按下时从窗口上截一小条没有图标的边，动图、视频壁纸也量得到。量不到就保持上一次的。 */
-private class NavShade {
-    var dim by mutableStateOf(true)
-        private set
-    /** 要量的那一小条，窗口像素。 */
-    var strip = android.graphics.Rect()
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
-
-    fun look(ctx: android.content.Context) {
-        if (!Skin.frost || strip.isEmpty) return
-        val win = ctx.activity()?.window ?: return
-        val bmp = android.graphics.Bitmap.createBitmap(4, 16, android.graphics.Bitmap.Config.ARGB_8888)
-        runCatching {
-            android.view.PixelCopy.request(win, strip, bmp, { code ->
-                if (code == android.view.PixelCopy.SUCCESS) {
-                    var sum = 0f
-                    for (x in 0 until 4) for (y in 0 until 16) {
-                        val c = bmp.getPixel(x, y)
-                        sum += .2126f * (c shr 16 and 255) + .7152f * (c shr 8 and 255) + .0722f * (c and 255)
-                    }
-                    dim = sum / 64f < 44f
-                }
-                bmp.recycle()
-            }, main)
-        }
-    }
-}
+private val ShellNav: Color get() = if (Skin.frost) veil(.24f) else if (Skin.grad) Color(0xFFECEAE5) else ShellBlock
+/** 导航的水在途中的颜色：白色主题的灰和底色太近，流动时同色加深一点点；别的主题全程不变色。 */
+private val ShellWet: Color get() = if (Skin.id == Skin.LIGHT) Color(0xFFE5E2DA) else ShellNav
 private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
 
 internal val ShellMenuIc = Ic("M6 9.5h12M6 14.5h7")
@@ -720,11 +685,11 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     if (hov >= 0) tipText = Shell.title(Shell.order[hov])
 
     val block = ShellNav
-    val shade = remember { NavShade() }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val wet = shellWet(shade.dim)
+    val wet = ShellWet
+    // 实心图标里镂空的线：磨砂的底是亮的，镂空还用深的才看得见
+    val hole = if (Skin.frost) ShellBlock else block
     // 浅色主题按下是半透的色块颜色，和色块一家
-    val press = if (Skin.light) shellWet(false).copy(alpha = .5f) else veil(.095f)
+    val press = if (Skin.light) ShellWet.copy(alpha = .5f) else veil(.12f)
     val off = TabOff
     val ink = Page.ink
 
@@ -733,12 +698,6 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().navigationBarsPadding().height(Shell.TabsH).graphicsLayer { alpha = 1f - gone; translationY = gone * 16.dp.toPx() }, contentAlignment = Alignment.TopCenter) {
         Box(
             Modifier.padding(top = 6.dp).size((CELL * 4).dp, 48.dp)
-                .onGloballyPositioned {
-                    // 第一格左边 4~10dp 那一条
-                    val r = it.boundsInWindow()
-                    val u = r.height / 48f
-                    shade.strip = android.graphics.Rect((r.left - 10 * u).toInt().coerceAtLeast(0), r.top.toInt(), (r.left - 4 * u).toInt(), r.bottom.toInt())
-                }
                 .pointerInput(Unit) {
                     val cellPx = CELL.dp.toPx()
                     val slop = 8.dp.toPx()
@@ -750,7 +709,6 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                         val i0 = (d.position.x / cellPx).toInt().coerceIn(0, 3)
                         val t0 = System.currentTimeMillis()
                         down = i0
-                        shade.look(ctx)
                         Shell.warm = Shell.order[i0]
                         var on = false
                         var commit = false
@@ -833,7 +791,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                         translate(mid.x - 12.dp.toPx() + drop.ride(i).dp.toPx(), mid.y - 12.dp.toPx()) {
                             scale(k, k, Offset.Zero) {
                                 scale(c.all.value * (1f + q), c.all.value * (1f - q * .5f), Offset(30f, 30f)) {
-                                    tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, c.pressA.value, off, ink, block)
+                                    tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, c.pressA.value, off, ink, hole)
                                 }
                             }
                         }
@@ -868,9 +826,9 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val cells = remember { List(4) { TabCell(it == sel) } }
     val paths = remember { TabPaths() }
     val block = ShellNav
-    val shade = remember { NavShade() }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val wet = shellWet(shade.dim)
+    val wet = ShellWet
+    // 实心图标里镂空的线：磨砂的底是亮的，镂空还用深的才看得见
+    val hole = if (Skin.frost) ShellBlock else block
     val off = TabOff
     val ink = Page.ink
     val still = Toy.still()
@@ -897,11 +855,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
         Spacer(Modifier.height(14.dp))
         // 选中的底只有一块，垫在四格后面，切换时像水一样流过去（RailDrop）
         Column(
-            Modifier.onGloballyPositioned {
-                // 贴着屏幕左边、胶囊外面那一条
-                val r = it.boundsInWindow()
-                shade.strip = android.graphics.Rect((r.left - r.width / 16f).toInt().coerceAtLeast(0), r.top.toInt(), (r.left + r.width / 64f).toInt(), r.bottom.toInt())
-            }.drawBehind {
+            Modifier.drawBehind {
                 drop.tick
                 drop.outline(dropPath, 32f)
                 scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, drop.wet())) }
@@ -912,7 +866,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
                 val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val down by src.collectIsPressedAsState()
                 LaunchedEffect(down) {
-                    if (down) { held = i; shade.look(ctx); Shell.warm = Shell.order[i] }
+                    if (down) { held = i; Shell.warm = Shell.order[i] }
                     else if (held == i) { held = -1; Shell.warm = "" }
                 }
                 LaunchedEffect(on, down) {
@@ -935,7 +889,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
                     val q = drop.squash(i)
                     translate(mid.x - 12.dp.toPx(), mid.y - 12.dp.toPx() + drop.ride(i).dp.toPx()) {
                         scale(k, k, Offset.Zero) {
-                            scale(c.all.value * (1f - q * .5f), c.all.value * (1f + q), Offset(30f, 30f)) { tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, 0f, off, ink, block) }
+                            scale(c.all.value * (1f - q * .5f), c.all.value * (1f + q), Offset(30f, 30f)) { tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, 0f, off, ink, hole) }
                         }
                     }
                 }
