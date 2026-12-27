@@ -77,6 +77,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
@@ -171,8 +175,43 @@ internal fun sideScale(fold: Boolean, q: Float, f: Float): Float =
 /** 比卡亮一档的块（原型 --block）、再亮一档（--up）。 */
 internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
-/** 导航的水在途中的颜色：色块原色在暗壁纸上看不见，途中透亮，在哪都比壁纸亮一档；停下回到 [ShellBlock]。 */
-private val ShellWet: Color get() = veil(.2f)
+/**
+ * 导航的水在途中的颜色，停下都回到 [ShellBlock]。渐变、暗黑的色块本来就清楚，全程不变色；白色主题同色加深一点点。
+ * 磨砂看导航边上的壁纸（[dim]，[NavShade] 量的）：暗的地方原色看不见，透亮；亮的地方还是原色，只加实。
+ */
+private fun shellWet(dim: Boolean): Color = when {
+    Skin.frost -> if (dim) veil(.16f) else Skin.tint(.8f)
+    Skin.id == Skin.LIGHT -> Color(0xFFE5E2DA)
+    else -> ShellBlock
+}
+
+/** 量导航边上的壁纸亮不亮：手指按下时从窗口上截一小条没有图标的边，动图、视频壁纸也量得到。量不到就保持上一次的。 */
+private class NavShade {
+    var dim by mutableStateOf(true)
+        private set
+    /** 要量的那一小条，窗口像素。 */
+    var strip = android.graphics.Rect()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    fun look(ctx: android.content.Context) {
+        if (!Skin.frost || strip.isEmpty) return
+        val win = ctx.activity()?.window ?: return
+        val bmp = android.graphics.Bitmap.createBitmap(4, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        runCatching {
+            android.view.PixelCopy.request(win, strip, bmp, { code ->
+                if (code == android.view.PixelCopy.SUCCESS) {
+                    var sum = 0f
+                    for (x in 0 until 4) for (y in 0 until 16) {
+                        val c = bmp.getPixel(x, y)
+                        sum += .2126f * (c shr 16 and 255) + .7152f * (c shr 8 and 255) + .0722f * (c and 255)
+                    }
+                    dim = sum / 64f < 44f
+                }
+                bmp.recycle()
+            }, main)
+        }
+    }
+}
 private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
 
 internal val ShellMenuIc = Ic("M6 9.5h12M6 14.5h7")
@@ -678,9 +717,11 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     if (hov >= 0) tipText = Shell.title(Shell.order[hov])
 
     val block = ShellBlock
-    val wet = ShellWet
-    val up = ShellUp
-    val press = veil(.095f)
+    val shade = remember { NavShade() }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val wet = shellWet(shade.dim)
+    // 浅色主题按下是白的，和色块一家，不压灰
+    val press = if (Skin.light) shellWet(false).copy(alpha = .5f) else veil(.095f)
     val off = TabOff
     val ink = Page.ink
 
@@ -689,6 +730,12 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().navigationBarsPadding().height(Shell.TabsH).graphicsLayer { alpha = 1f - gone; translationY = gone * 16.dp.toPx() }, contentAlignment = Alignment.TopCenter) {
         Box(
             Modifier.padding(top = 6.dp).size((CELL * 4).dp, 48.dp)
+                .onGloballyPositioned {
+                    // 第一格左边 4~10dp 那一条
+                    val r = it.boundsInWindow()
+                    val u = r.height / 48f
+                    shade.strip = android.graphics.Rect((r.left - 10 * u).toInt().coerceAtLeast(0), r.top.toInt(), (r.left - 4 * u).toInt(), r.bottom.toInt())
+                }
                 .pointerInput(Unit) {
                     val cellPx = CELL.dp.toPx()
                     val slop = 8.dp.toPx()
@@ -700,6 +747,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                         val i0 = (d.position.x / cellPx).toInt().coerceIn(0, 3)
                         val t0 = System.currentTimeMillis()
                         down = i0
+                        shade.look(ctx)
                         Shell.warm = Shell.order[i0]
                         var on = false
                         var commit = false
@@ -753,6 +801,17 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
             Canvas(Modifier.matchParentSize()) {
                 drop.tick
                 drop.outline(dropPath, 24f)
+                // 按下那颗小圆块：水盖住的地方不画，不叠出第二层
+                if (cells.any { it.pressA.value > 0f }) scale(density, density, Offset.Zero) {
+                    clipPath(dropPath, ClipOp.Difference) {
+                        cells.forEachIndexed { i, c ->
+                            val mid = Offset(CELL * (i + .5f), 24f)
+                            if (c.pressA.value > 0f) scale(c.pressS.value, c.pressS.value, mid) {
+                                drawRoundRect(press.copy(alpha = press.alpha * c.pressA.value), Offset(mid.x - 27f, 7f), Size(54f, 34f), CornerRadius(17f))
+                            }
+                        }
+                    }
+                }
                 scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, kotlin.math.max(spillA, drop.wet()))) }
             }
             Row {
@@ -766,18 +825,12 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                     ) {
                         drop.tick
                         val mid = Offset(size.width / 2, size.height / 2)
-                        if (c.pressA.value > 0f) scale(c.pressS.value, c.pressS.value, mid) {
-                            val w = 54.dp.toPx()
-                            val h = 34.dp.toPx()
-                            // 水盖过来就让位，不在色块里再套一块
-                            drawRoundRect(press.copy(alpha = press.alpha * c.pressA.value * (1f - drop.on(i))), Offset(mid.x - w / 2, mid.y - h / 2), Size(w, h), CornerRadius(h / 2))
-                        }
                         val k = 24.dp.toPx() / 60f
                         val q = drop.squash(i)
                         translate(mid.x - 12.dp.toPx() + drop.ride(i).dp.toPx(), mid.y - 12.dp.toPx()) {
                             scale(k, k, Offset.Zero) {
                                 scale(c.all.value * (1f + q), c.all.value * (1f - q * .5f), Offset(30f, 30f)) {
-                                    tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, c.pressA.value, off, ink, lerp(block, up, spillA))
+                                    tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, c.pressA.value, off, ink, block)
                                 }
                             }
                         }
@@ -812,7 +865,9 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val cells = remember { List(4) { TabCell(it == sel) } }
     val paths = remember { TabPaths() }
     val block = ShellBlock
-    val wet = ShellWet
+    val shade = remember { NavShade() }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val wet = shellWet(shade.dim)
     val off = TabOff
     val ink = Page.ink
     val still = Toy.still()
@@ -839,7 +894,11 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
         Spacer(Modifier.height(14.dp))
         // 选中的底只有一块，垫在四格后面，切换时像水一样流过去（RailDrop）
         Column(
-            Modifier.drawBehind {
+            Modifier.onGloballyPositioned {
+                // 贴着屏幕左边、胶囊外面那一条
+                val r = it.boundsInWindow()
+                shade.strip = android.graphics.Rect((r.left - r.width / 16f).toInt().coerceAtLeast(0), r.top.toInt(), (r.left + r.width / 64f).toInt(), r.bottom.toInt())
+            }.drawBehind {
                 drop.tick
                 drop.outline(dropPath, 32f)
                 scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, drop.wet())) }
@@ -850,7 +909,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
                 val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val down by src.collectIsPressedAsState()
                 LaunchedEffect(down) {
-                    if (down) { held = i; Shell.warm = Shell.order[i] }
+                    if (down) { held = i; shade.look(ctx); Shell.warm = Shell.order[i] }
                     else if (held == i) { held = -1; Shell.warm = "" }
                 }
                 LaunchedEffect(on, down) {
