@@ -15,6 +15,8 @@ import android.view.View
 import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -168,8 +170,8 @@ internal object HideBar {
         asking = false
         log("配对成了，自动恢复${if (self()) "有" else "没有"}权限")
         run()
-        // 人还停在系统设置里：带回来看结果。小窗要等打开了再收，没开无障碍时靠它才能从后台打开界面
-        (PhoneA11y.live ?: app).let { s -> runCatching { s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) } }
+        // 人还停在系统设置里：带回来看结果。没开无障碍时系统不让从后台打开，就停在那儿，通知上会写
+        PhoneA11y.live?.let { s -> runCatching { s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) } }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ BarPad.drop() }, 1500)
         return if (wide) "状态栏都藏好了" else note.ifEmpty { "没藏成，回 Amor 再试一次" }
     }
@@ -311,13 +313,14 @@ private fun HideBarSheet(diag: Boolean) {
     val ctx = LocalContext.current
     fun go() {
         HideBar.begin()
-        BarPad.show(ctx)
+        BarPad.show()
         DuoHost.go(ctx, "pair")
         if (!develop(ctx, "toggle_adb_wireless")) {
             HideBar.note = "先在「关于手机」里连点 7 下「OS 版本号」，再回来点「去授权」"
             Toast.makeText(ctx, "连点 7 下「OS 版本号」，再回 Amor", Toast.LENGTH_LONG).show()
         }
     }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) go() else HideBar.note = "要允许通知，配对码在通知里填" }
     // 开着这层时授权成了：看一眼结果就收
     val was = remember { HideBar.wide }
     LaunchedEffect(HideBar.wide) { if (HideBar.wide && !was && !diag) { delay(900); AppSheet.close() } }
@@ -332,7 +335,7 @@ private fun HideBarSheet(diag: Boolean) {
             !HideBar.on -> ""
             HideBar.wide -> HideBar.after()
             pair && eyes -> "在「无线调试」里把开关打开，别的 Amor 自己点、自己填"
-            pair -> "连着 Wi-Fi，在「无线调试」里点写着「配对码」的那一行，把弹出来的 6 位码填进 Amor 的小窗"
+            pair -> "连着 Wi-Fi，在「无线调试」里点写着「配对码」的那一行，弹窗别关，下拉通知，把那 6 位码填进去"
             else -> "手机重启过，连上 Wi-Fi 会自己恢复"
         }
         if (say.isNotEmpty()) Txt(say, Page.muted, 14.sp, Modifier.padding(top = 8.dp), align = TextAlign.Center, lineHeight = 22.sp)
@@ -350,10 +353,7 @@ private fun HideBarSheet(diag: Boolean) {
                     !pair -> HideBar.sync(ctx)
                     Build.VERSION.SDK_INT < 30 -> HideBar.note = "这台系统太旧，要安卓 11 以上"
                     !HideBar.wifi() -> HideBar.note = "先连上一个 Wi-Fi，再点「去授权」"
-                    !BarPad.can(ctx) -> {
-                        HideBar.note = "打开「显示悬浮窗」，回来再点「去授权」"
-                        runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    }
+                    !eyes && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else -> go()
                 }
             }, Modifier.padding(top = 22.dp).fillMaxWidth().height(52.dp), fill = Skin.accent, pressedFill = Skin.accent, pressScale = .97f, label = text) {

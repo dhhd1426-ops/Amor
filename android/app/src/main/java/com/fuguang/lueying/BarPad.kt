@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -23,7 +22,7 @@ import android.widget.TextView
  * 授权时浮在系统设置上面的填码小窗：先是顶上一颗「填配对码」，点开是六格加数字键盘。
  * 系统的 6 位码弹窗一离开就作废，回 Amor 里填来不及；通知又可能不出来，所以直接浮在弹窗旁边。
  * 自带键盘，不抢焦点，输入法一出来弹窗可能会挪位或关掉。
- * 开着无障碍就用它的悬浮窗，没开就要「显示悬浮窗」的权限（[can]）。
+ * 只能用无障碍的悬浮窗：系统设置会把别的应用用「显示悬浮窗」权限放的窗全藏掉（安卓 16 模拟器里试过）。没开无障碍就还走通知。
  */
 internal object BarPad {
     private const val CARD = 0xFF1B1B19.toInt()
@@ -45,23 +44,22 @@ internal object BarPad {
     private var wait = false
     private lateinit var c: Context
 
-    fun can(ctx: Context) = PhoneA11y.live != null || Settings.canDrawOverlays(ctx)
+    val can: Boolean get() = PhoneA11y.live != null
 
     private fun ui(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post(f) }
     private fun px(v: Float) = (v * c.resources.displayMetrics.density).toInt()
     private fun round(color: Int, r: Float) = GradientDrawable().apply { setColor(color); cornerRadius = px(r).toFloat() }
 
     /** 点了「去授权」：先放一颗小的，不挡着系统设置。 */
-    fun show(ctx: Context) = ui {
+    fun show() = ui {
         drop()
-        val s: Context = PhoneA11y.live ?: ctx.applicationContext
-        if (!can(ctx)) return@ui
+        val s: Context = PhoneA11y.live ?: return@ui
         c = s; code = ""; port = ""; wantPort = false; wait = false
         val b = FrameLayout(s).apply { clipChildren = false; clipToPadding = false; setPadding(px(12f), px(6f), px(12f), px(24f)) }
         val top = s.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) s.resources.getDimensionPixelSize(it) else 0 }
         val lp = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            if (PhoneA11y.live != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = top }
         val pill = TextView(s).apply {
@@ -120,7 +118,7 @@ internal object BarPad {
     }
 
     private fun tap(k: Char) {
-        if (k == '×') return show(c)
+        if (k == '×') return show()
         if (wait) return
         if (k == '←') { if (wantPort && port.isEmpty()) wantPort = false else if (wantPort) port = port.dropLast(1) else code = code.dropLast(1); return draw() }
         if (wantPort) port += k else code += k

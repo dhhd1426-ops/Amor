@@ -160,7 +160,7 @@ class DuoHost : Service() {
     }
 
     /** 隐藏状态栏那边有小窗可以填，不用通知。 */
-    private fun pad() = HideBar.asking && BarPad.can(this)
+    private fun pad() = HideBar.asking && BarPad.can
 
     private fun askCode(title: String) {
         Duo.pairNote = "在通知里填配对码"
