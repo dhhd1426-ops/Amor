@@ -444,6 +444,7 @@ class PactBoot : BroadcastReceiver() {
         PactRun.boot(ctx)
         Pacts.catchUp(ctx, direct = false)
         PactKeeper.sync(ctx)
+        HideBar.sync(ctx)   // 重启后系统那条命令没了，补发
     }
 }
 

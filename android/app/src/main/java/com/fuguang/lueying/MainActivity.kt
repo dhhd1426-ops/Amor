@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
 class MainActivity : ComponentActivity() {
@@ -77,6 +76,7 @@ class MainActivity : ComponentActivity() {
         Pacts.seedMorning(this)
         PactKeeper.sync(this)
         DuoHost.sync(this)
+        HideBar.sync(this)
         ModelFit.init(prefs)
         WebSearch.init(prefs)
         Skin.init(prefs)
@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
+        HideBar.guard(this)
+        if (HideBar.alone) HideBar.wear(window)   // 第一帧就藏着，别闪一下
         setContent {
             var fullscreen by remember { mutableStateOf(false) }
             // 白色主题：状态栏、导航栏换深色图标
@@ -111,14 +113,16 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightStatusBars = light
                 controller.isAppearanceLightNavigationBars = light
             }
+            // 小米上自动隐藏状态栏（HideBar.kt）
+            androidx.compose.runtime.LaunchedEffect(HideBar.alone) { HideBar.wear(window) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(1200); HideBar.askOnce() }
             androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                 FuguangApp(
                     prefs = prefs,
                     fullscreen = fullscreen,
                     setFullscreen = { on ->
                         fullscreen = on
-                        if (on) controller.hide(WindowInsetsCompat.Type.systemBars())
-                        else controller.show(WindowInsetsCompat.Type.systemBars())
+                        HideBar.full(window, on)
                     },
                 )
                 // 找书页（BookFinder.kt）：她搜完半屏弹出来的那层，在弹层下面

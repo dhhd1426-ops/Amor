@@ -301,8 +301,8 @@ private fun Say(big: String, small: String) {
 @Composable
 private fun Tip(text: String) = Txt(text, Page.muted, 14.sp, Modifier.padding(top = 8.dp).widthIn(max = 300.dp), align = TextAlign.Center, lineHeight = 22.sp)
 
-/** 去开发者选项，[key] 那一行会高亮。 */
-private fun develop(ctx: Context, key: String) {
+/** 去开发者选项，[key] 那一行会高亮。还没开的先带去「关于手机」，返回 false。 */
+internal fun develop(ctx: Context, key: String): Boolean {
     val i = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         .putExtra(":settings:fragment_args_key", key).putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) })
     val dev = Settings.Global.getInt(ctx.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
@@ -310,7 +310,9 @@ private fun develop(ctx: Context, key: String) {
     if (!dev || runCatching { ctx.startActivity(i) }.isFailure) {
         Duo.pairNote = "先连点 7 下「编译编号」打开开发者选项"
         runCatching { ctx.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        return false
     }
+    return true
 }
 
 /** 主机亮码。插线不用码，但要先开 USB 调试，没开的在这儿带过去。 */

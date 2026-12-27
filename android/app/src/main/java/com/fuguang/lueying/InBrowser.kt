@@ -70,8 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
 import androidx.compose.ui.geometry.Offset
@@ -280,7 +278,7 @@ fun InBrowserLayer(card: Boolean = false) {
         full = null; fullCb = null; fullFrom = null; exiting = false; siteHid = false
         ctx.activity()?.let { a ->
             a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            WindowInsetsControllerCompat(a.window, a.window.decorView).show(WindowInsetsCompat.Type.systemBars())
+            HideBar.full(a.window, false)
         }
     }
     fun exitFull() { if (full != null) exiting = true else finishFull() }
@@ -454,10 +452,7 @@ fun InBrowserLayer(card: Boolean = false) {
                                     w.evaluateJavascript(VideoCtl.LAST) { s -> go(lastRect(w, s, rootPos)) }
                                     w.postDelayed({ go(null) }, 200)
                                     c.activity()?.let { a ->
-                                        WindowInsetsControllerCompat(a.window, a.window.decorView).apply {
-                                            hide(WindowInsetsCompat.Type.systemBars())
-                                            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                                        }
+                                        HideBar.full(a.window, true)
                                     }
                                 }
                                 override fun onHideCustomView() { siteHid = true; exitFull() }
