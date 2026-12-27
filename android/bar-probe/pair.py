@@ -11,13 +11,21 @@ def tree():
     sh("uiautomator dump --windows /sdcard/w.xml"); return sh("cat /sdcard/w.xml")
 def prefs(): return sh(f"run-as {P} cat shared_prefs/duo.xml")
 def flags(): return re.findall(r"mDisabled[12]=\S+", sh("dumpsys statusbar"))[:2]
+def ready():
+    """安卓 17 的镜像报了开好机，系统服务还要一阵才齐。"""
+    for _ in range(60):
+        ok = sh("getprop sys.boot_completed") == "1" and "not found" not in sh("service check input; service check statusbar; service check package; service check window")
+        if ok and subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout[:4] == b"\x89PNG": time.sleep(10); return
+        time.sleep(5)
+    say("等了五分钟还截不了图")
+ready()
 # 换成中文：自动点按认的是字，安卓 17 改过这几个字
 subprocess.run(["adb", "root"], capture_output=True); time.sleep(4); subprocess.run(["adb", "wait-for-device"])
 sh("setprop persist.sys.locale zh-CN; setprop sys.boot_completed 0; stop; sleep 2; start")
 for _ in range(60):
     time.sleep(3)
     if sh("getprop sys.boot_completed") == "1": break
-time.sleep(15); subprocess.run(["adb", "unroot"], capture_output=True); time.sleep(4); subprocess.run(["adb", "wait-for-device"])
+time.sleep(5); ready(); subprocess.run(["adb", "unroot"], capture_output=True); time.sleep(4); subprocess.run(["adb", "wait-for-device"])
 say("安卓", sh("getprop ro.build.version.release"), sh("getprop persist.sys.locale"))
 say(subprocess.run(["adb", "install", "-r", "-g", sys.argv[1]], capture_output=True, text=True).stdout.strip()[-60:])
 sh("settings put system screen_off_timeout 1800000; settings put global development_settings_enabled 1; svc wifi enable; input keyevent 224; wm dismiss-keyguard; settings put secure immersive_mode_confirmations confirmed")
@@ -54,7 +62,7 @@ def result(tag):
 sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14)
 at = calm(); say("去授权在", at); pic("1-open"); sh("input keyevent 3")
 # 这个 Wi-Fi 先点过「始终允许」，后面开无线调试就不再问
-sh("settings put global adb_wifi_enabled 1"); time.sleep(4); say("点", hit("始终允许.*"), hit("允许")); time.sleep(2); sh("settings put global adb_wifi_enabled 0")
+sh("settings put global adb_wifi_enabled 1"); time.sleep(4); say("点", hit("始终允许[^\"]*"), hit("允许")); time.sleep(2); sh("settings put global adb_wifi_enabled 0")
 
 # 第一回：没开无障碍，在通知里填。uiautomator 会把别的无障碍服务挤下线，所以只能在这一回用
 sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(5)
