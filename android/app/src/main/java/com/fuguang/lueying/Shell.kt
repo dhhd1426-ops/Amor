@@ -564,11 +564,8 @@ private class Sp(var x: Float, private val zeta: Float, var k: Float) {
 }
 
 private class TabCell(selected: Boolean) {
-    val pillA = Animatable(if (selected) 1f else 0f)
-    val pillS = Animatable(1f)
     val pressA = Animatable(0f)
     val pressS = Animatable(1.1f)
-    val fill = Animatable(if (selected) 1f else 0f)
     val all = Animatable(if (selected) 1.05f else 1f)
     /** 图标自己的那个动作：0 → 1 走一遍，1 = 停着。 */
     val pop = Animatable(1f)
@@ -615,15 +612,12 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     val paths = remember { TabPaths() }
     var down by remember { mutableIntStateOf(-1) }
     var hov by remember { mutableIntStateOf(-1) }
-    // 横滑松手落下的那一次：新圆块直接在位，旧的从 55% 淡掉
-    var quiet by remember { mutableStateOf(false) }
-
-    // 跟手的圆块：左右两条边各一根弹簧，朝手指那边硬（k900）、另一边软（k260），所以会被拉长；上方小标签另一根（k170）
-    val sL = remember { Sp(0f, 1f, 900f) }
-    val sR = remember { Sp(CELL, 1f, 900f) }
+    // 选中的底只有一块：点按时像水一样拉过去，横滑时追着手指走（RailDrop）。上方小标签另一根弹簧（k170）
+    val still = Toy.still()
+    val drop = remember { RailDrop(sel, bar = true) }
+    val dropPath = remember { Path() }
+    var pokes by remember { mutableIntStateOf(0) }
     val sT = remember { Sp(CELL / 2, 1f, 170f) }
-    var spillL by remember { mutableFloatStateOf(0f) }
-    var spillR by remember { mutableFloatStateOf(CELL) }
     var tipX by remember { mutableFloatStateOf(CELL / 2) }
     var kick by remember { mutableIntStateOf(0) }
     LaunchedEffect(kick) {
@@ -634,13 +628,8 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
             withFrameNanos { t ->
                 val dt = if (last == 0L) 1f / 60 else ((t - last) / 1e9f).coerceIn(.001f, .064f)
                 last = t
-                sL.k = if (sL.to < sL.x) 900f else 260f
-                sR.k = if (sR.to > sR.x) 900f else 260f
-                val a = sL.step(dt)
-                val b = sR.step(dt)
-                val c = sT.step(dt)
-                moving = a || b || c
-                spillL = sL.x; spillR = sR.x; tipX = sT.x
+                moving = sT.step(dt)
+                tipX = sT.x
             }
             if (!moving && !Shell.scrub) break
         }
@@ -652,12 +641,18 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
         scope.launch { c.pop.snapTo(0f); c.pop.animateTo(1f, tween(POP_MS[i], easing = LinearEasing)) }
     }
 
+    LaunchedEffect(sel, scrub, down, pokes) {
+        if (!scrub) {
+            drop.lean = if (down < 0 || still) 0f else 5f * (down - sel).coerceIn(-1, 1)
+            drop.go(sel, still)
+        }
+        // 水到了，图标才做自己的动作
+        drop.run { pop(sel, false) }
+    }
+
     cells.forEachIndexed { i, c ->
         val lit = if (scrub) hov == i else sel == i
         val isDown = down == i
-        val isSel = sel == i
-        // 线框 → 实心 80ms，实心 → 线框 150ms
-        LaunchedEffect(lit) { c.fill.animateTo(if (lit) 1f else 0f, tween(if (lit) 80 else 150, easing = LinearEasing)) }
         // 按下缩到 0.94，选中弹到 1.05
         LaunchedEffect(lit, isDown) {
             when {
@@ -670,23 +665,6 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
         LaunchedEffect(isDown) {
             if (isDown) { c.pressS.snapTo(1f); c.pressA.animateTo(1f, tween(80, easing = LinearEasing)) }
             else { launch { c.pressS.animateTo(1.1f, tween(250, easing = Curves.decel)) }; c.pressA.animateTo(0f, tween(250, easing = LinearEasing)) }
-        }
-        // 选中的圆块：旧的 80ms 缩到 0.78 淡掉，新的晚 30ms 从 0.85 长到原大
-        LaunchedEffect(isSel, scrub) {
-            if (isSel) {
-                if (scrub) { c.pillS.snapTo(1f); c.pillA.snapTo(.55f) }
-                else if (quiet || c.pillA.value > 0f) { c.pillS.snapTo(1f); c.pillA.snapTo(1f) }
-                else {
-                    c.pillS.snapTo(.85f)
-                    delay(30)
-                    launch { c.pillS.animateTo(1f, tween(100, easing = Curves.decel)) }
-                    c.pillA.animateTo(1f, tween(100, easing = Curves.decel))
-                }
-            } else if (c.pillA.value > 0f) {
-                val d = if (quiet) 100 else 80
-                launch { c.pillS.animateTo(.78f, tween(d, easing = LinearEasing)) }
-                c.pillA.animateTo(0f, tween(d, easing = LinearEasing))
-            }
         }
     }
 
@@ -717,7 +695,6 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                         d.consume()
                         val i0 = (d.position.x / cellPx).toInt().coerceIn(0, 3)
                         val t0 = System.currentTimeMillis()
-                        quiet = false
                         down = i0
                         var on = false
                         var commit = false
@@ -729,8 +706,9 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                                 if (!on && abs(ch.position.x - d.position.x) >= slop) {
                                     on = true
                                     down = -1
-                                    sL.snap(i0 * CELL); sR.snap(i0 * CELL + CELL); sT.snap(i0 * CELL + CELL / 2)
-                                    spillL = sL.x; spillR = sR.x; tipX = sT.x
+                                    sT.snap(i0 * CELL + CELL / 2)
+                                    tipX = sT.x
+                                    drop.follow(i0 * CELL + CELL / 2)
                                     hov = i0
                                     Shell.scrub = true
                                     kick++
@@ -738,7 +716,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                                 if (on) {
                                     val fx = (ch.position.x / dpPx).coerceIn(CELL / 2, CELL * 4 - CELL / 2)
                                     val i = ((fx - CELL / 2) / CELL).roundToInt().coerceIn(0, 3)
-                                    sL.to = fx - CELL / 2; sR.to = fx + CELL / 2; sT.to = fx
+                                    drop.follow(fx); sT.to = fx
                                     if (i != hov) {
                                         hov = i
                                         pop(i, false)
@@ -751,8 +729,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                             if (on) {
                                 // 松手：圆块回到落下的那格；没松在标签栏上（手势被打断）就回原来那格
                                 val i = if (commit && hov >= 0) hov else Shell.order.indexOf(Shell.tab).coerceAtLeast(0)
-                                sL.to = i * CELL; sR.to = i * CELL + CELL; sT.to = i * CELL + CELL / 2
-                                quiet = true
+                                sT.to = i * CELL + CELL / 2
                                 hov = -1
                                 Shell.scrub = false
                                 if (commit) Shell.tab = Shell.order[i]
@@ -760,15 +737,17 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                                 // 普通点按：小圆块至少亮够 90ms
                                 val left = (90 - (System.currentTimeMillis() - t0)).coerceAtLeast(0)
                                 scope.launch { delay(left); if (down == i0) down = -1 }
-                                if (commit && Shell.order[i0] != Shell.tab) { Shell.tab = Shell.order[i0]; pop(i0, true) }
+                                if (commit && Shell.order[i0] != Shell.tab) Shell.tab = Shell.order[i0]
+                                else if (commit && !still) { drop.poke(); pokes++ }
                             }
                         }
                     }
                 },
         ) {
-            if (spillA > 0f) Canvas(Modifier.matchParentSize()) {
-                val w = max(48f, spillR - spillL).dp.toPx()
-                drawRoundRect(up.copy(alpha = up.alpha * spillA), Offset(spillL.dp.toPx(), 0f), Size(w, size.height), CornerRadius(size.height / 2))
+            Canvas(Modifier.matchParentSize()) {
+                drop.tick
+                drop.outline(dropPath, 24f)
+                scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, up, spillA)) }
             }
             Row {
                 cells.forEachIndexed { i, c ->
@@ -779,21 +758,20 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                             onClick(name) { Shell.tab = Shell.order[i]; true }
                         },
                     ) {
+                        drop.tick
                         val mid = Offset(size.width / 2, size.height / 2)
-                        if (c.pillA.value > 0f) scale(c.pillS.value, c.pillS.value, mid) {
-                            drawRoundRect(block.copy(alpha = block.alpha * c.pillA.value), cornerRadius = CornerRadius(size.height / 2))
-                        }
                         if (c.pressA.value > 0f) scale(c.pressS.value, c.pressS.value, mid) {
                             val w = 54.dp.toPx()
                             val h = 34.dp.toPx()
-                            drawRoundRect(press.copy(alpha = press.alpha * c.pressA.value), Offset(mid.x - w / 2, mid.y - h / 2), Size(w, h), CornerRadius(h / 2))
+                            // 水盖过来就让位，不在色块里再套一块
+                            drawRoundRect(press.copy(alpha = press.alpha * c.pressA.value * (1f - drop.on(i))), Offset(mid.x - w / 2, mid.y - h / 2), Size(w, h), CornerRadius(h / 2))
                         }
                         val k = 24.dp.toPx() / 60f
-                        translate(mid.x - 12.dp.toPx(), mid.y - 12.dp.toPx()) {
+                        val q = drop.squash(i)
+                        translate(mid.x - 12.dp.toPx() + drop.ride(i).dp.toPx(), mid.y - 12.dp.toPx()) {
                             scale(k, k, Offset.Zero) {
-                                scale(c.all.value, c.all.value, Offset(30f, 30f)) {
-                                    val hover = Shell.scrub && hov == i
-                                    tabIcon(i, paths, c.fill.value, c.pop.value, c.popPressed, c.pressA.value, off, ink, if (hover) up else block)
+                                scale(c.all.value * (1f + q), c.all.value * (1f - q * .5f), Offset(30f, 30f)) {
+                                    tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, c.pressA.value, off, ink, lerp(block, up, spillA))
                                 }
                             }
                         }
