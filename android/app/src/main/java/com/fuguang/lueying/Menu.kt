@@ -369,10 +369,10 @@ internal fun SideNew(onNew: () -> Unit) {
 /** 凹槽里的字和放大镜。 */
 internal val GrooveInk: Color get() = Page.ink.copy(alpha = .64f)
 
-/** 搜索框的凹槽（原型 17fghEpqmWBymYKcwAamgf 的「浅凹＋」）：比底色深一档的平涂，上沿一丝很淡的内阴影。侧栏底下和「全部对话」的底条共用。 */
+/** 搜索框的凹槽（原型 17fghEpqmWBymYKcwAamgf 的「这一版」）：比底色深一档的平涂，上沿一丝很淡的内阴影。侧栏底下和「全部对话」的底条共用。 */
 internal fun Modifier.groove(shape: Shape): Modifier {
-    val fill = if (Skin.frost) Color.Black.copy(alpha = .33f) else if (Skin.light) Skin.ink.copy(alpha = .105f) else Color.White.copy(alpha = .1f)
-    val edge = if (Skin.light) Skin.ink.copy(alpha = .16f) else Color.Black.copy(alpha = .4f)
+    val fill = if (Skin.frost) Color.Black.copy(alpha = .295f) else if (Skin.light) Skin.ink.copy(alpha = .0925f) else Color.White.copy(alpha = .085f)
+    val edge = if (Skin.light) Skin.ink.copy(alpha = .08f) else Color.Black.copy(alpha = .2f)
     return background(fill, shape).innerShadow(shape, Shadow(radius = 2.5.dp, color = edge, offset = DpOffset(0.dp, 1.dp)))
 }
 
