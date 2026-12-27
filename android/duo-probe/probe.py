@@ -187,12 +187,12 @@ def hit(t, tries=6):
 
 
 def page():
-    # 菜单钮和齿轮在界面树里读不到名字，按位置点（1080x2340，432 密度）
-    for y in (2170, 2105):
-        sh("input tap 119 184"); time.sleep(3); shot(f"s{len(pics)}"); sh(f"input tap 97 {y}"); time.sleep(3)
-        if hit("功能", 2) and hit("双机互联", 3): return True
-        sh("input keyevent 4"); time.sleep(2)
-    return False
+    # 工作流编的包一打开就停在双机互联页；主机、遥控两种都看标题
+    for _ in range(8):
+        sh("uiautomator dump /sdcard/u.xml"); x = sh("cat /sdcard/u.xml")
+        if re.search('当主机|主机|遥控', x): return True
+        time.sleep(2)
+    shot(f"x{len(pics)}"); return False
 
 
 def fake():
@@ -212,7 +212,7 @@ adb("root"); time.sleep(3); adb("wait-for-device"); sh(f"rm -f {D}/shared_prefs/
 sh("input keyevent 224; wm dismiss-keyguard; svc wifi enable; settings put system accelerometer_rotation 0"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14)
 shot("0-start")
 if page():
-    time.sleep(1); shot("2-pick"); hit("当主机"); time.sleep(2); shot("3-code"); sh("input keyevent 4"); time.sleep(1.5)
+    time.sleep(1); shot("2-pick"); hit("当主机"); time.sleep(6); shot("3-code"); sh(f"am force-stop {P}; rm -f {D}/shared_prefs/duo.xml; am start -n {P}/.MainActivity"); time.sleep(8); page()
     hit("当遥控"); time.sleep(2); shot("4-find")
     subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=x 2>/dev/null; cat /tmp/k.pem /tmp/c.pem > /tmp/f.pem", shell=True)
     threading.Thread(target=fake, daemon=True).start(); time.sleep(14); shot("5-pin")
@@ -220,7 +220,7 @@ if page():
     sh(f"am force-stop {P}")
     for n, role, extra in (("8-host-wire", "host", '<boolean name="awake" value="true"/>'), ("9-screen-wire", "screen", '<boolean name="need" value="true"/><string name="code">{}</string>')):
         open("/tmp/duo.xml", "w").write(f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">{role}</string><string name=\"peer\">Xiaomi 17 Ultra</string>{extra}</map>"); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
-        sh(f"am force-stop {P}; pkill -f DuoShell; pkill amor_shell; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; chown $(stat -c %u:%g {D}) {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; am start -n {P}/.MainActivity"); time.sleep(7)
+        sh(f"am force-stop {P}; pkill -f [D]uoShell; pkill amor_shell; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; chown $(stat -c %u:%g {D}) {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; am start -n {P}/.MainActivity"); time.sleep(7)
         if page(): time.sleep(10); shot(n)
         if role == "host" and hit("没有线", 2): time.sleep(1); shot("8b-nowire")
 say("界面日志", sh("logcat -d | grep -A12 'FATAL EXCEPTION' | tail -30")[-1500:])

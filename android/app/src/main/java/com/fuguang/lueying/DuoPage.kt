@@ -366,11 +366,13 @@ private fun Pin(spot: Duo.Spot?) {
             }
         }
     }
-    Art("pocket", Modifier.height(200.dp))
-    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) { Dot(); Txt(at.name, Page.ink, 20.sp, weight = FontWeight.SemiBold, maxLines = 1) }
+    // 键盘会占掉下半屏：画收小，提示放在格子上面，别被键盘盖住
+    Art("pocket", Modifier.height(140.dp))
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { Dot(); Txt(at.name, Page.ink, 20.sp, weight = FontWeight.SemiBold, maxLines = 1) }
+    Crossfade(say.ifEmpty { ask }, animationSpec = tween(180), label = "say") { Tip(it) }
     BasicTextField(
         v, { t -> if (!busy) { v = t.filter { it.isDigit() }.take(6); if (say.isNotEmpty()) say = ""; if (v.length == 6) go() } },
-        Modifier.padding(top = 26.dp, bottom = 8.dp).widthIn(max = 300.dp).fillMaxWidth().graphicsLayer { translationX = shake.value.dp.toPx() }.focusRequester(focus).semantics { contentDescription = ask },
+        Modifier.padding(top = 18.dp, bottom = 8.dp).widthIn(max = 300.dp).fillMaxWidth().graphicsLayer { translationX = shake.value.dp.toPx() }.focusRequester(focus).semantics { contentDescription = ask },
         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done), cursorBrush = SolidColor(Color.Transparent),
         decorationBox = { _ ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -384,7 +386,6 @@ private fun Pin(spot: Duo.Spot?) {
             }
         },
     )
-    Crossfade(say.ifEmpty { ask }, animationSpec = tween(180), label = "say") { Tip(it) }
     if (DuoUsb.note.isNotEmpty()) Tip(DuoUsb.note)
 }
 

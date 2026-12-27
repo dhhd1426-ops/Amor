@@ -29,7 +29,7 @@ jobs:
         id: apk
         with:
           path: /tmp/apk
-          key: duo-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/app/build.gradle.kts') }}
+          key: duo-page-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/app/build.gradle.kts') }}
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -55,6 +55,9 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
+          # 只在这里改：探测用的包一打开就停在双机互联页，不用去点菜单
+          F=app/src/main/java/com/fuguang/lueying/App.kt
+          sed -i 's/remember { MineNav() }/remember { MineNav().also { it.go("duo") } }/' $F; grep -c 'it.go("duo")' $F
           # 拉模型偶尔 503，隔一会儿再来一次
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
