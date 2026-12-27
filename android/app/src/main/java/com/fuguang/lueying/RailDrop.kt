@@ -17,14 +17,16 @@ import kotlin.math.sqrt
 
 /**
  * 导航选中底的「拉丝」切换（原型 VrxM48q42qHVeDWAtKKTXv）：宽屏左边一列竖着走，手机底部一排（[bar]）横着走。单位都是 dp。
- * 停着就是原来那块平涂胶囊（一列 60×44，底栏 78×48），途中也是同一块颜色：头先走，尾巴粘在原处、越拽越紧，离远了颈子拉细、断开，再追上来合成一块，晃两下。
+ * 停着就是原来那块平涂胶囊（一列 60×44，底栏 78×48），途中也是同一块颜色：头先走，尾巴粘在原处、越拽越紧，离远了颈子拉细，但一直连着，再收成一块。
+ * 到位就停：弹簧全是临界阻尼，不回弹、不晃（用户：「最后停住后不要像果冻一样颤」）。
  * 头尾两团水按距离平滑并成一个形状。形状沿走的方向两边对称，逐行求半宽连成路径，不用着色器，哪个安卓版本都一样。
  */
 internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     private class S(var x: Float) {
         var v = 0f
-        fun step(to: Float, k: Float, z: Float, dt: Float) {
-            v += (k * (to - x) - 2f * z * sqrt(k) * v) * dt
+        /** 临界阻尼：最快到位，不冲过头。 */
+        fun step(to: Float, k: Float, dt: Float) {
+            v += (k * (to - x) - 2f * sqrt(k) * v) * dt
             x += v * dt
         }
         fun snap(t: Float) { x = t; v = 0f }
@@ -47,11 +49,13 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     private var to = at(sel)
     private var age = 9f
     private var landed = true
-    private var apart = false
+    private var stamp = 0L
     private val head = S(to)
     private val tail = S(to)
     private val stretch = S(0f)
     private val pear = S(0f)
+    private val side = FloatArray(ROWS + 1)
+    private val rows = FloatArray(ROWS + 1)
 
     private fun at(i: Int) = cell * (i + .5f)
 
@@ -67,7 +71,7 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
         to = at(i)
         if (still) {
             head.snap(to); tail.snap(to); stretch.snap(0f); pear.snap(0f)
-            landed = true; apart = false
+            landed = true
             tick++
         } else { age = 0f; landed = false }
     }
@@ -78,18 +82,16 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
         to = x
     }
 
-    /** 点的就是当前这格：原地晃一下。 */
-    fun poke() { stretch.v -= 1.5f }
-
-    /** 逐帧走到停下为止；中途换了目标，外面取消重来，从当前位置接着走。[onLand] 在头刚到位时叫一次。 */
+    /** 逐帧走到停下为止；中途换了目标，外面取消重来，从当前位置接着走。[onLand] 在头快到位时叫一次：图标的动作和水一起收住，不在停稳以后再动。 */
     suspend fun run(onLand: () -> Unit) {
-        var last = 0L
         while (!quiet()) withFrameNanos { t ->
-            val sec = (if (last == 0L) 1f / 60 else ((t - last) / 1e9f).coerceIn(.001f, .05f)) * FAST
-            last = t
-            val n = ceil(sec / .0025f).toInt()
+            // 掉了帧就慢一点点，不跳过去；打断重来时接着上一帧的时间算
+            val gap = (t - stamp) / 1e9f
+            val sec = (if (gap > .1f) 1f / 120 else gap.coerceIn(0f, .02f)) * FAST
+            stamp = t
+            val n = ceil(sec / .0025f).toInt().coerceAtLeast(1)
             repeat(n) { step(sec / n) }
-            if (!landed && abs(head.x - to) < 9f * wide) { landed = true; onLand() }
+            if (!landed && abs(head.x - to) < 30f * wide) { landed = true; onLand() }
             tick++
         }
     }
@@ -99,15 +101,11 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
 
     private fun step(dt: Float) {
         age += dt
-        head.step(to + lean, 420f, .74f, dt)
-        tail.step(head.x, 30f + 430f * smooth(.05f, .24f, age), .92f, dt)
+        head.step(to + lean, 520f, dt)
+        tail.step(head.x, 150f + 330f * smooth(0f, .3f, age), dt)
         val sp = 1f - exp(-abs(head.v) / (620f * wide))
-        val sep = abs(head.x - tail.x) / wide
-        stretch.step(.17f * sp, 680f, .2f, dt)
-        pear.step(-sign(head.v) * .075f * sp, 1150f, .22f, dt)
-        // 断开的尾巴追上来合上那一下，推一把
-        if (sep > 30f) apart = true
-        else if (apart && sep < 16f) { apart = false; stretch.v -= (abs(tail.v - head.v) * .004f / wide).coerceAtMost(1.7f) }
+        stretch.step(.12f * sp, 900f, dt)
+        pear.step(-sign(head.v) * .075f * sp, 900f, dt)
     }
 
     /** 头盖住第 [i] 格多少：图标跟着从线框变实心。 */
@@ -125,13 +123,14 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
         val sep = abs(head.x - tail.x) / wide
         val a = smooth(4f, 48f, sep)
         val rh = half * (1f - .07f * a)
-        val rt = half * (1f - .5f * a + .07f * smooth(38f, 58f, sep) * (1f - smooth(82f, 110f, sep)))
-        // 融合的宽度要随距离一直变大，中间掉下去会先断开又连上
-        val k = if (bar) 26f * smooth(0f, 26f, sep) + 60f * smooth(38f, 54f, sep) * (1f - smooth(82f, 100f, sep))
-        else 22f * smooth(0f, 26f, sep) + 44f * smooth(34f, 54f, sep) * (1f - smooth(82f, 100f, sep))
+        val rt = half * (1f - .5f * a)
         // 底栏的直边顺着走的方向，途中收短，两头才圆得起来、中间才有腰
         val fh = if (bar) flat * (1f - .45f * a) else flat * rh / half
         val ft = if (bar) flat * (1f - .7f * a) else flat * rt / half
+        // 融合的宽度跟着缝隙走：拉得再远中间也连着，不会断开再接上
+        val near = smooth(0f, 26f, sep)
+        val gap = abs(head.x - tail.x) - rh - rt - if (bar) fh + ft else 0f
+        val k = max(24f * near, 2f * gap + 26f * near)
         val q = stretch.x
         val w = pear.x
         fun sd(x: Float, y: Float): Float {
@@ -153,32 +152,29 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
             val py = if (bar) mid + x else y
             if (first) path.moveTo(px, py) else path.lineTo(px, py)
         }
-        val far = half + 12f + if (bar) flat else 0f
-        val hi = max(head.x, tail.x) + far + 1f
-        var was = min(head.x, tail.x) - far
-        var y = was + 1f
-        var from = Float.NaN
-        while (y <= hi) {
-            val inside = sd(0f, y) < 0f
-            if (inside && from.isNaN()) from = cut(y, was) { sd(0f, it) }
-            else if (!inside && !from.isNaN()) {
-                val end = cut(was, y) { sd(0f, it) }
-                val side = FloatArray(ROWS + 1)
-                val rows = FloatArray(ROWS + 1)
-                for (i in 0..ROWS) {
-                    // 两头密、中间疏，圆角处才顺
-                    val v = (from + end) / 2f - (end - from) / 2f * cos(PI.toFloat() * i / ROWS) * .9999f
-                    rows[i] = v
-                    side[i] = slim(cut(0f, 48f) { sd(it, v) })
-                }
-                for (i in 0..ROWS) put(side[i], rows[i], i == 0)
-                for (i in ROWS downTo 0) put(-side[i], rows[i], false)
-                path.close()
-                from = Float.NaN
-            }
-            was = y
-            y += 1f
+        // 一直是一整块：两头各找一次边，中间逐行求半宽
+        // 头尾中间收出颈子，离得越远越细，最细也留三成多
+        val span = head.x - tail.x
+        val thin = .64f * smooth(20f, 74f, sep)
+        fun neck(v: Float): Float {
+            if (thin <= 0f) return 1f
+            val t = ((v - tail.x) / span).coerceIn(0f, 1f)
+            val b = 4f * t * (1f - t)
+            return 1f - thin * b * b
         }
+        val far = half + 12f + if (bar) flat else 0f
+        val lo = min(head.x, tail.x)
+        val hi = max(head.x, tail.x)
+        val from = cut(lo, lo - far) { sd(0f, it) }
+        val end = cut(hi, hi + far) { sd(0f, it) }
+        for (i in 0..ROWS) {
+            val v = (from + end) / 2f - (end - from) / 2f * SPREAD[i]
+            rows[i] = v
+            side[i] = slim(cut(0f, 48f) { sd(it, v) }) * neck(v)
+        }
+        for (i in 0..ROWS) put(side[i], rows[i], i == 0)
+        for (i in ROWS downTo 0) put(-side[i], rows[i], false)
+        path.close()
     }
 
     /** 到一团水边上的距离，里面是负的。[y] 顺着走的方向，[x] 离中线多远；q 拉长多少，w 前圆后尖。 */
@@ -198,6 +194,8 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
         const val BAR_CELL = 78f
         private const val FAST = 1.4f
         private const val ROWS = 48
+        /** 两头密、中间疏，圆角处才顺。 */
+        private val SPREAD = FloatArray(ROWS + 1) { cos(PI.toFloat() * it / ROWS) * .9999f }
 
         private fun smooth(a: Float, b: Float, x: Float): Float {
             val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
