@@ -62,7 +62,7 @@ jobs:
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
-      - run: pip install --quiet pillow
+      - run: pip install --quiet pillow; sudo apt-get install -y -q ffmpeg > /dev/null
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -80,7 +80,7 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           disable-animations: false
-          script: timeout 1200 python3 /tmp/duo-probe/probe.py /tmp/apk/a.apk
+          script: timeout 1500 python3 /tmp/duo-probe/desk.py /tmp/apk/a.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
