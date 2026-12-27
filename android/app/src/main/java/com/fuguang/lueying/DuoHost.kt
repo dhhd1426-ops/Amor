@@ -206,7 +206,7 @@ class DuoHost : Service() {
             "open" -> {
                 val s = synchronized(gate) {
                     session ?: run {
-                        val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"))
+                        val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"), hi.optBoolean("hevc") && DuoCodec.hevc(true, hi.optInt("w"), hi.optInt("h")))
                         session = n
                         try { n.start(); n } catch (e: Exception) {
                             Duo.note("没开起来：" + why(e))
@@ -231,7 +231,7 @@ class DuoHost : Service() {
     }
 
     /** 一场：从第一次连上到有人点「断开」。结束时 scrcpy-server 跟着退，它自己会把主屏亮度还原。 */
-    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int) {
+    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int, private val hevc: Boolean) {
         val sid = java.lang.Long.toHexString(SecureRandom().nextLong())
         private val scid = SecureRandom().nextInt() and 0x7fffffff
         private var proc: DuoPipe? = null
@@ -269,7 +269,7 @@ class DuoHost : Service() {
             val cp = DuoSh.shell("cp '${src.path}' $jar && echo done")
             if (!cp.endsWith("done")) throw IOException("组件放不进去：" + cp.take(80))
             val p = DuoSh.open("shell:exec env CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
-                "send_dummy_byte=false send_device_meta=false video_codec=h264 video_bit_rate=12000000 max_fps=120 audio_codec=raw " +
+                "send_dummy_byte=false send_device_meta=false video_codec=${if (hevc) "h265" else "h264"} video_bit_rate=20000000 max_fps=120 audio_codec=raw " +
                 "new_display=${w}x$h/$dpi vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
             proc = p
             thread(name = "duo-log") { readLog(p) }
@@ -302,6 +302,12 @@ class DuoHost : Service() {
 
         /** 给组件的控制口发一条。对面的触摸和这边自己要做的共用一个口，整条整条地写。 */
         fun control(vararg b: Byte) { val c = ctl ?: return; runCatching { synchronized(c) { c.output.write(b); c.output.flush() } } }
+
+        // 画质：插线管够，无线留余地；网跟不上就先降，一分钟没再堵再升回去
+        private var rate = 20; @Volatile private var top = 20; @Volatile private var jam = 0L
+        private fun speed(v: Int) { if (v != rate) { rate = v; control(120, v.toByte()) } }
+        private fun choke() { val t = System.currentTimeMillis(); if (t - jam > 2000) { jam = t; speed((rate / 2).coerceAtLeast(6)); Duo.note("网跟不上，画质降到 $rate 兆") } }
+        private fun ease() { if (rate < top && System.currentTimeMillis() - jam > 60_000) speed(top) }
 
         /**
          * 画面或声音：一直从组件那边读。对面在就整包转给它，不在就丢掉，不让组件堵住。
@@ -339,7 +345,7 @@ class DuoHost : Service() {
                         if (skip && flags and 0x20 == 0) return@synchronized
                         skip = false
                         // 网跟不上：攒着的全扔，从新的完整帧接着来，不让画面越拖越晚
-                        if (!o.put(b)) { o.clear(); if (video) { prime(); ask() } }
+                        if (!o.put(b)) { o.clear(); if (video) { prime(); choke(); ask() } }
                     }
                 }
             }
@@ -348,6 +354,7 @@ class DuoHost : Service() {
             private fun ask() { val t = System.currentTimeMillis(); if (t - asked > 800) { asked = t; control(17) } }
 
             fun join(c: Socket) {
+                if (video) { top = if (c.inetAddress.isLoopbackAddress) 40 else 20; speed(top) }
                 val s = Sink(c, if (video) 40 else 60)
                 val old = synchronized(this) { val o = out; out = s; on = true; id?.let { s.put(it) }; prime(); o }
                 old?.end()
@@ -386,7 +393,7 @@ class DuoHost : Service() {
                         if (s.startsWith("ERROR")) lastErr = s.removePrefix("ERROR: ").take(120)
                         Regex("""Display group: (-?\d+)""").find(s)?.let { group = it.groupValues[1].toInt() }
                         Regex("""New display: .*\(id=(\d+)\)""").find(s)?.let { vd = it.groupValues[1].toInt(); gotVd.countDown() }
-                        if (s.startsWith("ERROR") || s.startsWith("WARN") || s.contains("isplay")) Duo.note("组件：" + s.take(160))
+                        if (s.startsWith("ERROR") || s.startsWith("WARN") || s.contains("isplay") || s.startsWith("INFO: Retrying")) Duo.note("组件：" + s.take(160))
                     }
                 }
             }
@@ -467,7 +474,7 @@ class DuoHost : Service() {
             var spots = ""; var n = 0
             runCatching {
                 while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {
-                    "ping" -> { tell(c, "pong"); if (n++ % 5 == 0) Duo.myIps().joinToString(",").let { if (it != spots) { spots = it; tell(c, "at $it") } } }
+                    "ping" -> { tell(c, "pong"); ease(); if (n++ % 5 == 0) Duo.myIps().joinToString(",").let { if (it != spots) { spots = it; tell(c, "at $it") } } }
                     "diag" -> tell(c, "diag " + android.util.Base64.encodeToString(DuoDiag.pack(this@DuoHost).toByteArray(), android.util.Base64.NO_WRAP))
                     // 这两样要跑命令，慢的时候好几秒，不能挡着回话
                     "home" -> thread(name = "duo-home") { runCatching { home() } }
@@ -478,7 +485,7 @@ class DuoHost : Service() {
                     "show" -> relays["v"]?.show(true)
                     "end" -> { close("对面断开"); return }
                     else -> if (s.startsWith("bat ")) s.drop(4).toIntOrNull()?.let { n -> thread(name = "duo-power") { runCatching { DuoPower.balance(this@DuoHost, n) { cmd === c } } } }
-                        else if (s.startsWith("note ")) Duo.note(s.drop(5).take(120))   // 对面量的流畅度，记在这边方便看
+                        else if (s.startsWith("note ")) Duo.note(s.drop(5).take(220))   // 对面量的流畅度，记在这边方便看
                 }
             }
             runCatching { c.close() }

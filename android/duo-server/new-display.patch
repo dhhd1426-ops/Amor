@@ -10,8 +10,112 @@ index a7b741f..7bb424e 100644
 +    public static final int API_37_ANDROID_17 = 37; // Amor: also compiles against SDK 36
  
  }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+index 777873b..2ab6d34 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
+@@ -30,6 +30,7 @@ public final class ControlMessage {
+     public static final int TYPE_CAMERA_ZOOM_OUT = 20;
+     public static final int TYPE_RESIZE_DISPLAY = 21;
+     public static final int TYPE_SCAN_FILE = 22;
++    public static final int TYPE_SET_VIDEO_BIT_RATE = 120; // Amor: followed by one byte, in Mbps
+ 
+     public static final long SEQUENCE_INVALID = 0;
+ 
+@@ -74,6 +75,14 @@ public final class ControlMessage {
+         return msg;
+     }
+ 
++    // Amor
++    public static ControlMessage createSetVideoBitRate(int mbps) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_VIDEO_BIT_RATE;
++        msg.id = mbps;
++        return msg;
++    }
++
+     public static ControlMessage createInjectText(String text) {
+         ControlMessage msg = new ControlMessage();
+         msg.type = TYPE_INJECT_TEXT;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+index b2591d6..cbc6d89 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -64,6 +64,8 @@ public class ControlMessageReader {
+                 return parseResizeDisplay();
+             case ControlMessage.TYPE_SCAN_FILE:
+                 return parseScanFile();
++            case ControlMessage.TYPE_SET_VIDEO_BIT_RATE:
++                return ControlMessage.createSetVideoBitRate(dis.readUnsignedByte());
+             default:
+                 throw new ControlProtocolException("Unknown event type: " + type);
+         }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+index 55d6e11..8c107fe 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
++++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
+@@ -337,6 +337,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+             case ControlMessage.TYPE_RESET_VIDEO:
+                 resetVideo();
+                 return true;
++            case ControlMessage.TYPE_SET_VIDEO_BIT_RATE:
++                if (surfaceCapture != null) {
++                    surfaceCapture.getCaptureControl().setBitRate(msg.getId() * 1000000);
++                }
++                return true;
+             default:
+                 // fall through
+         }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java b/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java
+index 7933ea7..2e0e2a6 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java
+@@ -1,6 +1,9 @@
+ package com.genymobile.scrcpy.video;
+ 
++import com.genymobile.scrcpy.util.Ln;
++
+ import android.media.MediaCodec;
++import android.os.Bundle;
+ 
+ public class CaptureControl {
+ 
+@@ -14,6 +17,8 @@ public class CaptureControl {
+     // Current instance of MediaCodec to "interrupt" on reset
+     private MediaCodec runningMediaCodec;
+ 
++    private int bitRate; // Amor: 0 if never changed
++
+     public synchronized boolean isResetRequested() {
+         return reset != 0;
+     }
+@@ -36,6 +41,24 @@ public class CaptureControl {
+         }
+     }
+ 
++    // Amor: change the bit rate on the fly, without restarting the encoder
++    public synchronized void setBitRate(int bitRate) {
++        this.bitRate = bitRate;
++        if (runningMediaCodec != null) {
++            try {
++                Bundle params = new Bundle();
++                params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitRate);
++                runningMediaCodec.setParameters(params);
++            } catch (IllegalStateException | IllegalArgumentException e) {
++                Ln.w("Could not change the bit rate: " + e.getMessage());
++            }
++        }
++    }
++
++    public synchronized int getBitRate() {
++        return bitRate;
++    }
++
+     public synchronized void setRunningMediaCodec(MediaCodec runningMediaCodec) {
+         this.runningMediaCodec = runningMediaCodec;
+     }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
-index 47ddb4a..12c6eb5 100644
+index 47ddb4a..c437e4c 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 @@ -17,6 +17,7 @@ import com.genymobile.scrcpy.opengl.OpenGLRunner;
@@ -90,3 +194,18 @@ index 47ddb4a..12c6eb5 100644
              }
          }
      }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+index 12255fb..d15a10b 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -123,6 +123,10 @@ public class SurfaceEncoder implements AsyncProcessor {
+ 
+                 format.setInteger(MediaFormat.KEY_WIDTH, size.getWidth());
+                 format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
++                int bitRate = captureControl.getBitRate(); // Amor
++                if (bitRate > 0) {
++                    format.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
++                }
+ 
+                 Surface surface = null;
+                 boolean mediaCodecStarted = false;

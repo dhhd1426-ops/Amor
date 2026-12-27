@@ -59,6 +59,7 @@ class DuoView : Activity() {
     private lateinit var head: LinearLayout
     private lateinit var keys: LinearLayout
     private lateinit var box: FrameLayout
+    private lateinit var lens: FrameLayout
     private lateinit var view: TextureView
     private lateinit var wait: LinearLayout
     private lateinit var ring: ProgressBar
@@ -126,7 +127,9 @@ class DuoView : Activity() {
         }
         head(); keys(); exit(); bubble()
         root.addView(head); root.addView(keys)
-        root.addView(box, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        // 嵌着时画面是缩小了画的，字会发虚：外面套一层，缩完再把边缘提清楚
+        lens = FrameLayout(this).apply { addView(box, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)) }
+        root.addView(lens, FrameLayout.LayoutParams(-1, -1))
         root.addView(bubble, FrameLayout.LayoutParams(dp(44f), dp(44f)))
         root.addView(exit, FrameLayout.LayoutParams(dp(44f), dp(44f), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(10f) })
         setContentView(root)
@@ -233,11 +236,20 @@ class DuoView : Activity() {
         box.scaleX = z; box.scaleY = z
         box.translationY = ((y0 + y1) / 2 - h / 2) * (1 - p) - pull * h * .25f
         round = dp(26f) / z * max(1 - p, min(1f, pull * 8)); box.invalidateOutline()
+        crisp(p == 0f && pull == 0f && z < .98f)
         head.alpha = 1 - p; keys.alpha = 1 - p
         val v = if (p >= 1f) View.INVISIBLE else View.VISIBLE
         head.visibility = v; keys.visibility = v
         root.setBackgroundColor(if (p >= 1f) Color.BLACK else GROUND)
         exit.alpha = p * (if (hot) 1f else .6f); exit.visibility = if (p > 0f) View.VISIBLE else View.GONE
+    }
+
+    private var clear = false
+    /** 只在嵌着、停稳时开：全屏是一个点对一个点，不用也不该再动。提得有上下限，不会出白边。安卓 13 以下没有这个。 */
+    private fun crisp(v: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || clear == v) return
+        clear = v
+        lens.setRenderEffect(if (v) runCatching { android.graphics.RenderEffect.createRuntimeShaderEffect(android.graphics.RuntimeShader(CRISP), "img") }.getOrNull() else null)
     }
 
     /** 横着的应用（游戏）全屏时把手机也横过来。 */
@@ -619,6 +631,13 @@ class DuoView : Activity() {
         internal const val INK = 0xFFF5F4EF.toInt()
         internal const val MUTE = 0xFF999691.toInt()
         internal const val ACCENT = 0xFFE9B48E.toInt()
+        /** 缩小后的提清：和上下左右比，差多少就再拉开一点，但不超过这几个点本来的明暗。 */
+        private const val CRISP = """
+uniform shader img;
+half4 main(float2 p) {
+    half4 c = img.eval(p), a = img.eval(p + float2(0, -1)), b = img.eval(p + float2(0, 1)), l = img.eval(p + float2(-1, 0)), r = img.eval(p + float2(1, 0));
+    return clamp(c * 1.8 - (a + b + l + r) * 0.2, min(c, min(min(a, b), min(l, r))), max(c, max(max(a, b), max(l, r))));
+}"""
         internal const val BACK = "M14.500 6L8.500 12L14.500 18"
         private const val HOME = "M4.500 11L12 4.500L19.500 11M6.500 9.500V19H17.500V9.500"
         private const val RECENTS = "M8.500 4.500h9A1.500 1.500 0 0 1 19 6v9M6.500 8h7A1.500 1.500 0 0 1 15 9.500v8.500a1.500 1.500 0 0 1 -1.500 1.500h-7A1.500 1.500 0 0 1 5 18V9.500A1.500 1.500 0 0 1 6.500 8"
@@ -651,8 +670,9 @@ class DuoView : Activity() {
 }
 
 /** H.264 解码到屏幕：喂数据在调用的线程，出画面在自己的线程，来一帧显示一帧，不攒。 */
-internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray) {
-    private val c = MediaCodec.createDecoderByType("video/avc")
+internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray, hevc: Boolean) {
+    private val mime = if (hevc) "video/hevc" else "video/avc"
+    private val c = MediaCodec.createDecoderByType(mime)
     @Volatile var alive = true
         private set
     private val out: Thread
@@ -681,7 +701,7 @@ internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray) {
     }
 
     /** 高通的两个开关是 Moonlight 也在用的：不按显示顺序攒帧、来一帧出一帧。 */
-    private fun format(w: Int, h: Int, csd: ByteArray, lv: Int) = MediaFormat.createVideoFormat("video/avc", w, h).apply {
+    private fun format(w: Int, h: Int, csd: ByteArray, lv: Int) = MediaFormat.createVideoFormat(mime, w, h).apply {
         setByteBuffer("csd-0", ByteBuffer.wrap(csd))
         setInteger(MediaFormat.KEY_PRIORITY, 0)
         if (Build.VERSION.SDK_INT >= 30 && lv > 0) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
@@ -710,4 +730,14 @@ internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray) {
 
     /** 等它真的放手再返回：Surface 销毁回调一结束就不能再往上画了。 */
     fun stop() { alive = false; if (Thread.currentThread() !== out) runCatching { out.join(600) } }
+
+    companion object {
+        /** 这台能不能用硬件压（[encode]）或解 H.265：同样的流量，字和图比 H.264 清楚一截。两台都行才用。 */
+        fun hevc(encode: Boolean, w: Int, h: Int) = runCatching {
+            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { i ->
+                i.isEncoder == encode && i.isHardwareAccelerated && i.supportedTypes.any { it.equals("video/hevc", true) } &&
+                    i.getCapabilitiesForType("video/hevc").videoCapabilities?.areSizeAndRateSupported(w, h, 60.0) == true
+            }
+        }.getOrDefault(false)
+    }
 }

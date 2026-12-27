@@ -44,6 +44,7 @@ internal object DuoDiag {
             val p = DuoStay.phase
             out += Row("连接", when (p) { "on" -> "连着，走" + if (DuoStay.wired) "数据线" else "无线"; "go" -> "正在连"; "lost" -> "断了，正在重连：" + DuoStay.why; "fail" -> "没连上：" + DuoStay.why; else -> "没连" }, if (p == "") null else p == "on")
             DuoStay.smooth.takeIf { it.isNotEmpty() }?.let { out += Row("流畅度", it) }
+            DuoStay.sharp.takeIf { it.isNotEmpty() }?.let { out += Row("画质", it) }
         }
         DuoUsb.state(ctx, host).let { out += Row("数据线", it.first, it.second) }
         add("屏幕") {

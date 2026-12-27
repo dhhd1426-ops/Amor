@@ -225,7 +225,7 @@ class DuoStay : Service() {
 
         fun start() = run("cmd") {
             val (w, h, dpi) = Duo.get("size").split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 } ?: throw IOException("屏幕尺寸没拿到")
-            val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("sid", Duo.get("sid")))
+            val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("hevc", DuoCodec.hevc(false, w, h)).put("sid", Duo.get("sid")))
             c.soTimeout = 45_000
             val r = JSONObject(Duo.line(c.getInputStream()) ?: throw IOException("主机没有应答"))
             if (r.has("err")) throw IOException(r.getString("err"))
@@ -276,16 +276,16 @@ class DuoStay : Service() {
         @Volatile private var rung = 0L
         @Volatile private var trip = -1L
         // 流畅度：动着的时候一秒几帧、三星那头出帧断了几次、路上耽搁了几次
-        private var n = 0; private var busy = 0L; private var thin = 0; private var late = 0; private var pts = 0L; private var at = 0L
+        private var n = 0; private var busy = 0L; private var bytes = 0L; private var thin = 0; private var late = 0; private var pts = 0L; private var at = 0L
         // 手指一直在划的那段：这时画面该一帧接一帧，断了才算真掉帧。光标闪、打字、加载圈本来就慢，不算在里面
         @Volatile private var slid = 0L; @Volatile private var since = 0L
         private val steps = ArrayList<Long>()
 
         /** 每收一帧量一下，动了大约半分钟记一条到三星的「最近一次」。停着不动的时候不出帧，不算。 */
-        private fun gauge(p: Long) {
+        private fun gauge(p: Long, size: Int, hevc: Boolean) {
             val now = System.nanoTime() / 1000; val far = p - pts; val near = now - at
             if (pts != 0L && far in 1..90_000) {
-                n++; busy += far
+                n++; busy += far; bytes += size
                 if (far > 34_000) thin++
                 if (near - far > 25_000) late++
                 if (now - slid < 40_000 && at - since > 60_000 && steps.size < 4000) steps += far
@@ -297,15 +297,17 @@ class DuoStay : Service() {
                 // 比平常隔得久一半以上算掉帧
                 val hand = if (run < 1_000_000) "" else "滑动时每秒 ${steps.size * 1_000_000L / run} 帧，掉帧 ${steps.count { it > mid * 3 / 2 }} 次，最长停 ${steps.max() / 1000} 毫秒；"
                 smooth = "${hand}全部每秒 ${n * 1_000_000L / busy} 帧，慢过 34 毫秒的 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒"
-                say("note 流畅度：$smooth"); Duo.note("流畅度：$smooth")
-                n = 0; busy = 0; thin = 0; late = 0; steps.clear()
+                sharp = "${vw}×$vh，${if (hevc) "H.265" else "H.264"}，动着时每秒 ${bytes * 8 / busy} 兆"
+                for (t in listOf("流畅度：$smooth", "画质：$sharp")) { say("note $t"); Duo.note(t) }
+                n = 0; busy = 0; bytes = 0; thin = 0; late = 0; steps.clear()
             }
         }
 
         private fun video(i: DataInputStream) {
             Duo.rush()
             val id = i.readInt()
-            if (id != 0x68323634) throw IOException("主机没有画面")
+            val hevc = id == 0x68323635
+            if (!hevc && id != 0x68323634) throw IOException("主机没有画面")
             var sw = 0; var sh = 0; var csd: ByteArray? = null; var on: Surface? = null
             while (!closed) {
                 val head = i.readLong(); val size = i.readInt()
@@ -320,12 +322,12 @@ class DuoStay : Service() {
                 if (d == null) {
                     video?.stop(); video = null
                     if (!key) continue   // 等关键帧再开
-                    d = runCatching { DuoCodec(s, sw, sh, cfg) }.getOrElse { if (surface !== s) null else throw it } ?: continue
+                    d = runCatching { DuoCodec(s, sw, sh, cfg, hevc) }.getOrElse { if (surface !== s) null else throw it } ?: continue
                     video = d; on = s
                     main.post { face?.shown() }
                 }
                 val p = head and ((1L shl 61) - 1)
-                gauge(p); d.feed(data, p)
+                gauge(p, size, hevc); d.feed(data, p)
             }
         }
 
@@ -395,6 +397,9 @@ class DuoStay : Service() {
             private set
         /** 最近一次量的流畅度。 */
         @Volatile var smooth = ""
+            private set
+        /** 画面多大、怎么压的、用了多少流量。 */
+        @Volatile var sharp = ""
             private set
         private var far: java.util.concurrent.ArrayBlockingQueue<String>? = null
 
