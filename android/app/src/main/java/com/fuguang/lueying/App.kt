@@ -255,6 +255,8 @@ fun FuguangApp(prefs: Prefs, fullscreen: Boolean, setFullscreen: (Boolean) -> Un
             if (!zen) FoldCardLayer()
         }
 
+        // 刚更新完被带回来：接着看更新页
+        androidx.compose.runtime.LaunchedEffect(Unit) { if (AmorUp.land(context)) mineNav.go("update") }
         // 「这次用了」里点一样本事：去「我的 → 功能 → 技能」看它
         Skills.show = { id -> mineNav.go("skills/$id") }
         Sbx.show = { MineCard.open = false; Shell.web = false; Shell.sbxEnv = true; Shell.tab = Shell.SBX }

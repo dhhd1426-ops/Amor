@@ -1,0 +1,109 @@
+name: Up probe
+
+# 一键更新在模拟器里走一遍：只在开发分支跑，不出安装包。结果写在注解里
+on:
+  push:
+    branches: [claude/project-thread-44stwf]
+    paths: ["android/up-probe/**", "android/app/**", ".github/workflows/up-probe.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ["36"]
+        part: ["1", "2", "3"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: |
+          cp -r android/up-probe /tmp/up-probe
+          git log --oneline -1
+      # App 没改就用上次编的包，只重跑脚本
+      - uses: actions/cache@v4
+        id: apk
+        with:
+          path: /tmp/apk
+          key: up-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/app/build.gradle.kts') }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.apk.outputs.cache-hit != 'true'
+      - name: Fonts
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          pip install --quiet fonttools
+          F=https://raw.githubusercontent.com/google/fonts/main/ofl; R=android/app/src/main/res/font; mkdir -p $R
+          get() { curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o "$1" "$2"; }
+          get cg.ttf "$F/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
+          fonttools varLib.instancer cg.ttf wght=300 -o $R/cormorant_light_italic.ttf
+          get bm.ttf "$F/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
+          fonttools varLib.instancer bm.ttf wght=600 opsz=28 -o $R/bodoni_moda_semibold_italic.ttf
+          get dm.ttf "$F/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
+          for w in 400:regular 500:medium 600:semibold; do fonttools varLib.instancer dm.ttf wght=${w%%:*} opsz=14 -o $R/dm_sans_${w##*:}.ttf; done
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          # 只在这里改：打开就停在更新页，查新版去问测试脚本
+          J=app/src/main/java/com/fuguang/lueying
+          sed -i 's/remember { MineNav() }/remember { MineNav().also { it.go("update") } }/' $J/App.kt; grep -c 'it.go("update")' $J/App.kt
+          sed -i 's#https://api.github.com/repos/dhhd1426-ops/amor/releases?per_page=30#http://10.0.2.2:8099/releases#' $J/AmorUp.kt; grep -c '10.0.2.2:8099' $J/AmorUp.kt
+          sed -i 's#<domain includeSubdomains="false">localhost</domain>#&<domain includeSubdomains="false">10.0.2.2</domain>#' app/src/main/res/xml/network_security.xml
+          mkdir -p /tmp/apk
+          make() {
+            BUILD_NO=$1 ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain > build.log 2>&1 || { sleep 30; BUILD_NO=$1 ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain > build.log 2>&1; } || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -14; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+            cp "$(ls app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/$1.apk
+          }
+          make 901; make 902
+          # 903：标成只许测试用，系统不肯装
+          sed -i 's#android:name=".FgApp"#& android:testOnly="true"#' app/src/main/AndroidManifest.xml; make 903
+          keytool -genkeypair -keystore /tmp/x.jks -storepass 123456 -keypass 123456 -alias x -keyalg RSA -dname CN=x
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          cp /tmp/apk/902.apk /tmp/apk/902x.apk; $BT/apksigner sign --ks /tmp/x.jks --ks-pass pass:123456 /tmp/apk/902x.apk; rm -f /tmp/apk/*.idsig; ls -la /tmp/apk
+      - run: pip install --quiet pillow
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          disable-animations: false
+          script: timeout 1400 python3 /tmp/up-probe/up.py /tmp/apk ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: up-${{ matrix.part }}
+          path: /tmp/tr
+          retention-days: 3
+      - name: Report
+        if: always()
+        run: |
+          echo "::notice title=images::$("$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-3[67][^ ]*x86_64' | sort -u | tr '\n' ' ')"
+          python3 - <<'P'
+          import os
+          t = open("/tmp/tr/report.txt").read() if os.path.exists("/tmp/tr/report.txt") else "模拟器没跑起来"
+          for i in range(0, min(len(t), 12000), 1300):
+              print("::notice title=up ${{ matrix.part }} %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          P

@@ -222,6 +222,13 @@ class DuoHost : Service() {
         c.soTimeout = 0
         fun reply(o: JSONObject) { c.getOutputStream().apply { write((o.toString() + "\n").toByteArray()); flush() } }
         when (val k = hi.optString("k")) {
+            // 一键更新（AmorUp.kt）：问现在是哪版、装到哪了；收安装包，收全了自己装
+            "uq" -> { reply(AmorUp.tell(this)); c.close() }
+            "u" -> {
+                c.soTimeout = 15_000
+                runCatching { AmorUp.receive(this, c, hi) { reply(it) } }.onFailure { e -> Duo.note("收安装包停了：" + raw(e)); if (e !is IOException) runCatching { reply(JSONObject().put("err", why(e))) } }
+                c.close()
+            }
             "auth" -> { reply(JSONObject().put("ok", ready)); c.close() }
             "end" -> { c.close(); session?.close("对面断开") }
             "bye" -> { Duo.link(""); c.close() }
