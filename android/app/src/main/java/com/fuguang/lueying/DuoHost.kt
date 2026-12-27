@@ -87,7 +87,7 @@ internal object DuoAdb : AbsAdbConnectionManager() {
  * 授权也在这里：找到系统弹出的配对端口后发一条能直接填码的通知（人在系统设置里，切走配对码就没了）。
  */
 class DuoHost : Service() {
-    private var server: ServerSocket? = null
+    @Volatile private var server: ServerSocket? = null
     private var mdns: AdbMdns? = null
     private var reg: NsdManager.RegistrationListener? = null
     @Volatile private var session: Session? = null
@@ -95,7 +95,7 @@ class DuoHost : Service() {
 
     // 开一场要好几秒，两条连接同时来时排队
     private val gate = Any()
-    private var quit = false
+    @Volatile private var quit = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -113,7 +113,8 @@ class DuoHost : Service() {
             "off" -> { off(this); return START_NOT_STICKY }
         }
         me = this
-        if (server == null) listen()
+        // 头一回要造证书，慢的机器得好几秒，别占着界面
+        thread(name = "duo-listen") { synchronized(this) { if (server == null && !quit) listen() } }
         runCatching { DuoGate.start() }
         return START_STICKY
     }
@@ -177,6 +178,7 @@ class DuoHost : Service() {
 
     private fun listen() {
         val s = runCatching { Duo.bindPort(Duo.serverContext()) }.getOrElse { Duo.note("端口没开起来：" + why(it)); return }
+        if (quit) { runCatching { s.close() }; return }
         server = s; Duo.port = s.localPort
         val info = NsdServiceInfo().apply { serviceName = Duo.nsdName(Duo.finger(Duo.identity.cert)); serviceType = Duo.SERVICE; port = s.localPort }
         val l = object : NsdManager.RegistrationListener {
