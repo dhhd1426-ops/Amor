@@ -38,7 +38,7 @@ seen = False
 def side(): drag(2, H // 2, W // 2, H // 2)
 def down(): drag(W // 2, 2, W // 2, H // 2)
 MORE = SEQ + (("左边侧滑", (side,)), ("下拉通知", (down,)), ("点一下", (lambda: drag(W // 2, H // 2, W // 2, H // 2, 1),)))
-for pin, SQ in ((4, MORE), (5, SEQ[:2]), (0, MORE), (1, SEQ)):
+for pin, SQ in ((4, MORE), (5, SEQ[:1]), (4, MORE[:3])):
     for name, acts in SQ:
         sh("am task lock stop; input keyevent 3"); time.sleep(1); sh("am force-stop p.pin; settings put secure enabled_accessibility_services none; logcat -c"); time.sleep(1)
         if pin > 3: sh("settings put secure enabled_accessibility_services p.pin/p.Hold; settings put secure accessibility_enabled 1"); time.sleep(2)
@@ -49,5 +49,5 @@ for pin, SQ in ((4, MORE), (5, SEQ[:2]), (0, MORE), (1, SEQ)):
         for f in acts: f(); time.sleep(.35)
         time.sleep(1.8); b = top(); g = re.findall(r"PIN *: (.*)", sh("logcat -d -s PIN AndroidRuntime:E"))
         w = sh("dumpsys window | grep mCurrentFocus")[-40:]
-        say(f"pin={pin} {name}: {a} -> {b} {w} | {' ; '.join(g[-7:])}", "拦住" if "p.pin" in b and "p.pin" in w else "漏了")
+        say(f"pin={pin} {name}: {a} -> {b} {w} | {' ; '.join(g[-12:])}", "拦住" if "p.pin" in b and "p.pin" in w else "漏了")
 say(sh("logcat -d | grep -A8 FATAL | head -20"))
