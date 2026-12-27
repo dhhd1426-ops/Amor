@@ -132,6 +132,7 @@ class DuoHost : Service() {
         runCatching { mdns?.stop() }
         reg?.let { r -> runCatching { (getSystemService(NSD_SERVICE) as NsdManager).unregisterService(r) } }
         runCatching { server?.close() }
+        thread(name = "duo-far") { DuoFar.stop() }
         server = null; Duo.port = 0; if (me === this) me = null
         nm.cancel(ID_CODE)
         // 无线调试那条连接也放掉；授权进程留着，它没活干时只是等着
@@ -198,6 +199,7 @@ class DuoHost : Service() {
         val s = runCatching { Duo.bindPort(Duo.serverContext()) }.getOrElse { Duo.note("端口没开起来：" + why(it)); return }
         if (quit) { runCatching { s.close() }; return }
         server = s; Duo.port = s.localPort
+        if (DuoFar.on) DuoFar.start()
         val info = NsdServiceInfo().apply { serviceName = Duo.nsdName(Duo.finger(Duo.identity.cert)); serviceType = Duo.SERVICE; port = s.localPort }
         val l = object : NsdManager.RegistrationListener {
             override fun onRegistrationFailed(i: NsdServiceInfo, e: Int) {}
@@ -224,6 +226,8 @@ class DuoHost : Service() {
         when (val k = hi.optString("k")) {
             "auth" -> { reply(JSONObject().put("ok", ready)); c.close() }
             "end" -> { c.close(); session?.close("对面断开") }
+            // 对面把服务器地址和密钥交过来（出门也能连）
+            "far" -> { reply(JSONObject().put("ok", DuoFar.take(hi.getJSONObject("far")))); c.close() }
             "bye" -> { Duo.link(""); c.close() }
             "open" -> {
                 val s = synchronized(gate) {
@@ -238,7 +242,7 @@ class DuoHost : Service() {
                     }
                 }
                 reply(JSONObject().put("sid", s.sid))
-                s.serve(c)
+                s.serve(c, hi.optInt("far"))
             }
             "p" -> {
                 val s = session?.takeIf { it.sid == hi.optString("sid") } ?: return c.close()
@@ -255,7 +259,7 @@ class DuoHost : Service() {
                 c.close()
             }
             "x" -> { session?.scrap(hi.optString("id")); c.close() }
-            "v", "a", "c" -> session?.takeIf { it.sid == hi.optString("sid") }?.attach(k, c) ?: c.close()
+            "v", "a", "c" -> session?.takeIf { it.sid == hi.optString("sid") }?.attach(k, c, hi.optInt("far")) ?: c.close()
             else -> c.close()
         }
     }
@@ -350,9 +354,10 @@ class DuoHost : Service() {
         fun control(vararg b: Byte) { val c = ctl ?: return; runCatching { synchronized(c) { c.output.write(b); c.output.flush() } } }
 
         // 画质：插线管够，无线留余地；网跟不上就先降，一分钟没再堵再升回去
+        @Volatile private var away = false   // 对面从外网连着
         private var rate = 20; @Volatile private var top = 20; @Volatile private var jam = 0L
         private fun speed(v: Int) { if (v != rate) { rate = v; control(120, v.toByte()) } }
-        private fun choke() { val t = System.currentTimeMillis(); if (t - jam > 2000) { jam = t; speed((rate / 2).coerceAtLeast(6)); Duo.note("网跟不上，画质降到 $rate 兆") } }
+        private fun choke() { val t = System.currentTimeMillis(); if (t - jam > 2000) { jam = t; speed((rate / 2).coerceAtLeast(if (away) 1 else 6)); Duo.note("网跟不上，画质降到 $rate 兆") } }
         private fun ease() { if (rate < top && System.currentTimeMillis() - jam > 60_000) speed(top) }
 
         /**
@@ -391,7 +396,8 @@ class DuoHost : Service() {
                         if (skip && flags and 0x20 == 0) return@synchronized
                         skip = false
                         // 网跟不上：攒着的全扔，从新的完整帧接着来，不让画面越拖越晚
-                        if (!o.put(b)) { o.clear(); if (video) { prime(); choke(); ask() } }
+                        val p = if (!video && slim) DuoPcm.pack(b, 12).let { z -> head.copyOf(12 + z.size).also { ByteBuffer.wrap(it).putInt(8, z.size); z.copyInto(it, 12) } } else b
+                        if (!o.put(p)) { o.clear(); if (video) { prime(); choke(); ask() } }
                     }
                 }
             }
@@ -399,10 +405,13 @@ class DuoHost : Service() {
             private fun prime() { size?.let { out?.put(it) }; csd?.let { out?.put(it) }; skip = video }
             private fun ask() { val t = System.currentTimeMillis(); if (t - asked > 800) { asked = t; control(17) } }
 
-            fun join(c: Socket) {
-                if (video) { top = if (c.inetAddress.isLoopbackAddress) 40 else 20; speed(top) }
+            private var slim = false   // 走外网，声音压过再发
+            fun join(c: Socket, far: Int) {
+                // 外网那条路也是从本机的口进来的，不能当成数据线。系统替它攒的要少，不然网一慢画面越拖越晚
+                if (far > 0) runCatching { c.sendBufferSize = 64 * 1024 }
+                if (video) { away = far > 0; top = if (away) far.coerceIn(1, 20) else if (c.inetAddress.isLoopbackAddress) 40 else 20; speed(top) }
                 val s = Sink(c, if (video) 40 else 60)
-                val old = synchronized(this) { val o = out; out = s; on = true; id?.let { s.put(it) }; prime(); o }
+                val old = synchronized(this) { val o = out; out = s; slim = far > 0; on = true; id?.let { s.put(it) }; prime(); o }
                 old?.end()
                 if (video) control(17)
                 s.run()
@@ -542,22 +551,22 @@ class DuoHost : Service() {
 
         private fun press(key: Int) { for (a in 0..1) control(*ByteBuffer.allocate(14).put(0).put(a.toByte()).putInt(key).putInt(0).putInt(0).array()) }
 
-        fun attach(k: String, c: Socket) {
-            if (k != "c") { (relays[k] ?: return c.close()).join(c); return }
+        fun attach(k: String, c: Socket, far: Int) {
+            if (k != "c") { (relays[k] ?: return c.close()).join(c, far); return }
             Duo.rush()
             runCatching { val i = c.getInputStream(); val b = ByteArray(64 * 1024); while (true) { val n = i.read(b); if (n < 0) break; felt = System.nanoTime(); control(*b.copyOf(n)) } }
             runCatching { c.close() }
         }
 
         /** 命令通道。断了只是对面离开，这一场接着挂；说 end 才结束。 */
-        fun serve(c: Socket) {
+        fun serve(c: Socket, far: Int) {
             val old = cmd; cmd = c
-            if (old != null) thread(name = "duo-old") { runCatching { old.close() } } else Duo.note("${Duo.peer} 连上了")
+            if (old != null) thread(name = "duo-old") { runCatching { old.close() } } else Duo.note("${Duo.peer} 连上了" + if (far > 0) "，从外网" else "")
             // 兜里那台要黑着：连上就把主屏面板关掉
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
             thread(name = "duo-hz") { runCatching { quick(true); Thread.sleep(1500); beat() } }
             c.soTimeout = 40_000
-            if (!c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
+            if (far > 0 || !c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
             var spots = ""; var n = 0
             runCatching {
                 while (true) when (val s = Duo.line(c.getInputStream()) ?: break) {

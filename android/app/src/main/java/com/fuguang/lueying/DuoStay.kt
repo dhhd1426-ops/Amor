@@ -82,10 +82,37 @@ class DuoStay : Service() {
         wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "amor:duo-stay").apply { setReferenceCounted(false); acquire() }
         renew()
         // 网一回来马上重连，不等下一次定时
-        net = object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { main.post { if (!quit && link == null) { tries = 1; main.removeCallbacks(again); main.postDelayed(again, 500) } } } }
+        net = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) { main.post { if (!quit && link == null) { tries = 1; main.removeCallbacks(again); main.postDelayed(again, 500) } } }
+            // Wi-Fi 一断（出门了）马上换外网，不等十秒没动静。盯的是 Wi-Fi 本身：连着没流量的热点时，默认网络一直是流量，那个不算
+            override fun onLost(n: Network) { main.post { if (!quit && DuoFar.set && phase == "on" && !wired && !DuoFar.via) swap() } }
+        }
         // 只盯 Wi-Fi，不要求能上网：三星开的热点没流量时，系统不把它当默认网络，但照样能连
         runCatching { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), net!!) }
+        // 只有流量时也要能重连；换到 Wi-Fi 就看看三星是不是在旁边
+        near = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) { main.post { if (!quit && link == null) { main.removeCallbacks(again); main.postDelayed(again, 500) }; main.removeCallbacks(home); main.postDelayed(home, 1500) } }
+        }
+        runCatching { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(near!!) }
         am.registerAudioPlaybackCallback(others, main)
+    }
+
+    private var near: ConnectivityManager.NetworkCallback? = null
+    private var seeking = false
+    /** 走着外网时，隔一会儿看看三星回没回到旁边，在就换回来，不白走流量。 */
+    private val home: Runnable = object : Runnable {
+        override fun run() {
+            main.removeCallbacks(this)
+            if (quit || !DuoFar.via) return
+            main.postDelayed(this, 60_000)
+            if (seeking || phase != "on") return
+            val h = Duo.parse(Duo.get("code")) ?: return
+            seeking = true
+            thread(name = "duo-seek") {
+                val ok = runCatching { Duo.near(h, JSONObject().put("k", "auth")).close() }.isSuccess
+                main.post { seeking = false; if (ok && !quit && DuoFar.via && phase == "on") swap() }
+            }
+        }
     }
 
     private fun renew() { cpu?.acquire(3600_000L); main.postDelayed({ if (!quit) renew() }, 1800_000L) }
@@ -96,6 +123,8 @@ class DuoStay : Service() {
         if (me === this) {
             me = null; phase = ""
             runCatching { net?.let { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } }
+            runCatching { near?.let { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } }
+            DuoFar.via = false; thread(name = "duo-far") { DuoFar.stop() }
             runCatching { am.unregisterAudioPlaybackCallback(others) }
             am.abandonAudioFocusRequest(focus)
             runCatching { cpu?.release() }; runCatching { wifi?.release() }
@@ -144,7 +173,15 @@ class DuoStay : Service() {
         main.postDelayed(again, when (tries) { 1 -> 400L; 2 -> 2000L; in 3..5 -> 4000L; in 6..12 -> 10_000L; else -> 30_000L })
     }
 
-    private fun up() = main.post { wired = DuoUsb.port != 0; Duo.note("连上了，走" + if (wired) "数据线" else "无线"); tries = 0; ever = true; tell("on", "") }
+    private fun up() = main.post { wired = DuoUsb.port != 0; Duo.note("连上了，走" + way); tries = 0; ever = true; tell("on", "")
+        main.removeCallbacks(home)
+        if (DuoFar.via) main.postDelayed(home, 60_000)
+        else if (DuoFar.set) thread(name = "duo-far") {
+            // 在旁边：外网那条路收掉省电；三星还没配的补上
+            DuoFar.stop()
+            if (!DuoFar.given) runCatching { DuoFar.share() }.onFailure { Duo.note("三星还没配上出门也能连：" + DuoHost.raw(it)) }
+        }
+    }
 
     /** 断开：告诉主机这一场结束，它那边的应用也关掉。 */
     fun end() {
@@ -335,7 +372,11 @@ class DuoStay : Service() {
             while (true) {
                 val t = Duo.line(c.getInputStream()) ?: break
                 if (t == "end") { main.post { if (link === this) end() }; return@run }
-                if (t == "pong") trip = (System.nanoTime() - rung) / 1_000_000
+                if (t == "pong") {
+                    trip = (System.nanoTime() - rung) / 1_000_000
+                    // 外网堵了：来回一秒往上，让三星先降画质
+                    if (DuoFar.via && trip > 1000) say("slow")
+                }
                 if (t.startsWith("diag ")) far?.offer(t.drop(5))
                 if (t.startsWith("apps ")) names?.offer(String(android.util.Base64.decode(t.drop(5), android.util.Base64.NO_WRAP)))
                 if (t.startsWith("sam ")) t.split(' ').let { a -> if (a.size == 4) { sam = Sam(a[1].toIntOrNull() ?: -1, a[2].takeIf { it != "-" }.orEmpty(), a[3].toIntOrNull() ?: -1); main.post { face?.sam() } } }
@@ -413,18 +454,20 @@ class DuoStay : Service() {
             val least = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
             val t = AudioTrack.Builder().setAudioFormat(fmt).setBufferSizeInBytes(maxOf(least * 2, 48000 * 4 / 12)).setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).setAudioAttributes(ATTR).build()
             var still = 0   // 连着多少包没声
+            val slim = DuoFar.via   // 走外网时三星先压过
             try {
                 while (!closed) {
                     val head = i.readLong(); val size = i.readInt()
                     if (size !in 1..1_000_000) return
-                    val b = ByteArray(size); i.readFully(b)
+                    var b = ByteArray(size); i.readFully(b)
                     if (head and (1L shl 62) != 0L) continue
                     still = if (b.any { it.toInt() != 0 }) 0 else still + 1
                     if (still == 0) claim()
+                    if (slim) b = DuoPcm.open(b)
                     // 静音或者好一阵没声：停下播放器，别占着系统的声音
                     val go = held && !quiet && still < 150
                     if (go != playing) { if (go) t.play() else { t.pause(); t.flush() }; playing = go }
-                    if (go) t.write(b, 0, size, AudioTrack.WRITE_NON_BLOCKING)   // 塞不下就丢，不让声音越拖越晚
+                    if (go) t.write(b, 0, b.size, AudioTrack.WRITE_NON_BLOCKING)   // 塞不下就丢，不让声音越拖越晚
                 }
             } finally { playing = false; runCatching { t.stop() }; t.release() }
         }
@@ -477,6 +520,8 @@ class DuoStay : Service() {
         /** 现在走的是数据线。 */
         @Volatile var wired = false
             private set
+        /** 走的哪条路，给人看。 */
+        val way: String get() = if (wired) "数据线" else if (DuoFar.via) DuoFar.route()?.let { if (it == "直连") "外网直连" else "服务器" } ?: "服务器" else "同一个网"
         /** 最近一次量的流畅度。 */
         /** 小米真正画到屏幕上的帧，和这会儿屏幕的刷新率。 */
         val drawn = java.util.concurrent.atomic.AtomicInteger()

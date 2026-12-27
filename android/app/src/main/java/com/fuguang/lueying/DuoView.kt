@@ -70,6 +70,7 @@ class DuoView : Activity() {
     private lateinit var way: Glyph
     private lateinit var tog: Tog
     private lateinit var look: TextView
+    private lateinit var trip: TextView
     private lateinit var side: LinearLayout
     private lateinit var lock: Lock
     private lateinit var exit: FrameLayout
@@ -126,7 +127,10 @@ class DuoView : Activity() {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(0xE00A0B10.toInt()); isClickable = true
             addView(ring, LinearLayout.LayoutParams(dp(34f), dp(34f))); addView(waitText, LinearLayout.LayoutParams(-2, -2))
             look = pill("诊断", 0x24FFFFFF, INK) { DuoDiagView.open(this@DuoView) }
-            addView(look, LinearLayout.LayoutParams(-2, dp(44f)).apply { topMargin = dp(18f) })
+            // 连不上又没配过外网：八成是出门了，路指给他
+            trip = pill("设置出门也能连", ACCENT, 0xFF2A1D14.toInt()) { DuoFarView.open(this@DuoView) }
+            addView(trip, LinearLayout.LayoutParams(-2, dp(44f)).apply { topMargin = dp(18f) })
+            addView(look, LinearLayout.LayoutParams(-2, dp(44f)).apply { topMargin = dp(10f) })
             setOnClickListener { if (DuoStay.phase == "fail") DuoStay.me?.retry() }
         }
         box = FrameLayout(this).apply {
@@ -228,7 +232,8 @@ class DuoView : Activity() {
     /** 连接状态、画面尺寸、有没有声变了。 */
     fun sync() {
         title.text = Duo.peer
-        way.set(if (DuoStay.wired) USB else WIFI, MUTE); way.visibility = if (DuoStay.phase == "on") View.VISIBLE else View.GONE; way.contentDescription = if (DuoStay.wired) "数据线" else "无线"
+        way.set(if (DuoStay.wired) USB else if (DuoFar.via) SERVER else WIFI, MUTE); way.contentDescription = if (DuoStay.phase == "on") DuoStay.way + "，出门也能连" else "出门也能连"
+        trip.visibility = if (DuoFar.set || DuoStay.phase == "go") View.GONE else View.VISIBLE
         mute.set(if (DuoStay.quiet) MUTED else SOUND, if (DuoStay.quiet) ACCENT else INK); mute.contentDescription = if (DuoStay.quiet) "打开声音" else "静音"
         when (DuoStay.phase) {
             "go" -> cover("正在连接", true)
@@ -777,13 +782,13 @@ class DuoView : Activity() {
 
     private fun head() {
         title = TextView(this).apply { setTextColor(INK); textSize = 19f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(6f), 0, 0, 0) }
-        way = Glyph(this)
+        way = key("出门也能连", WIFI, 44f) { DuoFarView.open(this) }
         tog = Tog(this).apply { contentDescription = "双机互联"; press(this); setOnClickListener { power() } }
         head = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(key("返回", BACK, 44f) { finish() }, LinearLayout.LayoutParams(dp(44f), dp(44f)))
             cell = Stat(context, false).apply { visibility = View.GONE }
-            addView(title, LinearLayout.LayoutParams(0, -2, 1f)); addView(cell, LinearLayout.LayoutParams(dp(35f), dp(24f))); addView(way, LinearLayout.LayoutParams(dp(30f), dp(44f)))
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f)); addView(cell, LinearLayout.LayoutParams(dp(35f), dp(24f))); addView(way, LinearLayout.LayoutParams(dp(44f), dp(44f)))
             addView(key("诊断", PULSE, 44f) { DuoDiagView.open(this@DuoView) }, LinearLayout.LayoutParams(dp(44f), dp(44f))); addView(tog, LinearLayout.LayoutParams(dp(62f), dp(44f)))
             layoutParams = FrameLayout.LayoutParams(-1, dp(48f), Gravity.TOP).apply { marginStart = dp(10f); marginEnd = dp(10f) }
         }
@@ -915,6 +920,7 @@ half4 main(float2 p) {
         private const val PULSE = "M3.500 12.500h4l2.500 -7l4 13l2.500 -6h4"
         private const val PIC = "M4.500 5.500h15v13h-15zM4.500 15.500l4.500 -4l4 3.500l2.500 -2l4 3.500M15.500 9v0.010"
         private const val PUT = "M12 17V7M7.500 11.500L12 7l4.500 4.500"
+        private const val SERVER = "M5.500 4.500h13v6.500h-13zM5.500 13h13v6.500h-13zM8.500 7.700h0.010M8.500 16.200h0.010"
         private const val USB = "M12 20V4M9.500 6.500L12 4l2.500 2.500M12 16l-5 -3v-2.500M12 13.500l5 -3V8"
         private const val WIFI = "M4 10a11.500 11.500 0 0 1 16 0M7 13.300a7.200 7.200 0 0 1 10 0M10 16.500a3 3 0 0 1 4 0M12 19.300v0.010"
         private const val MAX = "M14 5h5v5M10 19H5v-5M19 5l-5.500 5.500M5 19l5.500 -5.500"

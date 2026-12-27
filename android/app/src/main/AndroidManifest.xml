@@ -245,6 +245,13 @@
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
             android:theme="@style/Theme.Fuguang" />
+        <!-- 出门也能连的设置页（DuoFarView.kt）：填一次服务器，两台一起配 -->
+        <activity
+            android:name=".DuoFarView"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Fuguang" />
         <activity
             android:name=".DuoDiagView"
             android:exported="false"

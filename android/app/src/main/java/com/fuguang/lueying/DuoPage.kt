@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal val duoIc = Ic("M5.5 3.5h6A1.5 1.5 0 0 1 13 5v3M8 17.5H5.5A1.5 1.5 0 0 1 4 16V5a1.5 1.5 0 0 1 1.5-1.5M12.500 8h6A1.5 1.5 0 0 1 20 9.5v9.500a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 11 19V9.5A1.5 1.5 0 0 1 12.500 8M14.700 17.800h1.600")
+internal val farIc = Ic("M5.500 4.500h13v6.500h-13zM5.500 13h13v6.500h-13zM8.500 7.700h0.010M8.500 16.200h0.010")
 private val pulseIc = Ic("M3.500 12.500h4l2.500-7 4 13 2.500-6h4")
 private val keyIc = Ic("M11.200 12.300L20 3.500M16 7.500l3 3", circles = listOf(floatArrayOf(8f, 15.500f, 4.500f)))
 private val cableIc = Ic("M12 21v-6M8 9h8v3a4 4 0 0 1-8 0zM10 9V4.500M14 9V4.500")
@@ -168,6 +169,16 @@ internal fun DuoPage(onBack: () -> Unit) {
                             Big(Duo.peer)
                             How(if (Duo.live) "正在使用" else if (Duo.awake) "等它连接" else "")
                             if (!Duo.awake) Forget { DuoHost.forget(ctx) }
+                        }
+                    }
+                    if (s == "ready") {
+                        Spacer(Modifier.height(8.dp))
+                        Line(farIc, "出门也能连") { if (DuoFar.set) CardSwitch(DuoFar.on, "出门也能连") { DuoFar.turn(it) } else Txt("在${Duo.peer}上设置", Page.muted, 14.sp, maxLines = 1) }
+                    }
+                    if (s == "enter") {
+                        Spacer(Modifier.height(8.dp))
+                        PressSurface({ DuoFarView.open(ctx) }, Modifier.fillMaxWidth(), RoundedCornerShape(16.dp), fill = Color.Transparent, pressScale = .98f, label = "出门也能连") {
+                            Line(farIc, "出门也能连") { Txt(if (!DuoFar.set) "没设置" else if (DuoFar.given) "已配好" else "差${Duo.peer}", Page.muted, 14.sp, maxLines = 1) }
                         }
                     }
                     if (s == "ready" || s == "enter") Stay(ctx)

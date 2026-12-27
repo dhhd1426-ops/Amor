@@ -42,10 +42,11 @@ internal object DuoDiag {
             out += Row("USB 调试", if (dbg) "开着" else "关着", dbg)
         } else {
             val p = DuoStay.phase
-            out += Row("连接", when (p) { "on" -> "连着，走" + if (DuoStay.wired) "数据线" else "无线"; "go" -> "正在连"; "lost" -> "断了，正在重连：" + DuoStay.why; "fail" -> "没连上：" + DuoStay.why; else -> "没连" }, if (p == "") null else p == "on")
+            out += Row("连接", when (p) { "on" -> "连着，走" + DuoStay.way; "go" -> "正在连"; "lost" -> "断了，正在重连：" + DuoStay.why; "fail" -> "没连上：" + DuoStay.why; else -> "没连" }, if (p == "") null else p == "on")
             DuoStay.smooth.takeIf { it.isNotEmpty() }?.let { out += Row("流畅度", it) }
             DuoStay.sharp.takeIf { it.isNotEmpty() }?.let { out += Row("画质", it) }
         }
+        DuoFar.line()?.let { out += Row("出门也能连", it.first, it.second) }
         DuoUsb.state(ctx, host).let { out += Row("数据线", it.first, it.second) }
         add("屏幕") {
             val d = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state

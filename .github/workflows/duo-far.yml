@@ -4,7 +4,7 @@ name: Duo far
 on:
   push:
     branches: [claude/project-thread-axk8ju]
-    paths: ["android/duo-far/**", ".github/workflows/duo-far.yml"]
+    paths: ["android/duo-far/**", "android/duo-probe/far.py", "android/app/src/main/java/com/fuguang/lueying/Duo*.kt", "android/app/build.gradle.kts", ".github/workflows/duo-far.yml"]
 
 permissions:
   contents: read
@@ -29,3 +29,95 @@ jobs:
           set -o pipefail
           bash android/duo-far/build.sh "$ANDROID_HOME" ${{ matrix.abi }} "$PWD/android/app/build/duo-far/${{ matrix.abi }}/libeasytier_android_jni.so" 2>&1 | tee b.log || { grep -E '^error|error:|panicked' -A6 b.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done; tail -n 12 b.log | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - run: f=$(ls android/app/build/duo-far/*/*.so); echo "::notice::$(ls -la $f) $(sha256sum $f | cut -c1-16) $(readelf -lW $f | grep LOAD | awk '{print $NF}' | sort -u | tr '\n' ' ')"
+
+  # 真机联调前的模拟：编译机当服务器，模拟器先当小米再当三星（duo-probe/far.py）
+  probe:
+    needs: lib
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: cp -r android/duo-probe /tmp/duo-probe
+      - uses: actions/cache@v4
+        id: apk
+        with:
+          path: /tmp/apk
+          key: duo-far-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/duo-far/**', 'android/app/build.gradle.kts') }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/cache@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: android/app/build/duo-far
+          key: duo-far-x86_64-${{ hashFiles('android/duo-far/build.sh') }}
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.apk.outputs.cache-hit != 'true'
+      - name: Fonts
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          pip install --quiet fonttools
+          F=https://raw.githubusercontent.com/google/fonts/main/ofl; R=android/app/src/main/res/font; mkdir -p $R
+          get() { curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o "$1" "$2"; }
+          get cg.ttf "$F/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
+          fonttools varLib.instancer cg.ttf wght=300 -o $R/cormorant_light_italic.ttf
+          get bm.ttf "$F/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
+          fonttools varLib.instancer bm.ttf wght=600 opsz=28 -o $R/bodoni_moda_semibold_italic.ttf
+          get dm.ttf "$F/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
+          for w in 400:regular 500:medium 600:semibold; do fonttools varLib.instancer dm.ttf wght=${w%%:*} opsz=14 -o $R/dm_sans_${w##*:}.ttf; done
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          # 只在这里改：探测用的包一打开就停在双机互联页，不用去点菜单
+          F=app/src/main/java/com/fuguang/lueying/App.kt
+          sed -i 's/remember { MineNav() }/remember { MineNav().also { it.go("duo") } }/' $F; grep -c 'it.go("duo")' $F
+          # 配置页平时不让截图，探测要看
+          sed -i '/FLAG_SECURE/d' app/src/main/java/com/fuguang/lueying/DuoFarView.kt
+          # 拉模型偶尔 503，隔一会儿再来一次
+          ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
+          ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+      - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
+      - run: |
+          mkdir -p /tmp/far; cd /tmp/far
+          curl -fsSL --retry 5 -o e.zip https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-linux-x86_64-v2.7.2.zip
+          echo "5778924eea15fc83f5019cbc26f578bb7d20e9e597c9306244d3561304b1329f  e.zip" | sha256sum -c; unzip -jo e.zip '*/easytier-core'; chmod +x easytier-core
+      - run: pip install --quiet pillow; sudo apt-get update -q > /dev/null; sudo apt-get install -y -q ffmpeg > /dev/null
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          disable-animations: false
+          script: timeout 1200 python3 /tmp/duo-probe/far.py /tmp/apk/a.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: far-36
+          path: /tmp/tr
+          retention-days: 3
+      - name: Report
+        if: always()
+        run: |
+          echo "::notice title=images::$("$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-3[67][^ ]*x86_64' | sort -u | tr '\n' ' ')"
+          python3 - <<'P'
+          import os
+          t = open("/tmp/tr/report.txt").read() if os.path.exists("/tmp/tr/report.txt") else "模拟器没跑起来"
+          for i in range(0, min(len(t), 12000), 1300):
+              print("::notice title=duo %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          P
