@@ -48,6 +48,8 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
+          # 拉模型偶尔 503，隔一会儿再来一次
+          ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - name: Enable KVM
         run: |

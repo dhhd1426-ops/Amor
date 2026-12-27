@@ -79,6 +79,7 @@ class Phone:
             self.frame = now
 
     def audio(self):
+        self.a.settimeout(None)   # 没声的时候本来就不发
         while True: read(self.a, 1024)
 
     def tell(self, s): self.cmd.sendall((s + "\n").encode())
@@ -141,7 +142,7 @@ def turn(i, x):
     f.tap(x, 1110); seen = []
     for _ in range(6): time.sleep(.4); seen.append(adj().split("adj ")[-1])
     time.sleep(8)
-    say(f"第{i}遍 最近任务时[{a}] {b} -> 点后[{top(vd)}] {adj()} 期间{sorted(set(seen))} 新帧{f.n - n} 画面最长停{f.drop:.1f}s 回话最长隔{f.gap:.1f}s 离上次回话{time.time() - f.pong:.1f}s {f.dead}")
+    say(f"第{i}遍 最近任务时[{a}] {b} -> 点后[{top(vd)}] {adj()} 期间最高{max(int(x.split()[0]) for x in seen if x.split() and x.split()[0].lstrip('-').isdigit())} 新帧{f.n - n} 画面最长停{f.drop:.1f}s 回话最长隔{f.gap:.1f}s 离上次回话{time.time() - f.pong:.1f}s {f.dead}")
 
 
 for i in range(1, 9):
@@ -157,4 +158,4 @@ if not f.dead:
     say(sh(f"am unfreeze {P}")); time.sleep(5); say(f"解冻后离上次回话{time.time() - f.pong:.1f}s", f.dead)
 say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-3500:])
 say("---- 退出 ----\n" + sh(f"dumpsys activity exit-info {P} | grep -E 'timestamp|reason|description' | head -20"))
-say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|scrcpy|am_kill|am_anr|am_proc_died|Freez|freez' | tail -40")[-3500:])
+say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|scrcpy|am_kill|am_anr|am_proc_died|reez.*lueying' | tail -40")[-3500:])
