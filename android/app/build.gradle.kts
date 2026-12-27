@@ -1,4 +1,5 @@
 import java.net.URI
+import java.util.zip.ZipFile
 import java.security.MessageDigest
 
 plugins {
@@ -139,7 +140,7 @@ if (!farCore.exists()) {
     URI("https://github.com/EasyTier/EasyTier/releases/download/v2.7.2/easytier-linux-x86_64-v2.7.2.zip").toURL().openStream().use { i -> zip.outputStream().use { i.copyTo(it) } }
     check(sha256(zip) == "5778924eea15fc83f5019cbc26f578bb7d20e9e597c9306244d3561304b1329f") { "EasyTier 的服务器程序校验不对" }
     val part = File(farCore.path + ".part")
-    java.util.zip.ZipFile(zip).use { z -> z.getInputStream(z.getEntry("easytier-linux-x86_64/easytier-core")).use { i -> part.outputStream().use { i.copyTo(it) } } }
+    ZipFile(zip).use { z -> z.getInputStream(z.getEntry("easytier-linux-x86_64/easytier-core")).use { i -> part.outputStream().use { i.copyTo(it) } } }
     part.renameTo(farCore)
     zip.delete()
 }
