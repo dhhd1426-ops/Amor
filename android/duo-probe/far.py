@@ -3,7 +3,9 @@
 用法：far.py <安装包>。要能 sudo。结果写到 /tmp/tr/report.txt。"""
 import os, sys
 CORE = "/tmp/far/easytier-core"; NS = "172.30.0."; PORT = 47510; ROOTPW = "Amor-probe-77"
-exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk.py")).read().split("\nroot(True)\n")[0])
+kit = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk.py")).read().split("\nroot(True)\n")[0]
+if sys.argv[1] == "sam": kit = kit.replace("from PIL import Image\n", "").replace('rep = open(OUT + "/report.txt", "w")', "rep = None")   # 假三星用 root 跑，没装 PIL，也别清掉报告
+exec(kit)
 
 
 def host(c): return subprocess.run(["sudo", "bash", "-c", c], capture_output=True, text=True, errors="replace").stdout.strip()
@@ -126,7 +128,7 @@ for _ in range(60):
 time.sleep(12); say("安装", adb("install", "-r", "-g", sys.argv[1])[-60:])
 
 # ---- 模拟器当小米 ----
-sh("settings put secure immersive_mode_confirmations confirmed; svc wifi enable; input keyevent 224; wm dismiss-keyguard; settings put secure show_ime_with_hard_keyboard 1")
+sh("wm size 720x1600; wm density 280; settings put secure immersive_mode_confirmations confirmed; svc wifi enable; input keyevent 224; wm dismiss-keyguard; settings put secure show_ime_with_hard_keyboard 1")
 sh(f"am start -n {P}/.MainActivity"); time.sleep(15); sh(f"am force-stop {P}; rm -f {D}/files/duo-log.txt")
 c = json.dumps({"amor": 1, "ip": "10.0.2.2", "port": PORT, "fp": fp, "t": "x", "n": "Galaxy Z Fold8"}).replace('"', "&quot;")
 prefs(f'<string name="role">screen</string><string name="peer">Galaxy Z Fold8</string><boolean name="hold" value="true"/><string name="code">{c}</string><string name="asked-images">1</string>')
