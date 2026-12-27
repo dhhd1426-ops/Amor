@@ -15,12 +15,16 @@ import androidx.annotation.StringDef;
 import java.io.IOException;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.SocketException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -111,20 +115,28 @@ public class AdbMdns {
 
     private void onServiceResolved(NsdServiceInfo serviceInfo) {
         if (!mRunning) return;
+        // Amor 改：系统可能先给一个 IPv6 地址，还带着网卡名，原来只拿第一个逐字比，对不上就当没找到
+        List<InetAddress> said = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 34) said.addAll(serviceInfo.getHostAddresses());
+        if (said.isEmpty() && serviceInfo.getHost() != null) said.add(serviceInfo.getHost());
+        boolean mine = false;
+        InetAddress v4 = null;
         try {
             for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 for (InetAddress inetAddress : Collections.list(networkInterface.getInetAddresses())) {
-                    String inetHost = inetAddress.getHostAddress();
-                    if (Objects.equals(inetHost, serviceInfo.getHost().getHostAddress())
-                            && isPortAvailable(serviceInfo.getPort())) {
-                        mServiceName = serviceInfo.getServiceName();
-                        mAdbDaemonDiscoveredListener.onPortChanged(serviceInfo.getHost(), serviceInfo.getPort());
+                    for (InetAddress host : said) {
+                        if (!Arrays.equals(host.getAddress(), inetAddress.getAddress())) continue;
+                        mine = true;
+                        if (host instanceof Inet4Address) v4 = host;
                     }
                 }
             }
         } catch (SocketException e) {
             e.printStackTrace();
         }
+        if (!mine || !isPortAvailable(serviceInfo.getPort())) return;
+        mServiceName = serviceInfo.getServiceName();
+        mAdbDaemonDiscoveredListener.onPortChanged(v4 != null ? v4 : InetAddress.getLoopbackAddress(), serviceInfo.getPort());
     }
 
     private boolean isPortAvailable(int port) {

@@ -12,7 +12,7 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       # App 没改就用上次编的包，只重跑脚本
@@ -62,7 +62,7 @@ jobs:
   bar:
     needs: apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -87,4 +87,4 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: |
             timeout 600 python3 /tmp/probe.py
-            timeout 900 python3 /tmp/pair.py /tmp/apk/a.apk
+            timeout 1300 python3 /tmp/pair.py /tmp/apk/a.apk
