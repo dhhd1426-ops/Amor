@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
 /**
  * 虚拟屏桌面的样子，照用户小米桌面的截图量的（原型 Xo9MTQTXF9uYcrFaV2f3Tz）：五列，列距是屏宽的 18.75%，图标 9.6%，不写名字，
  * 分页加圆点，底下五个常用的，图标能收进文件夹；头一页有时间和天气，第三页有内存。
- * 长按图标拖着摆：放空格就搬过去，压在另一个图标正中就收成文件夹，偏一点就互换，拖到边上翻页。长按空处换壁纸。
+ * 长按图标弹出「卸载」，点了只是从这个桌面上收走，长按空处的「已隐藏」里能找回来；手指一移动就变成拖着摆：放空格就搬过去，压在另一个图标正中就收成文件夹，偏一点就互换，拖到边上翻页。长按空处也能换壁纸。
  * 摆好的样子和壁纸只存在这台手机上。
  */
 @SuppressLint("ViewConstructor")
@@ -53,6 +53,8 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
 
     private val apps = HashMap<String, App>()
     private val slots = ArrayList<Slot>()
+    /** 收走的：应用和它原来的格子（页,行,列），原来在文件夹里的是空的。 */
+    private val hid = LinkedHashMap<String, String>().apply { runCatching { JSONObject(Duo.get("desk-hid").ifEmpty { "{}" }).let { o -> o.keys().forEach { put(it, o.getString(it)) } } } }
     private val tiles = HashMap<Slot, Tile>()
     private val back = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val pages = Pages()
@@ -145,11 +147,11 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         if (w == 0f || apps.isEmpty()) return
         if (slots.isEmpty()) load()
         if (slots.isEmpty()) first() else {
-            slots.forEach { s -> s.ids.retainAll { it in apps } }; slots.removeAll { it.ids.isEmpty() }
+            slots.forEach { s -> s.ids.retainAll { it in apps && it !in hid } }; slots.removeAll { it.ids.isEmpty() }
             // 换了屏幕尺寸，行数少了的往里收
             for (s in slots.filter { it.p >= 0 && (it.r >= rows || held(it.p, it.r, it.c)) }) { slots -= s; put(s.p, s.ids) }
             val have = slots.flatMap { it.ids }.toSet()
-            for (id in order) if (id !in have) put(last(), listOf(id))
+            for (id in order) if (id !in have && id !in hid) put(last(), listOf(id))
         }
         tidy(); save()
     }
@@ -201,8 +203,8 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         private var lit = 0f
         init {
             isClickable = true; isHapticFeedbackEnabled = true; look()
-            setOnClickListener { if (s.ids.size > 1) unfold(this) else s.ids.firstOrNull()?.let { launch(it) } }
-            setOnLongClickListener { lift(this); true }
+            setOnClickListener { if (s.ids.size > 1) unfold(this, s) else s.ids.firstOrNull()?.let { if (s.p == -2 && fold.let { it != null && it.slot == null }) show(this, it) else launch(it) } }
+            setOnLongClickListener { hold(this); true }
         }
         fun look() { contentDescription = if (s.ids.size > 1) "文件夹" else apps[s.ids.firstOrNull()]?.name; invalidate() }
         /** 拖着的图标压在正中：鼓起来，松手就收到一起。 */
@@ -212,7 +214,7 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         }
         override fun drawableStateChanged() {
             super.drawableStateChanged()
-            if (drag?.view === this || lit > 0f) return
+            if (drag?.view === this || grab?.t === this || lit > 0f) return
             val down = isPressed; animate().scaleX(if (down) .88f else 1f).scaleY(if (down) .88f else 1f).setDuration(if (down) 70 else 200).setInterpolator(if (down) std else slow)
         }
         private fun icon(c: Canvas, id: String, l: Float, t: Float, k: Float) { apps[id]?.icon?.apply { setBounds(l.roundToInt(), t.roundToInt(), (l + k).roundToInt(), (t + k).roundToInt()); draw(c) } }
@@ -309,40 +311,49 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
 
     // ---- 文件夹 ----
 
-    private inner class Fold(val from: Tile) {
+    /** [slot] 是哪个文件夹；空的是「已隐藏」。 */
+    private inner class Fold(val slot: Slot?) {
+        lateinit var inner: FrameLayout
+        val ids get() = slot?.ids ?: hid.keys.filter { it in apps }
         val veil = FrameLayout(act).apply { setBackgroundColor(0x57141624); alpha = 0f; setOnClickListener { shut() } }
         val pad = FrameLayout(act)
     }
     private var fold: Fold? = null
 
     /** 从那个格子长出来；点空处、按返回缩回去。 */
-    private fun unfold(t: Tile) {
+    private fun unfold(t: View, slot: Slot?) {
         if (fold != null) return
-        val f = Fold(t); fold = f
-        val side = w * .72f; val line = w * .21f; val n = (t.s.ids.size + 2) / 3
-        val inner = FrameLayout(act).apply { clipChildren = false }
-        t.s.ids.forEachIndexed { i, id ->
-            val k = Tile(Slot(-2, i / 3, i % 3, arrayListOf(id)))
-            inner.addView(k, LayoutParams(k.size.toInt(), k.size.toInt())); k.x = w * .15f + line * (i % 3) - k.size / 2; k.y = w * .15f + line * (i / 3) - k.size / 2
-        }
-        inner.minimumHeight = max(side, w * .3f + line * (n - 1)).toInt()
+        val f = Fold(slot); fold = f
+        val side = w * .72f; val inner = FrameLayout(act).apply { clipChildren = false }; f.inner = inner; lay(f)
         f.pad.background = GradientDrawable().apply { cornerRadius = w * .09f; setColor(0x33FFFFFF); setStroke(max(1, (w * .0016f).toInt()), 0x42FFFFFF) }
         f.pad.clipToOutline = true; f.pad.isClickable = true
         f.pad.addView(ScrollView(act).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; overScrollMode = View.OVER_SCROLL_NEVER; addView(inner, LayoutParams(-1, -2)) }, LayoutParams(-1, -1))
         f.veil.addView(f.pad, LayoutParams(side.toInt(), side.toInt(), Gravity.CENTER)); addView(f.veil, LayoutParams(-1, -1))
         val a = IntArray(2); t.getLocationOnScreen(a); val b = IntArray(2); getLocationOnScreen(b)
         val k = w * .108f / side
-        f.pad.tag = floatArrayOf(a[0] - b[0] + t.size / 2 - w / 2, a[1] - b[1] + t.size / 2 - h / 2, k)
+        f.pad.tag = floatArrayOf(a[0] - b[0] + t.width / 2 - w / 2, a[1] - b[1] + t.height / 2 - h / 2, k)
         f.pad.translationX = (f.pad.tag as FloatArray)[0]; f.pad.translationY = (f.pad.tag as FloatArray)[1]; f.pad.scaleX = k; f.pad.scaleY = k; f.pad.alpha = .3f
         f.pad.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(380).setInterpolator(slow)
         f.veil.animate().alpha(1f).setDuration(260)
         icons(0f, 200)
         if (Build.VERSION.SDK_INT >= 31) back.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(w * .04f, w * .04f, android.graphics.Shader.TileMode.CLAMP))
     }
+    /** 排文件夹里的图标。少了一个时，后面的滑过来补上。 */
+    private fun lay(f: Fold) {
+        val line = w * .21f; val ids = f.ids; val old = (0 until f.inner.childCount).map { f.inner.getChildAt(it) as Tile }
+        old.filter { it.s.ids[0] !in ids }.forEach { f.inner.removeView(it) }
+        ids.forEachIndexed { i, id ->
+            val was = old.firstOrNull { it.s.ids[0] == id }; val k = was ?: Tile(Slot(-2, i / 3, i % 3, arrayListOf(id))).also { f.inner.addView(it, LayoutParams(it.size.toInt(), it.size.toInt())) }
+            val x = w * .15f + line * (i % 3) - k.size / 2; val y = w * .15f + line * (i / 3) - k.size / 2
+            if (was != null) k.animate().x(x).y(y).setDuration(320).setInterpolator(slow) else { k.x = x; k.y = y }
+        }
+        f.inner.minimumHeight = max(w * .72f, w * .3f + line * ((ids.size + 2) / 3 - 1)).toInt()
+    }
     private fun icons(a: Float, ms: Long) { for (v in listOf(pages, dots, dock)) v.animate().alpha(a).setDuration(ms).setInterpolator(std) }
 
     /** 收起文件夹或者壁纸按钮。开着才算数。 */
     fun shut(): Boolean {
+        if (menu != null) { unmenu(); return true }
         if (wall != null) { unoffer(); return true }
         val f = fold ?: return false; fold = null
         val g = f.pad.tag as FloatArray
@@ -365,16 +376,74 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     private val turn = Runnable { flip() }
     private var side = 0
 
-    private fun lift(t: Tile) {
-        if (drag != null || pages.childCount == 0) return
+    // 长按以后：先弹「卸载」，手指动了再拖
+    private class Grab(val t: Tile, val x: Float, val y: Float)
+    private var grab: Grab? = null
+    private var eat = false     // 这一下只是用来收起「卸载」
+    private var menu: TextView? = null
+    private var on: Tile? = null
+    private val slop = ViewConfiguration.get(act).scaledTouchSlop
+
+    private fun hold(t: Tile) {
+        if (drag != null || pages.childCount == 0 || t.s.p == -2 && fold?.slot == null) return
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); pages.drop()
-        val a = IntArray(2); t.getLocationOnScreen(a); val b = IntArray(2); getLocationOnScreen(b)
-        val x = (a[0] - b[0]).toFloat(); val y = (a[1] - b[1]).toFloat()
-        val inside = t.s.p == -2; val folder = if (inside) fold?.from?.s else null
-        val g = Tile(Slot(t.s.p, t.s.r, t.s.c, ArrayList(t.s.ids)))
-        drag = Drag(g, t.s.ids.toList(), t.s, folder, fx - x - t.size / 2, fy - y - t.size / 2)
+        grab = Grab(t, fx, fy)
         // 按着的那个收到「取消」，松手时才不会当成点开
         MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 0f, 0f, 0).let { super.dispatchTouchEvent(it); it.recycle() }
+        t.animate().scaleX(1.14f).scaleY(1.14f).setDuration(200).setInterpolator(slow)
+        if (t.s.ids.size == 1) menu(t)
+    }
+
+    private fun menu(t: Tile) {
+        unmenu(); on = t
+        val a = IntArray(2); t.getLocationOnScreen(a); val b = IntArray(2); getLocationOnScreen(b)
+        val cx = a[0] - b[0] + t.width / 2f; val cy = a[1] - b[1] + t.height / 2f
+        val v = chip("卸载") { hide(t) }; menu = v
+        v.measure(0, 0); val vw = v.measuredWidth; val vh = (w * .13f).toInt(); val m = w * .03f
+        val x = (cx - vw / 2).coerceIn(m, w - vw - m); val up = cy - w * .092f - vh; val low = up < m
+        addView(v, LayoutParams(vw, vh)); v.x = x; v.y = if (low) cy + w * .092f else up
+        v.pivotX = cx - x; v.pivotY = if (low) 0f else vh.toFloat(); v.alpha = 0f; v.scaleX = .6f; v.scaleY = .6f
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(slow)
+    }
+    private fun unmenu() {
+        on?.let { if (drag == null) it.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(slow) }; on = null
+        val v = menu ?: return; menu = null; v.isClickable = false
+        v.animate().alpha(0f).scaleX(.86f).scaleY(.86f).setDuration(140).setInterpolator(quick).withEndAction { removeView(v) }
+    }
+
+    /** 从桌面上收走，应用还在手机里。记住原来的格子。 */
+    private fun hide(t: Tile) {
+        on = null; unmenu(); t.isClickable = false; val id = t.s.ids[0]; val f = fold
+        t.animate().scaleX(.3f).scaleY(.3f).alpha(0f).setDuration(220).setInterpolator(quick).withEndAction {
+            hid[id] = if (t.s.p >= 0) "${t.s.p},${t.s.r},${t.s.c}" else ""
+            if (t.s.p == -2) f?.slot?.ids?.remove(id) else slots -= t.s
+            settle(f)
+        }
+    }
+
+    /** 「已隐藏」里点一下：回到原来的格子，被占了就放到眼前这一页的空处。 */
+    private fun show(t: Tile, id: String) {
+        t.isClickable = false; val f = fold
+        t.animate().scaleX(.3f).scaleY(.3f).alpha(0f).setDuration(200).setInterpolator(quick).withEndAction {
+            val at = hid.remove(id).orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+            if (at.size == 3 && at[1] < rows && free(at[0], at[1], at[2])) slots += Slot(at[0], at[1], at[2], arrayListOf(id)) else put(pages.at, listOf(id))
+            settle(f)
+        }
+    }
+
+    private fun settle(f: Fold?) {
+        Duo.put("desk-hid", JSONObject(hid as Map<*, *>).toString())
+        slots.removeAll { it.ids.isEmpty() }; tidy(); save(); build(true)
+        if (f != null && f === fold) { lay(f); if (f.ids.isEmpty()) shut() }
+    }
+
+    private fun lift(t: Tile, px: Float, py: Float) {
+        val a = IntArray(2); t.getLocationOnScreen(a); val b = IntArray(2); getLocationOnScreen(b)
+        val x = (a[0] - b[0]).toFloat(); val y = (a[1] - b[1]).toFloat()
+        val inside = t.s.p == -2; val folder = if (inside) fold?.slot else null
+        val g = Tile(Slot(t.s.p, t.s.r, t.s.c, ArrayList(t.s.ids)))
+        drag = Drag(g, t.s.ids.toList(), t.s, folder, px - x - t.size / 2, py - y - t.size / 2)
+        on = null; unmenu()
         if (folder != null) { folder.ids.removeAll(t.s.ids.toSet()); t.visibility = INVISIBLE; shut() } else slots -= t.s
         build(true)
         addView(g, LayoutParams(g.size.toInt(), g.size.toInt())); g.x = x; g.y = y
@@ -383,6 +452,13 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         fx = e.x; fy = e.y
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { grab = null; eat = false; menu?.let { m -> if (e.x < m.x || e.x > m.x + m.width || e.y < m.y || e.y > m.y + m.height) { eat = true; unmenu() } } }
+        val end = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        if (eat) { if (end) eat = false; return true }
+        grab?.let { g ->
+            if (e.actionMasked == MotionEvent.ACTION_MOVE && hypot(e.x - g.x, e.y - g.y) > slop) { grab = null; lift(g.t, g.x, g.y) }
+            else { if (end) { grab = null; if (menu == null) g.t.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(slow) }; return true }
+        }
         val d = drag ?: return super.dispatchTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
@@ -456,7 +532,7 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     // ---- 壁纸 ----
 
     private val file get() = File(act.filesDir, "duo-desk.jpg")
-    private var wall: TextView? = null
+    private var wall: android.widget.LinearLayout? = null
     private val hush = Runnable { unoffer() }
 
     private fun paint() {
@@ -465,19 +541,24 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     }
     private fun show(b: android.graphics.Bitmap?) { if (b == null) return; back.animate().cancel(); back.setImageBitmap(b); back.alpha = .4f; back.animate().alpha(1f).setDuration(320).setInterpolator(std) }
 
-    /** 长按空处：露出「换壁纸」，四秒不点就收起来。 */
+    /** 长按空处：露出「换壁纸」，收走过应用的旁边多一个「已隐藏」，四秒不点就收起来。 */
     private fun offer() {
         if (wall != null || w == 0f) return
-        val v = TextView(act).apply {
-            text = "换壁纸"; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, w * .038f); gravity = Gravity.CENTER; isClickable = true
-            setPadding((w * .065f).toInt(), 0, (w * .065f).toInt(), 0)
-            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { cornerRadius = w * .07f; setColor(0xE6252528.toInt()) }, null)
-            setOnClickListener { unoffer(); pick() }
-        }
+        val v = android.widget.LinearLayout(act)
+        fun add(c: TextView) = v.addView(c, android.widget.LinearLayout.LayoutParams(-2, -1).apply { if (v.childCount > 0) leftMargin = (w * .026f).toInt() })
+        add(chip("换壁纸") { unoffer(); pick() })
+        if (hid.keys.any { it in apps }) add(chip("已隐藏") {}.apply { setOnClickListener { val c = this; unoffer(); unfold(c, null) } })
         wall = v; addView(v, LayoutParams(-2, (w * .13f).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (w * .36f).toInt() })
         v.alpha = 0f; v.translationY = w * .05f; v.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(slow); postDelayed(hush, 4000)
     }
-    private fun unoffer() { removeCallbacks(hush); val v = wall ?: return; wall = null; v.isClickable = false; v.animate().alpha(0f).translationY(w * .03f).setDuration(180).setInterpolator(std).withEndAction { removeView(v) } }
+
+    private fun chip(s: String, go: () -> Unit) = TextView(act).apply {
+            text = s; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, w * .038f); gravity = Gravity.CENTER; isClickable = true
+            setPadding((w * .065f).toInt(), 0, (w * .065f).toInt(), 0)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { cornerRadius = w * .07f; setColor(0xE6252528.toInt()) }, null)
+            setOnClickListener { go() }
+    }
+    private fun unoffer() { removeCallbacks(hush); val v = wall ?: return; wall = null; for (i in 0 until v.childCount) v.getChildAt(i).isClickable = false; v.animate().alpha(0f).translationY(w * .03f).setDuration(180).setInterpolator(std).withEndAction { removeView(v) } }
 
     @Suppress("DEPRECATION")
     private fun pick() {

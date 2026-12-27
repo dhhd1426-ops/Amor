@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
 
 /**
  * 拿手上这台的操控页（原型 Xo9MTQTXF9uYcrFaV2f3Tz）：主机的屏幕嵌在中间，上面一行机器名、诊断和总开关，下面一排返回、桌面、最近任务、传图、静音、全屏。
- * 全屏时边上只留锁和退出两个按钮，手势归主机：侧滑返回，底边上滑回桌面，上滑停一下是最近任务；系统栏藏着，头一次上滑只会露出小白条，再滑一次才回这台的桌面。
+ * 全屏时边上只留一条小竖线，点它滑出锁和退出，手势归主机：侧滑返回，底边上滑回桌面，上滑停一下是最近任务；系统栏藏着，头一次上滑只会露出小白条，再滑一次才回这台的桌面。
  * 点了锁，手指先到无障碍服务（[PhoneA11y.hold]）再转给这一页，这台的系统手势一概收不到，再点一下恢复。
  * 连接在 [DuoStay]，这一页关掉、切走都不断。
  */
@@ -73,6 +73,9 @@ class DuoView : Activity() {
     private lateinit var side: LinearLayout
     private lateinit var lock: Lock
     private lateinit var exit: FrameLayout
+    private lateinit var bar: View
+    private lateinit var veil: View
+    private lateinit var time: android.widget.TextClock
     private lateinit var stat: Stat
     private lateinit var cell: Stat
     private lateinit var bubble: FrameLayout
@@ -137,8 +140,12 @@ class DuoView : Activity() {
         lens = FrameLayout(this).apply { addView(box, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER)) }
         root.addView(lens, FrameLayout.LayoutParams(-1, -1))
         root.addView(bubble, FrameLayout.LayoutParams(dp(44f), dp(44f)))
+        root.addView(bar, FrameLayout.LayoutParams(dp(4f), dp(44f), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(4f) })
+        root.addView(veil, FrameLayout.LayoutParams(-1, -1))
         root.addView(side, FrameLayout.LayoutParams(dp(44f), dp(98f), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(10f) })
         stat = Stat(this, true); root.addView(stat, FrameLayout.LayoutParams(dp(70f), dp(24f), Gravity.TOP or Gravity.END).apply { marginEnd = dp(26f) })
+        time = android.widget.TextClock(this).apply { format12Hour = "h:mm"; format24Hour = "HH:mm"; setTextColor(Color.WHITE); includeFontPadding = false; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE }
+        root.addView(time, FrameLayout.LayoutParams(-2, dp(24f), Gravity.TOP or Gravity.START))
         setContentView(root)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         else @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION }
@@ -240,7 +247,8 @@ class DuoView : Activity() {
     /** 三星的电量、信号变了。 */
     fun sam() { stat.set(DuoStay.sam); cell.set(DuoStay.sam); cell.visibility = if ((DuoStay.sam?.level ?: -1) < 0) View.GONE else View.VISIBLE }
 
-    /** 右上角那两样没有底色，跟着画面的深浅换黑白：看画面最上面那一条的右半边。画面没动就不看。 */
+    /** 顶上的时间、信号、电量没有底色，跟着画面的深浅换黑白：左右各看画面最上面那一条。画面没动就不看。 */
+    private var inked = false
     private var drew = 0
     private val shade = object : Runnable {
         override fun run() {
@@ -249,8 +257,11 @@ class DuoView : Activity() {
             if (!full || !on || n == drew || surface == null || view.width == 0) return
             drew = n
             val b = runCatching { view.getBitmap(24, 48) }.getOrNull() ?: return
-            var s = 0f; for (x in 14..21) s += Color.luminance(b.getPixel(x, 0)); b.recycle()
-            stat.dark(if (stat.ink) s / 8 > .32f else s / 8 > .46f)
+            fun lum(r: IntRange) = r.sumOf { Color.luminance(b.getPixel(it, 0)).toDouble() } / r.count()
+            val l = lum(2..7); val r = lum(15..21); b.recycle()
+            stat.dark(r > if (stat.ink) .32 else .46); tone()
+            val v = l > if (inked) .32 else .46
+            if (v != inked) { inked = v; android.animation.ObjectAnimator.ofArgb(time, "textColor", if (v) 0xFF1B1B19.toInt() else Color.WHITE).setDuration(240).start() }
         }
     }
 
@@ -286,10 +297,13 @@ class DuoView : Activity() {
         val v = if (p >= 1f) View.INVISIBLE else View.VISIBLE
         head.visibility = v; keys.visibility = v
         root.setBackgroundColor(if (p >= 1f) Color.BLACK else GROUND)
-        side.alpha = p * (if (hot) 1f else .6f); side.visibility = if (p > 0f) View.VISIBLE else View.GONE
+        bar.visibility = if (p > 0f) View.VISIBLE else View.GONE; if (!open) bar.alpha = p
         // 横着时那个角多半是游戏自己的按钮，不挡
         stat.alpha = .92f * lit; stat.visibility = if (p > 0f && h > w) View.VISIBLE else View.GONE
         stat.translationY = max(dp(6f).toFloat(), (top - dp(24f)) / 2f)
+        time.alpha = stat.alpha; time.visibility = stat.visibility; time.translationY = stat.translationY; time.translationX = w * .092f
+        // 照用户小米状态栏量的：数字高是屏宽的 2.25%。各家字体的字面大小不一样，按实际高度反推字号
+        if (time.tag != w && h > w) { time.tag = w; val r = android.graphics.Rect(); val q = Paint(time.paint).apply { textSize = 100f; getTextBounds("4", 0, 1, r) }; if (r.height() > 0) time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, w * .0225f * q.textSize / r.height()) }
     }
 
     private var clear = false
@@ -318,9 +332,8 @@ class DuoView : Activity() {
 
     private fun full(v: Boolean) {
         if (full == v) return
-        full = v; bars(); if (!v) lock(false)
+        full = v; bars(); if (!v) { slide(false); lock(false) }
         turn()
-        if (v) warm()
         move?.cancel()
         move = android.animation.ValueAnimator.ofFloat(p, if (v) 1f else 0f).apply {
             duration = if (v) 420 else 340; interpolator = if (v) slow else std
@@ -395,8 +408,12 @@ class DuoView : Activity() {
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             edge = 0
-            if (full && p > .9f && !(e.x >= side.x - dp(4f) && e.x <= side.x + side.width + dp(4f) && e.y >= side.y && e.y <= side.y + (if (locked) lock.height else side.height))) {
-                edge = when { e.y > root.height - dp(26f) -> 3; e.x < dp(20f) -> 1; e.x > root.width - dp(20f) -> 2; else -> 0 }
+            near = false; carry = false
+            // 两颗滑出来时，哪儿都不算边上手势：点空白只是收回去
+            if (full && p > .9f && !open && sheet == null) {
+                near = e.x > root.width - dp(28f) && abs(e.y - bar.y - bar.height / 2f) < dp(48f)
+                edge = when { near -> 2; e.y > root.height - dp(26f) -> 3; e.x < dp(20f) -> 1; e.x > root.width - dp(20f) -> 2; else -> 0 }
+                if (near) { from = bar.translationY; bar.animate().scaleX(1.6f).scaleY(.94f).setDuration(70).setInterpolator(std) }
                 x0 = e.x; y0 = e.y; went = false; held = false
                 first?.recycle(); first = MotionEvent.obtain(e)
             }
@@ -406,10 +423,16 @@ class DuoView : Activity() {
         val dx = if (edge == 2) x0 - e.x else e.x - x0; val dy = y0 - e.y
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
+                // 竖线：上下拖是挪地方，横着滑还是返回
+                if (near && !went && (carry || abs(dy) > slop && abs(dy) > abs(dx))) {
+                    carry = true; val m = root.height / 2f - dp(100f)
+                    bar.translationY = (from - dy).coerceIn(-m, m); side.translationY = bar.translationY
+                    return true
+                }
                 if (!went) {
                     val along = if (edge == 3) dy else dx; val across = if (edge == 3) abs(e.x - x0) else abs(dy)
                     if (across > slop && across > along * 1.4f) { give(); return super.dispatchTouchEvent(e) }   // 顺着边滑的，还给画面
-                    if (along > slop) { went = true; if (locked && edge == 3) nudge() }
+                    if (along > slop) { went = true; if (near) rest(); if (locked && edge == 3) nudge() }
                 }
                 if (went && !held) if (edge == 3) {
                     val was = pull; pull = min(.24f, max(0f, dy) / root.height * .5f); place()
@@ -418,12 +441,13 @@ class DuoView : Activity() {
             }
             MotionEvent.ACTION_UP -> {
                 root.removeCallbacks(hold)
+                if (near && !went) { rest(); edge = 0; if (!carry) slide(true); return true }
                 if (!went) { give(); return super.dispatchTouchEvent(e) }
                 if (edge == 3) { if (!held) { if (dy > dp(36f)) { left = System.currentTimeMillis(); DuoStay.me?.say("home") }; settle() } }
                 else { if (dx > dp(40f)) back(); letGo() }
                 edge = 0
             }
-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> { root.removeCallbacks(hold); settle(); letGo(); if (e.actionMasked == MotionEvent.ACTION_CANCEL) edge = 0 else held = true }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> { root.removeCallbacks(hold); if (near) rest(); settle(); letGo(); if (e.actionMasked == MotionEvent.ACTION_CANCEL) edge = 0 else held = true }
         }
         return true
     }
@@ -461,20 +485,22 @@ class DuoView : Activity() {
 
     private fun toggle() {
         buzz()
+        root.removeCallbacks(tuck)
         if (locked) return lock(false)
         if (Build.VERSION.SDK_INT < 33) return tip("要安卓 13 以上才锁得住", 2600)
-        if (PhoneA11y.live == null) return ask("锁手势要先打开 Amor 的无障碍", "去打开") {
+        if (PhoneA11y.live == null) return slide(false).also { ask("锁手势要先打开 Amor 的无障碍", "去打开") {
             unask(); asked = true
             runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-        lock(true)
+        } }
+        // 看清锁上了再自己收回去
+        lock(true); root.postDelayed(tuck, 620)
     }
 
     private fun lock(v: Boolean) {
         if (locked == v) return
         locked = v; lock.set(v); lock.contentDescription = if (v) "解锁手势" else "锁住手势"
         // 退出收到锁底下去了：连「能点」也关掉，不然它盖在锁上面，点锁会被它吃掉
-        exit.isEnabled = !v; exit.isClickable = !v
+        exit.isEnabled = !v; exit.isClickable = !v; tone()
         exit.animate().translationY(if (v) -dp(54f).toFloat() else 0f).scaleX(if (v) .6f else 1f).scaleY(if (v) .6f else 1f).alpha(if (v) 0f else 1f).setDuration(if (v) 220 else 320).setInterpolator(if (v) std else slow)
         grip(v)
     }
@@ -492,7 +518,30 @@ class DuoView : Activity() {
     }
 
     /** 锁着时又往上滑：锁鼓一下，告诉他在锁着。 */
-    private fun nudge() { warm(); side.alpha = 1f; lock.animate().scaleX(1.16f).scaleY(1.16f).setDuration(120).setInterpolator(std).withEndAction { lock.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(slow) } }
+    private fun nudge() { bar.animate().scaleX(2.2f).scaleY(1.18f).setDuration(130).setInterpolator(std).withEndAction { rest() } }
+
+    // ---- 侧边小竖线 ----
+
+    private var open = false
+    private var near = false    // 这一下是从竖线上起手的
+    private var carry = false
+    private var from = 0f
+    private val tuck = Runnable { slide(false) }
+    private fun rest() { bar.animate().scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(slow).withEndAction(null) }
+
+    /** 竖线的颜色：锁着是强调色，平时跟着右边那半的深浅。 */
+    private fun tone() { (bar.background as GradientDrawable).setColor(if (locked) ACCENT else if (stat.ink) 0x6B1B1B19 else 0x9EFFFFFF.toInt()) }
+
+    /** 滑出锁和退出，竖线让开；收回去反过来，快一些。 */
+    private fun slide(v: Boolean) {
+        root.removeCallbacks(tuck); if (open == v) return
+        open = v; veil.visibility = if (v) View.VISIBLE else View.GONE
+        side.animate().cancel()
+        if (v) { side.visibility = View.VISIBLE; if (side.translationX == 0f) side.translationX = dp(64f).toFloat() }
+        side.animate().translationX(if (v) 0f else dp(64f).toFloat()).setDuration(if (v) 340 else 200).setInterpolator(if (v) slow else quit).withEndAction { if (!open) side.visibility = View.GONE }
+        bar.animate().alpha(if (v) 0f else p).translationX(if (v) dp(12f).toFloat() else 0f).setStartDelay(if (v) 0 else 90).setDuration(if (v) 140 else 280).setInterpolator(if (v) quit else slow).withEndAction { bar.animate().startDelay = 0 }
+    }
+    private val quit = PathInterpolator(.3f, 0f, .8f, .15f)
 
     // ---- 总开关 ----
 
@@ -757,11 +806,7 @@ class DuoView : Activity() {
         bubble = FrameLayout(this).apply { background = disc(0xCC1C1C1C.toInt()); alpha = 0f; addView(Glyph(context).apply { set(BACK, INK) }, FrameLayout.LayoutParams(-1, -1)) }
     }
 
-    // 全屏时边上两颗：锁、退出。挡住东西了能一起上下拖；不碰它们时淡一点
-    private var hot = false
-    private val cool = Runnable { hot = false; side.animate().alpha(p * .6f).setDuration(260) }
-    private fun warm() { hot = true; side.animate().cancel(); side.removeCallbacks(cool); side.postDelayed(cool, 1800) }
-
+    /** 锁、退出，平时收着；一条小竖线贴在边上，点它才滑出来。 */
     @SuppressLint("ClickableViewAccessibility")
     private fun side() {
         exit = FrameLayout(this).apply {
@@ -774,16 +819,9 @@ class DuoView : Activity() {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE; clipChildren = false
             addView(lock, LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(10f) }); addView(exit, LinearLayout.LayoutParams(dp(44f), dp(44f)))
         }
-        var y = 0f; var t = 0f; var moved = false
-        for (b in listOf(lock, exit)) b.setOnTouchListener { v, e ->
-            if (!v.isEnabled) return@setOnTouchListener false
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { y = e.rawY; t = side.translationY; moved = false; warm(); side.alpha = 1f; v.animate().scaleX(.9f).scaleY(.9f).setDuration(90) }
-                MotionEvent.ACTION_MOVE -> { if (abs(e.rawY - y) > dp(6f)) moved = true; if (moved) { val m = root.height / 2f - dp(100f); side.translationY = (t + e.rawY - y).coerceIn(-m, m) } }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { warm(); v.animate().scaleX(1f).scaleY(1f).setDuration(180); if (!moved && e.actionMasked == MotionEvent.ACTION_UP) v.performClick() }
-            }
-            true
-        }
+        press(lock); press(exit)
+        bar = View(this).apply { background = GradientDrawable().apply { cornerRadius = dp(2f).toFloat(); setColor(0x9EFFFFFF.toInt()) }; contentDescription = "锁和退出全屏"; visibility = View.GONE; setOnClickListener { slide(true) }; isClickable = false }
+        veil = View(this).apply { visibility = View.GONE; setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) slide(false); true } }
     }
 
     /** 锁：锁上时锁扣落下去，颜色换成强调色。 */
@@ -803,7 +841,7 @@ class DuoView : Activity() {
         }
     }
 
-    /** 三星的信号和电量，照小米状态栏的样子：四格信号带几G，电池里的数字是镂空的。[full] 为假只画电池。20% 以下变橙红。 */
+    /** 三星的信号和电量，照小米状态栏的样子：三格信号带几G，电池里的数字是镂空的。[full] 为假只画电池。20% 以下变橙红。 */
     private class Stat(ctx: Context, private val full: Boolean) : View(ctx) {
         private var s: DuoStay.Companion.Sam? = null
         /** 现在是不是深色字。 */
@@ -826,8 +864,10 @@ class DuoView : Activity() {
             cut.textSize = if (v.level > 99) 9.5f else 10.5f; c.drawText("${v.level}", l + 14, y + cut.textSize * .36f, cut)
             c.restoreToCount(n)
             if (!full || v.bars < 0) return
-            val g = l - 33f; pen.textSize = 7.8f; pen.typeface = cut.typeface; ink(col, 1f); c.drawText(v.net, g, y - 2f, pen)
-            floatArrayOf(4f, 6.5f, 9.5f, 13f).forEachIndexed { i, h -> ink(col, if (i < v.bars) 1f else .32f); val x = g + 6.5f + i * 5.2f; c.drawRoundRect(x, y + 7.5f - h, x + 3.4f, y + 7.5f, 1.2f, 1.2f, pen) }
+            val g = l - 28f; pen.textSize = 7.8f; pen.typeface = cut.typeface; ink(col, 1f); c.drawText(v.net, g, y - 2f, pen)
+            // 系统报 0 到 4，这里只画三格
+            val lit = (v.bars * .75f).roundToInt()
+            floatArrayOf(5f, 8.5f, 13f).forEachIndexed { i, h -> ink(col, if (i < lit) 1f else .32f); val x = g + 6.5f + i * 5.2f; c.drawRoundRect(x, y + 7.5f - h, x + 3.4f, y + 7.5f, 1.2f, 1.2f, pen) }
         }
     }
 
