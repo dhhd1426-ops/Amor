@@ -152,7 +152,7 @@ R = ROWS - 2
 # 长按弹「卸载」，收走，再从「已隐藏」里找回来
 m.tap(X(1), Y(R), hold=.9); time.sleep(.8); m.look("a4-menu")
 m.tap(X(1), Y(R) - W * .092 - W * .065); time.sleep(1.5); m.look("a4-hidden"); say("收走的", sh(f"run-as {P} cat shared_prefs/duo.xml | grep -o 'desk-hid.*'"))
-m.tap(X(1), Y(ROWS - 1), hold=.9); time.sleep(.8); m.look("a4-offer"); m.tap(W * .62, H - W * .36 - W * .065); time.sleep(1.5); m.look("a4-list")
+m.tap(X(1), Y(ROWS - 1), hold=.9); time.sleep(.8); m.look("a4-offer"); time.sleep(4); m.tap(X(1), Y(ROWS - 1), hold=.9); time.sleep(.6); m.tap(W * .62, H - W * .36 - W * .065); time.sleep(1.5); m.look("a4-list")
 m.tap(W * .29, H / 2 - W * .21); time.sleep(1.8); m.look("a4-shown"); say("找回以后", sh(f"run-as {P} cat shared_prefs/duo.xml | grep -o 'desk-hid.*'"))
 m.drag([(X(1), Y(R)), (X(1), Y(R) - 40), (X(3), Y(R - 2))], hold=.8, wait=.4); time.sleep(1.5); m.look("a5-moved")
 m.at(0, X(2), Y(R)); time.sleep(.8)
@@ -165,12 +165,15 @@ m.drag(left); time.sleep(1.5); m.tap(W * .78, W * .34); time.sleep(2.5); m.look(
 m.tap(W * .5, H - W * .303); time.sleep(1); m.tap(X(0), Y(0)); time.sleep(1.2)
 FX = lambda c: W * .14 + W * .15 + W * .21 * c; FY = lambda r: H / 2 - W * .36 + W * .15 + W * .21 * r
 m.drag([(FX(1), FY(1)), (FX(1), FY(1) + 40), (X(2), Y(5))], hold=.8, wait=.5); time.sleep(1.5); m.look("b0-out")
-m.at(0, X(1), Y(ROWS - 1)); time.sleep(.9); m.at(1, X(1), Y(ROWS - 1)); time.sleep(.8); m.look("b1-wall")
+m.at(0, X(1), Y(ROWS - 1)); time.sleep(.9); m.at(1, X(1), Y(ROWS - 1)); time.sleep(.8); m.look("b1-wall"); time.sleep(4); m.at(0, X(1), Y(ROWS - 1)); time.sleep(.9); m.at(1, X(1), Y(ROWS - 1)); time.sleep(.6)
 m.tap(W * .5, H - W * .36 - W * .065); time.sleep(5); m.look("b2-picker"); m.tell("home"); time.sleep(3); m.look("b3-back")
 m.film(film, len(film) // 3, "a" * 32)
 say("相册里的视频", sh("content query --uri content://media/external/video/media --projection _display_name:_size:is_pending:relative_path"))
 say("摆法", sh(f"run-as {P} cat shared_prefs/duo.xml | grep -o 'name=\"desk\">.*' | head -c 700"))
 say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-2500:]); say("崩溃", crash()); say("帧", m.n)
+# 最后停在满屏是字的一页，等会儿给小米那头看上下空边
+v = re.findall(r"id=(\d+)\)", sh(f"run-as {P} cat files/duo-log.txt")); say("打开设置", sh(f"am start --display {v[-1]} -a android.settings.SETTINGS")[-80:]); time.sleep(4)
+m.drag([(W * .5, H * .7), (W * .5, H * .7 - 333)]); time.sleep(3); m.look("b4-words")
 m.tell("end"); time.sleep(2)
 
 # ---- 模拟器当小米 ----
@@ -191,7 +194,7 @@ def serve(k):
                 else: heard.append(t)
         elif w == "v":
             d = open(OUT + "/v.raw", "rb").read(); k.sendall(d[:4]); o = 4; n = 0
-            while o + 12 <= len(d) and n < 400:
+            while o + 12 <= len(d):
                 size = 0 if d[o] & 0x80 else struct.unpack(">I", d[o + 8:o + 12])[0]
                 k.sendall(d[o:o + 12 + size]); o += 12 + size; n += 1; time.sleep(.012)
             time.sleep(9999)
