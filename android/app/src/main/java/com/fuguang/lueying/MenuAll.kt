@@ -206,15 +206,15 @@ internal fun AllConvs(history: ConvStore, current: String?, busy: Boolean, onBac
                         if (!filterOpen && System.currentTimeMillis() - filterShutAt > 300) { focusOwner.clearFocus(); filterOpen = true }
                     }
                     Row(
-                        Modifier.padding(horizontal = 10.dp).weight(1f).height(46.dp).background(ShellBlock, RoundedCornerShape(50)).padding(horizontal = 16.dp),
+                        Modifier.padding(horizontal = 10.dp).weight(1f).height(46.dp).groove(RoundedCornerShape(50)).padding(horizontal = 15.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SvgIcon(SideIcons.search, Page.muted, 20.dp, stroke = 1.6f)
-                        Spacer(Modifier.width(10.dp))
+                        SvgIcon(SideIcons.search, GrooveInk, 20.dp, stroke = 1.6f)
+                        Spacer(Modifier.width(9.dp))
                         BasicTextField(
                             q, { q = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
                             textStyle = TextStyle(fontFamily = Sans, color = Page.ink, fontSize = 16.sp), cursorBrush = SolidColor(SideWarm),
-                            decorationBox = { inner -> Box { if (q.isEmpty()) Txt("搜索对话和项目", Page.muted, 16.sp, maxLines = 1); inner() } },
+                            decorationBox = { inner -> Box { if (q.isEmpty()) Txt("搜索对话和项目", GrooveInk, 16.sp, maxLines = 1); inner() } },
                         )
                     }
                     ShellRound(pickClose, "关闭搜索", onClick = onBack)
