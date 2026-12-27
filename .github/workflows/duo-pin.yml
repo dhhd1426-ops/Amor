@@ -25,7 +25,7 @@ jobs:
           (cd /tmp && zip -q u.apk classes.dex); "$B/zipalign" -f 4 /tmp/u.apk /tmp/pin.apk
           keytool -genkeypair -keystore /tmp/k.jks -storepass 123456 -alias a -keyalg RSA -dname CN=a -validity 9 2>/dev/null
           "$B/apksigner" sign --ks /tmp/k.jks --ks-pass pass:123456 /tmp/pin.apk
-          cp pin.py /tmp/pin.py
+          cp pin.py /tmp/pin.py; pip install -q pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2

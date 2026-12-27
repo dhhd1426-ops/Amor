@@ -18,15 +18,30 @@ def tap(t):
     return bool(m)
 say("导航", sh("settings get secure navigation_mode"), W, H)
 sh("input keyevent 224; wm dismiss-keyguard; settings put secure immersive_mode_confirmations confirmed")
-for pin in (0, 1):
-    for m in ("none", "rehide", "toggle", "nav"):
-        for name, acts in (("滑两次", (up, up)), ("快滑四次", (up, up, up, up)), ("停住两次", (hold, hold)), ("滑一次再停住", (up, hold))):
-            sh("input keyevent 3"); time.sleep(1.5)
-            sh(f"am start -n p.pin/p.Pin --es m {m} --ei pin {pin}"); time.sleep(2.5)
-            if pin and "PINNED" not in top():
-                say("固定的确认框", texts()[:8]); [tap(t) for t in ("Got it", "Start", "OK", "Pin")]; time.sleep(1.5)
-            sh("logcat -c"); a = top()
-            for f in acts: f(); time.sleep(.35)
-            time.sleep(1.8); b = top(); g = re.findall(r"PIN *: (touch.*)", sh("logcat -d -s PIN"))
-            say(f"pin={pin} {m} {name}: {a} -> {b} | {g[-1] if g else ''}", "拦住" if "p.pin" in b and (not pin or "PINNED" in b) else "漏了")
-            if pin: sh("am task lock stop"); sh("am start -n p.pin/p.Pin --ei pin 2"); time.sleep(1)
+def pic(n):
+    import base64, io
+    from PIL import Image
+    r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout
+    try: i = Image.open(io.BytesIO(r)).convert("RGB")
+    except Exception as e: return say("图", n, e)
+    i.thumbnail((540, 1200)); b = io.BytesIO(); i.save(b, "JPEG", quality=60); t = base64.b64encode(b.getvalue()).decode()
+    for k in range(0, len(t), 4000): print(f"PIC {n} {t[k:k + 4000]}", flush=True)
+SEQ = (("滑一次", (up,)), ("滑两次", (up, up)), ("停住一次", (hold,)), ("停住两次", (hold, hold)), ("滑一次再停住", (up, hold)), ("快滑四次", (up,) * 4))
+seen = False
+# 0 什么都不加；1 系统的固定应用；3 shell 关掉主屏和最近任务手势
+for pin, m in ((0, "none"), (1, "none"), (1, "nav"), (3, "none")):
+    for name, acts in SEQ:
+        sh("cmd statusbar send-disable-flag none; am task lock stop; input keyevent 3"); time.sleep(1.5); sh("am force-stop p.pin; logcat -c")
+        sh(f"am start -n p.pin/p.Pin --es m {m} --ei pin {pin}"); time.sleep(4)
+        if pin == 1 and not seen: pic("ask"); say("固定的确认框", texts()[:8], top(), sh("dumpsys activity activities | grep -i locktask | head -5"))
+        if pin == 1 and "PINNED" not in top():
+            for t in ("Got it", "Start", "OK", "Pin"): 
+                if tap(t): say("点了", t); break
+            time.sleep(2)
+        if pin == 1 and not seen: pic("pinned"); seen = True
+        if pin == 3: sh("cmd statusbar send-disable-flag home recents"); time.sleep(1)
+        a = top()
+        for f in acts: f(); time.sleep(.35)
+        time.sleep(1.8); b = top(); g = re.findall(r"PIN *: (.*)", sh("logcat -d -s PIN"))
+        say(f"pin={pin} {m} {name}: {a} -> {b} | {' ; '.join(g[-5:])}", "拦住" if "p.pin" in b and (pin != 1 or "PINNED" in b) else "漏了")
+say(sh("cmd statusbar help | grep -A12 disable-flag"))
