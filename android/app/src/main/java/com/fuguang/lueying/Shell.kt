@@ -818,7 +818,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
 
 /**
  * 宽屏（原型 7hF24DDdD8Mze5Q5kD2mYn 的 E）：新对话、搜索、四格标签竖着排，最底下是「我的」。钉在最左边，侧栏拉开时不跟着折。
- * 标签只认点按（没有按住滑）；图标、圆块的进出和图标自己的动作同底部标签栏。
+ * 标签只认点按（没有按住滑）；图标和它自己的动作同底部标签栏，选中的底切换时像水一样拉过去（RailDrop.kt）。
  * 留边不用 safeDrawing：它含键盘，键盘升起时这一列跟着变矮，最底下的齿轮会被压扁；键盘直接盖过去。新对话、齿轮和侧栏底下那两颗是同一个（Menu.kt）。
  */
 @Composable
@@ -830,6 +830,21 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val block = ShellBlock
     val off = TabOff
     val ink = Page.ink
+    val still = Toy.still()
+    val drop = remember { RailDrop(sel) }
+    val dropPath = remember { Path() }
+    var held by remember { mutableIntStateOf(-1) }
+    var pokes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(sel, held, pokes) {
+        drop.lean = if (held < 0 || still) 0f else 3.5f * (held - sel).coerceIn(-1, 1)
+        drop.go(sel, still)
+        // 水到了，图标才做自己的动作
+        drop.run {
+            val c = cells[sel]
+            c.popPressed = false
+            scope.launch { c.pop.snapTo(0f); c.pop.animateTo(1f, tween(POP_MS[sel], easing = LinearEasing)) }
+        }
+    }
     Column(
         modifier.width(Shell.RailW).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).padding(top = 10.dp, bottom = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -838,52 +853,42 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
         Spacer(Modifier.height(10.dp))
         ShellRound(SideIcons.search, "搜索", onClick = onSearch)
         Spacer(Modifier.height(14.dp))
-        cells.forEachIndexed { i, c ->
-            val on = sel == i
-            val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-            val down by src.collectIsPressedAsState()
-            LaunchedEffect(on) { c.fill.animateTo(if (on) 1f else 0f, tween(if (on) 80 else 150, easing = LinearEasing)) }
-            LaunchedEffect(on, down) {
-                when {
-                    down -> c.all.animateTo(.94f, tween(80, easing = LinearEasing))
-                    on -> c.all.animateTo(1.05f, spring(dampingRatio = .5f, stiffness = 900f))
-                    else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
-                }
-            }
-            LaunchedEffect(on) {
-                if (on) {
-                    if (c.pillA.value <= 0f) {
-                        c.pillS.snapTo(.85f)
-                        delay(30)
-                        launch { c.pillS.animateTo(1f, tween(100, easing = Curves.decel)) }
-                        c.pillA.animateTo(1f, tween(100, easing = Curves.decel))
+        // 选中的底只有一块，垫在四格后面，切换时像水一样流过去（RailDrop）
+        Column(
+            Modifier.drawBehind {
+                drop.tick
+                drop.outline(dropPath, 32f)
+                scale(density, density, Offset.Zero) { drawPath(dropPath, block) }
+            },
+        ) {
+            cells.forEachIndexed { i, c ->
+                val on = sel == i
+                val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                val down by src.collectIsPressedAsState()
+                LaunchedEffect(down) { if (down) held = i else if (held == i) held = -1 }
+                LaunchedEffect(on, down) {
+                    when {
+                        down -> c.all.animateTo(.94f, tween(80, easing = LinearEasing))
+                        on -> c.all.animateTo(1.05f, spring(dampingRatio = .5f, stiffness = 900f))
+                        else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
                     }
-                } else if (c.pillA.value > 0f) {
-                    launch { c.pillS.animateTo(.78f, tween(80, easing = LinearEasing)) }
-                    c.pillA.animateTo(0f, tween(80, easing = LinearEasing))
                 }
-            }
-            val name = Shell.title(Shell.order[i])
-            Canvas(
-                Modifier.size(64.dp, 52.dp).clickable(src, null, onClickLabel = name, role = androidx.compose.ui.semantics.Role.Tab) {
-                    Shell.search = false
-                    if (Shell.order[i] != Shell.tab) {
-                        Shell.tab = Shell.order[i]
-                        c.popPressed = true
-                        scope.launch { c.pop.snapTo(0f); c.pop.animateTo(1f, tween(POP_MS[i], easing = LinearEasing)) }
-                    }
-                },
-            ) {
-                val mid = Offset(size.width / 2, size.height / 2)
-                if (c.pillA.value > 0f) scale(c.pillS.value, c.pillS.value, mid) {
-                    val w = 60.dp.toPx()
-                    val h = 44.dp.toPx()
-                    drawRoundRect(block.copy(alpha = block.alpha * c.pillA.value), Offset(mid.x - w / 2, mid.y - h / 2), Size(w, h), CornerRadius(h / 2))
-                }
-                val k = 24.dp.toPx() / 60f
-                translate(mid.x - 12.dp.toPx(), mid.y - 12.dp.toPx()) {
-                    scale(k, k, Offset.Zero) {
-                        scale(c.all.value, c.all.value, Offset(30f, 30f)) { tabIcon(i, paths, c.fill.value, c.pop.value, c.popPressed, 0f, off, ink, block) }
+                val name = Shell.title(Shell.order[i])
+                Canvas(
+                    Modifier.size(64.dp, RailDrop.CELL.dp).clickable(src, null, onClickLabel = name, role = androidx.compose.ui.semantics.Role.Tab) {
+                        Shell.search = false
+                        if (Shell.order[i] != Shell.tab) Shell.tab = Shell.order[i]
+                        else if (!still) { drop.poke(); pokes++ }
+                    },
+                ) {
+                    drop.tick
+                    val mid = Offset(size.width / 2, size.height / 2)
+                    val k = 24.dp.toPx() / 60f
+                    val q = drop.squash(i)
+                    translate(mid.x - 12.dp.toPx(), mid.y - 12.dp.toPx() + drop.ride(i).dp.toPx()) {
+                        scale(k, k, Offset.Zero) {
+                            scale(c.all.value * (1f - q * .5f), c.all.value * (1f + q), Offset(30f, 30f)) { tabIcon(i, paths, drop.on(i), c.pop.value, c.popPressed, 0f, off, ink, block) }
+                        }
                     }
                 }
             }
