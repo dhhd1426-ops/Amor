@@ -1,0 +1,47 @@
+name: Publish check APK 654
+
+on:
+  push:
+    branches: [release/check-apk-654]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17978869057/zip" > artifact.zip
+          echo "78bf3136baac98441f7587c497d49ffc0a1bf47e199246cd98f201a3ff2d98b5  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-654.apk > amor-654.apk
+          test -s amor-654.apk
+          unzip -tq amor-654.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-654.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-654.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 我的里能一键更新，连着双机互联时两台一起装
+          - 双机互联全屏：锁和退出收成侧边小竖线，左上角有时间，信号改三格
+          - 双机互联全屏：上下空边不再出现条纹
+          - 三星桌面：长按应用能「卸载」，只是从桌面收走，长按空处的「已隐藏」里找回
+          - 小米隐藏状态栏：没授权会弹出来带你去开，锁屏多加一招
+          - 底部和左边导航切换的水滴更明显
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52117134882
+          E
+          gh release create app-build-654 amor-654.apk \
+            --target 8ceb0cb7b0590d8a16a536f163720878abdd1fc2 --prerelease \
+            --title "Amor 第 654 版" \
+            --notes-file notes.md
