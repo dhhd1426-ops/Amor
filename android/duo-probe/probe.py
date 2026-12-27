@@ -100,8 +100,18 @@ def top(vd):
 
 
 adb("root"); time.sleep(3); adb("wait-for-device")
+def ready():
+    """刚开机的模拟器很忙：等桌面出来、装得上包，再歇一会儿。"""
+    for _ in range(60):
+        if sh("getprop sys.boot_completed") == "1" and "package:" in sh("pm path android") and "Launcher" in sh("dumpsys activity activities | grep ResumedActivity"): break
+        time.sleep(2)
+    time.sleep(20)
+
+
+ready()
+say("系统", sh("getprop ro.build.version.release"), sh("getprop ro.build.version.sdk"))
 say("安装", adb("install", "-r", "-g", sys.argv[1])[-60:])
-sh(f"am start -n {P}/.MainActivity"); time.sleep(12)
+sh(f"am start -n {P}/.MainActivity"); time.sleep(20)
 sh(f"am force-stop {P}")
 xml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">host</string><boolean name=\"awake\" value=\"true\"/><boolean name=\"granted\" value=\"true\"/></map>"
 open("/tmp/duo.xml", "w").write(xml); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
@@ -118,8 +128,12 @@ def join():
     return json.loads(base64.urlsafe_b64decode(m[1] + "=" * (-len(m[1]) % 4)))
 
 
-r = join()
-if r.get("boot"): say("拉起授权进程", sh(r["boot"])); time.sleep(4); r = join()
+r = {}
+for _ in range(12):
+    r = join()
+    if r.get("boot") or "code" in r: break
+    time.sleep(6)
+if r.get("boot"): say("拉起授权进程", sh(r["boot"])); time.sleep(6); r = join()
 if "code" not in r: say("没拿到码", r); say(sh("logcat -d | grep -iE 'lueying|AndroidRuntime' | tail -30")); sys.exit(0)
 code = json.loads(r["code"]); port = code["port"]
 adb("forward", f"tcp:{port}", f"tcp:{port}")
