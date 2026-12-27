@@ -188,13 +188,39 @@ internal object DuoUsb {
                 Thread.sleep(500)
                 if (!poke && ++t < 30) continue
                 val now = poke; poke = false; t = 0
-                if (answers(c)) { bad = 0; continue }
+                if (answers(c)) { bad = 0; if (now) wake(c, me); continue }
                 if (++bad >= if (now) 1 else 2) { why = "线还插着，那头没有回应"; break }
                 t = 20
             }
             if (adb === c) work.execute { if (adb === c) { miss = 1; drop(why); again(2) } }
         }
         Duo.note("数据线接通了")
+    }
+
+    private var dead = 0; private var forced = 0L
+    /**
+     * 线是好的，那台的 Amor 却不应：多半被系统冻住或者卡死了。先从线上叫一声（系统会解冻来接），
+     * 连着三次都没用，再把它整个重开，三分钟最多一次。
+     */
+    private fun wake(c: AdbConnection, me: String) {
+        Thread.sleep(3000)
+        if (DuoStay.phase == "on" || DuoStay.phase == "") { dead = 0; return }
+        val p = app.packageName
+        if (dead == 0) Duo.note("线是好的，那台的 Amor 没应：" + shell(c, "dumpsys activity processes $p | grep -iE 'frozen|curProcState|mCurSchedGroup' | head -4; dumpsys activity exit-info $p | grep -E 'timestamp|reason' | head -2").replace(Regex("\\s+"), " ").take(300))
+        var r = ask(c, me)
+        // 它回话说关着、没选主机：是人关的，不去动它
+        if (r?.optString("err").orEmpty().isNotEmpty()) { dead = 0; return }
+        dead += 1
+        val now = System.currentTimeMillis()
+        if (dead >= 3 && now - forced > 180_000) { forced = now; dead = 0; Duo.note("叫不应，把那台的 Amor 重开一次"); shell(c, "am force-stop $p; am start -n $p/.MainActivity"); Thread.sleep(2500); r = ask(c, me) }
+        r?.optString("boot")?.takeIf { it.isNotEmpty() }?.let { shell(c, it); Duo.note("那台的授权进程没了，重新拉起来") }
+        if (r != null && DuoStay.phase != "on") DuoStay.moved()
+    }
+
+    /** 断着的时候从线上拿那台的诊断。 */
+    fun diag(): String? {
+        val c = adb ?: return null
+        return runCatching { Regex("""\bd=([\w-]+)""").find(shell(c, "content call --uri content://${app.packageName}.duo --method diag", 8))?.groupValues?.get(1)?.let { String(Base64.decode(it, Base64.URL_SAFE)) } }.getOrNull()
     }
 
     private fun ask(c: AdbConnection, me: String): JSONObject? {

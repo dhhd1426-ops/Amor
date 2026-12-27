@@ -384,7 +384,7 @@ class DuoHost : Service() {
         }
 
         private fun readLog(p: DuoPipe) {
-            val b = ByteArray(4096); var rest = ""
+            val b = ByteArray(4096); var rest = ""; val tail = ArrayDeque<String>()
             runCatching {
                 while (true) {
                     val n = p.input.read(b, 0, b.size); if (n < 0) break
@@ -392,6 +392,7 @@ class DuoHost : Service() {
                     for (raw in parts.dropLast(1)) {
                         val s = raw.trim().removePrefix("[server] ")
                         if (s.isEmpty() || s.startsWith("at ")) continue
+                        tail.addLast(s.take(90)); if (tail.size > 3) tail.removeFirst()
                         if (s.startsWith("ERROR")) lastErr = s.removePrefix("ERROR: ").take(120)
                         Regex("""Display group: (-?\d+)""").find(s)?.let { group = it.groupValues[1].toInt() }
                         Regex("""New display: .*\(id=(\d+)\)""").find(s)?.let { vd = it.groupValues[1].toInt(); gotVd.countDown() }
@@ -400,7 +401,7 @@ class DuoHost : Service() {
                 }
             }
             gone = true; gotVd.countDown()
-            if (!closed) { Duo.note("组件退出了"); close("组件退出") }
+            if (!closed) { Duo.note("组件退出了，最后说的是：" + tail.joinToString(" / ")); close("组件退出") }
         }
 
         /** 回到桌面：Amor 自己画的应用列表（系统在虚拟屏上给不给桌面说不准）。[recents] 是在桌面上摊开最近任务。 */
@@ -553,8 +554,10 @@ class DuoHost : Service() {
         private fun watch() {
             // 电源没分开：主屏一睡虚拟屏就跟着黑，只能让系统醒着、把主屏面板关掉
             if (group <= 0) runCatching { stayUp() }
-            var was = ""; var fixed = 0L; var tick = 0
+            var was = ""; var fixed = 0L; var tick = 0; var beat = android.os.SystemClock.elapsedRealtime()
             while (!closed) {
+                val gap = android.os.SystemClock.elapsedRealtime() - beat; beat += gap
+                if (gap > 6000) Duo.note("Amor 停了 ${gap / 1000} 秒没动，像是被系统冻住了")
                 val v = dm.getDisplay(vd)?.state; val m = dm.getDisplay(Display.DEFAULT_DISPLAY)?.state; val awake = pm.isInteractive
                 val now = "主屏${name(m)}，系统${if (awake) "醒着" else "睡了"}，虚拟屏${name(v)}"
                 if (now != was) { Duo.note(now); was = now }

@@ -411,10 +411,11 @@ class DuoStay : Service() {
 
         /** 向三星要一份诊断，最多等 5 秒；没连着或者没回应就是空的。别在主线程上叫。 */
         @Synchronized internal fun ask(): Pair<List<DuoDiag.Row>, String>? {
-            if (phase != "on") return null
             val q = java.util.concurrent.ArrayBlockingQueue<String>(1); far = q
-            me?.say("diag") ?: return null
-            return q.poll(5, TimeUnit.SECONDS)?.let { runCatching { DuoDiag.unpack(String(android.util.Base64.decode(it, android.util.Base64.NO_WRAP))) }.getOrNull() }
+            if (phase == "on") me?.say("diag")
+            val t = if (phase == "on") q.poll(5, TimeUnit.SECONDS) else null
+            if (t == null) return DuoUsb.diag()?.let(DuoDiag::unpack)   // 断着，但线还通：从线上直接问
+            return runCatching { DuoDiag.unpack(String(android.util.Base64.decode(t, android.util.Base64.NO_WRAP))) }.getOrNull()
         }
 
         private var names: java.util.concurrent.ArrayBlockingQueue<String>? = null

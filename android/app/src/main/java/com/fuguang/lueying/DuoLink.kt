@@ -115,7 +115,8 @@ object Duo {
     /** 新的一场。以前的留着：断线往往要对着前一场看。 */
     @Synchronized fun logStart() = note("—— 新的一场 ——")
     @Synchronized fun note(s: String) {
-        log = (log + clock.format(Date()) + "  " + s + "\n").takeLast(24_000)
+        log = log + clock.format(Date()) + "  " + s + "\n"
+        if (log.length > 24_000) log = log.takeLast(24_000).substringAfter('\n')   // 切在半行上的那条不要，不然看着像刚发生的
         runCatching { logFile.writeText(log) }
     }
 

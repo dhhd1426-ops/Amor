@@ -123,7 +123,10 @@ internal object DuoSh {
         // 上次中途断掉、没来得及还原的熄屏时间
         Duo.get("timeout").takeIf { it.isNotEmpty() }?.let { shell("settings put system screen_off_timeout $it"); Duo.put("timeout", "") }
         DuoHost.calm()
+        // 三星爱把后台应用冻住，冻住就谁也叫不应。只给 Amor 自己放行，同「后台耗电不受限制」
+        if (!eased) { val p = ctx.packageName; eased = true; runCatching { shell("cmd deviceidle whitelist +$p; am set-standby-bucket $p active; cmd appops set $p RUN_ANY_IN_BACKGROUND allow; am unfreeze --sticky $p") } }
     }
+    private var eased = false
 
     fun open(what: String): DuoPipe {
         if (DuoGate.ready) return DuoGate.open(what)
@@ -158,6 +161,8 @@ class DuoDoor : ContentProvider() {
         val ctx = context!!.applicationContext
         Duo.init(ctx)
         val r = JSONObject()
+        // 断着的时候，对面从线上来要诊断
+        if (method == "diag" && Duo.role == "host") return Bundle().apply { putString("d", Base64.encodeToString(DuoDiag.pack(ctx).toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)) }
         if (method != "join") return Bundle()
         if (Duo.role != "host") r.put("err", "先在那台的 Amor 里打开双机互联，选「放兜里」")
         else if (!Duo.awake) r.put("err", "那台的双机互联关着，打开就能连")
