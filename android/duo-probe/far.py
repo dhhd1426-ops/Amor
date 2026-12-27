@@ -101,7 +101,16 @@ def until(what, f, t):
         if f(): say("✓", what, "%.1f 秒" % (time.time() - a)); return True
         time.sleep(.3)
     say("✗", what, "等了", t, "秒"); return False
-def ui(): sh("uiautomator dump /sdcard/u.xml"); return sh("cat /sdcard/u.xml")
+def anr():
+    """弹过「没有响应」：当时多忙、主线程停在哪。"""
+    a = sh("logcat -d -b all | grep -A6 -E 'ANR in ' | cut -c1-200 | tail -30")
+    if a: say("没有响应\n" + a + "\n" + sh(r"f=$(ls -t /data/anr/* | head -1); echo $f; sed -n '/\"main\" prio/,/^$/p' $f | head -45")[:3500])
+def ui():
+    for _ in range(3):
+        sh("uiautomator dump /sdcard/u.xml"); x = sh("cat /sdcard/u.xml"); a = spot(x, "Wait") if "responding" in x else None
+        if not a: break
+        anr(); sh(f"input tap {(a[0] + a[2]) // 2} {(a[1] + a[3]) // 2}"); time.sleep(6)
+    return x
 def spot(x, t):
     q = re.search(r'(?:text|content-desc)="' + t + r'[^"]*"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
     return [int(v) for v in q.groups()] if q else None
@@ -133,7 +142,7 @@ sh("wm size 720x1600; wm density 280; settings put secure immersive_mode_confirm
 sh(f"am start -n {P}/.MainActivity"); time.sleep(15); sh(f"am force-stop {P}; rm -f {D}/files/duo-log.txt")
 c = json.dumps({"amor": 1, "ip": "10.0.2.2", "port": PORT, "fp": fp, "t": "x", "n": "Galaxy Z Fold8"}).replace('"', "&quot;")
 prefs(f'<string name="role">screen</string><string name="peer">Galaxy Z Fold8</string><boolean name="hold" value="true"/><string name="code">{c}</string><string name="asked-images">1</string>')
-sh(f"am start -n {P}/.MainActivity"); time.sleep(12); sh(f"am start -n {P}/.DuoView"); until("在家连上", lambda: "走同一个网" in log(), 25); time.sleep(4); shot("a1-home")
+sh(f"am start -n {P}/.MainActivity"); time.sleep(12); sh(f"am start -n {P}/.DuoView"); until("在家连上", lambda: "走同一个网" in log(), 25); time.sleep(4); ui(); shot("a1-home")
 hit("同一个网") ; time.sleep(3); shot("a2-form"); x = ui(); say("设置页", re.findall(r'text="([^"]+)"', x))
 
 
@@ -156,7 +165,7 @@ near.leave(); say("—— 出门 ——"); until("改走外网", lambda: "走服
 sh(f"am start -n {P}/.DuoFarView"); time.sleep(2); shot("b2-map"); sh("input keyevent 4")
 host("systemctl restart amor-far"); say("—— 服务器重启 ——"); time.sleep(3); n = log().count("连上了"); until("自己接回来", lambda: log().count("连上了") > n or not re.search("断了", log().splitlines()[-1]), 40)
 near = Near(); n = log().count("走同一个网"); say("—— 回家 ——"); until("换回同一个网", lambda: log().count("走同一个网") > n, 80); time.sleep(3); shot("b3-back")
-say("---- 小米记录 ----\n" + log()[-1800:]); say("崩溃", crash()); say("---- 假三星 ----\n" + open("/tmp/tr/sam.txt").read()[-1500:])
+say("---- 小米记录 ----\n" + log()[-1800:]); say("崩溃", crash()); anr(); say("---- 假三星 ----\n" + open("/tmp/tr/sam.txt").read()[-1500:])
 
 # ---- 模拟器当三星 ----
 host("pkill -f far/sam.toml"); near.leave()
