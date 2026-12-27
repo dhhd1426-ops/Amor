@@ -116,7 +116,7 @@ class DuoHost : Service() {
             "off" -> { off(this); return START_NOT_STICKY }
         }
         if (!host) {
-            android.os.Handler(mainLooper).postDelayed({ if (HideBar.asking && !(Duo.role == "host" && Duo.awake)) { HideBar.asking = false; stopSelf() } }, 600_000)
+            android.os.Handler(mainLooper).postDelayed({ if (HideBar.asking && !(Duo.role == "host" && Duo.awake)) { HideBar.asking = false; BarPad.drop(); stopSelf() } }, 600_000)
             return START_NOT_STICKY
         }
         me = this
@@ -151,12 +151,16 @@ class DuoHost : Service() {
     // ---- 授权 ----
 
     private fun startPair() {
-        runCatching { mdns?.stop() }
-        Duo.pairNote = "等你点「使用配对码配对设备」"
+        runCatching { mdns?.stop() }; pairPort = 0
+        Duo.pairNote = "等你点写着「配对码」的那一行"
         mdns = AdbMdns(this, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { host, port ->
-            if (host != null && port > 0) { pairHost = host.hostAddress.orEmpty(); pairPort = port; askCode("输入配对码") }
+            if (host != null && port > 0) { pairHost = host.hostAddress.orEmpty(); pairPort = port; if (!pad()) askCode("输入配对码") }
+            else if (port < 0) { pairPort = 0 }   // 弹窗关了，那个端口作废
         }.also { it.start() }
     }
+
+    /** 隐藏状态栏那边有小窗可以填，不用通知。 */
+    private fun pad() = HideBar.asking && BarPad.can
 
     private fun askCode(title: String) {
         Duo.pairNote = "在通知里填配对码"
@@ -166,14 +170,16 @@ class DuoHost : Service() {
     }
 
     private fun takeCode(i: Intent) {
-        val code = RemoteInput.getResultsFromIntent(i)?.getCharSequence("code")?.filter { it.isDigit() }?.toString().orEmpty()
-        val host = pairHost; val port = pairPort
-        if (port <= 0) { nm.cancel(ID_CODE); return }
+        // 开着无障碍时 HideBar 自己从屏幕上读到码和端口，直接带过来
+        val code = i.getStringExtra("read") ?: RemoteInput.getResultsFromIntent(i)?.getCharSequence("code")?.filter { it.isDigit() }?.toString().orEmpty()
+        val port = i.getIntExtra("port", 0).takeIf { it > 0 } ?: pairPort
+        val host = i.getStringExtra("host") ?: pairHost
+        if (port <= 0) { nm.cancel(ID_CODE); if (pad()) BarPad.fail("没找到弹窗，再填一次"); return }
         fun say(s: String) = nm.notify(ID_CODE, Notification.Builder(this, CH_CODE).setSmallIcon(R.drawable.ic_notify).setContentTitle(s).setOnlyAlertOnce(true).setTimeoutAfter(6000).build())
         say("正在配对")
         thread(name = "duo-pair") {
             val r = runCatching { DuoAdb.pair(host, port, code) }
-            if (r.isFailure) { askCode("配对码不对，再填一次"); Duo.note("配对失败：" + why(r.exceptionOrNull())); return@thread }
+            if (r.isFailure) { if (pad()) { nm.cancel(ID_CODE); BarPad.fail("没配上，再填一次"); HideBar.log("没配上：" + why(r.exceptionOrNull())) } else askCode("配对码不对，再填一次"); Duo.note("配对失败：" + why(r.exceptionOrNull())); return@thread }
             runCatching { mdns?.stop() }; mdns = null; pairPort = 0
             Duo.grant(true); Duo.pairNote = ""
             say("已授权")
@@ -701,6 +707,8 @@ class DuoHost : Service() {
         // 服务可能在人填码时被重建，端口放在进程里
         @Volatile private var pairHost = "127.0.0.1"
         @Volatile private var pairPort = 0
+        /** 系统广播过配对端口了。 */
+        val heard: Boolean get() = pairPort > 0
 
         /** 这一场没结束就不返回，给 [DuoDoor] 用。没有在用就马上返回。 */
         fun stay() { me?.session?.stay() }
@@ -719,6 +727,7 @@ class DuoHost : Service() {
         }
         fun raw(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
 
+        fun read(ctx: Context, code: String, host: String?, port: Int) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction("code").putExtra("read", code).putExtra("host", host).putExtra("port", port)) } }
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction(action)) } }
         /** 解除配对：停掉，忘掉另一台，顺手删掉登记过的虚拟设备。 */
         fun forget(ctx: Context) {

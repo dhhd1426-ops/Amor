@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
     // 有的系统（如 HyperOS）焦点回来那一下还读不到剪贴板：回到前台后稍等再看一次
     override fun onResume() {
         super.onResume()
+        BarPad.drop()   // 人回来了，系统那个码的弹窗也就没了
         Keep.ver++   // 从系统设置回来：「让她能按时找你」重新看一眼
         window.decorView.postDelayed({ if (hasWindowFocus()) ClipLink.check(this) }, 600)
     }
