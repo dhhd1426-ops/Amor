@@ -293,15 +293,15 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         private val gap get() = w * .0424f
         private fun x(i: Int) = w / 2 + (i - (pages.n - 1) / 2f) * gap
-        private val y get() = h - w * .303f
+        private val mid get() = h - w * .303f
         override fun onDraw(c: Canvas) {
             if (w == 0f || pages.n < 2) return
             val at = pages.scrollX / w
-            for (i in 0 until pages.n) { pen.alpha = (92 + 163 * (1 - abs(at - i)).coerceIn(0f, 1f)).toInt(); c.drawCircle(x(i), y, w * .009f, pen) }
+            for (i in 0 until pages.n) { pen.alpha = (92 + 163 * (1 - abs(at - i)).coerceIn(0f, 1f)).toInt(); c.drawCircle(x(i), mid, w * .009f, pen) }
         }
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (abs(e.y - y) > w * .035f || abs(e.x - w / 2) > gap * (pages.n / 2f + .5f)) return false
+            if (abs(e.y - mid) > w * .035f || abs(e.x - w / 2) > gap * (pages.n / 2f + .5f)) return false
             if (e.actionMasked == MotionEvent.ACTION_UP) pages.go(((e.x - x(0)) / gap).roundToInt())
             return true
         }

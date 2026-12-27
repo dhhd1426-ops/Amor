@@ -1,10 +1,10 @@
 name: Duo probe
 
-# 双机互联在模拟器里的重现：只在开发分支、只改探测脚本时跑，不出安装包。结果写在注解里
+# 双机互联在模拟器里的重现：只在开发分支、改探测脚本或双机互联代码时跑，不出安装包。结果写在注解里
 on:
   push:
     branches: [claude/project-thread-rh0u9s]
-    paths: ["android/duo-probe/**", ".github/workflows/duo-probe.yml"]
+    paths: ["android/duo-probe/**", "android/app/src/main/java/com/fuguang/lueying/Duo*.kt", ".github/workflows/duo-probe.yml"]
 
 permissions:
   contents: read
