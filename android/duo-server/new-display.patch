@@ -115,19 +115,18 @@ index 7933ea7..2e0e2a6 100644
          this.runningMediaCodec = runningMediaCodec;
      }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
-index 47ddb4a..1a3e08f 100644
+index 47ddb4a..c437e4c 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
-@@ -17,6 +17,8 @@ import com.genymobile.scrcpy.opengl.OpenGLRunner;
+@@ -17,6 +17,7 @@ import com.genymobile.scrcpy.opengl.OpenGLRunner;
  import com.genymobile.scrcpy.util.AffineMatrix;
  import com.genymobile.scrcpy.util.Ln;
  import com.genymobile.scrcpy.wrappers.ServiceManager;
-+import com.genymobile.scrcpy.wrappers.SystemBars;
 +import com.genymobile.scrcpy.wrappers.VirtualDevice;
  
  import android.graphics.Rect;
  import android.hardware.display.VirtualDisplay;
-@@ -67,6 +69,7 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -67,6 +68,7 @@ public class NewDisplayCapture extends SurfaceCapture {
      private VideoConstraints videoConstraints;
  
      private VirtualDisplay virtualDisplay;
@@ -135,7 +134,7 @@ index 47ddb4a..1a3e08f 100644
      private Size videoSize;
      private Size displaySize; // the logical size of the display (including rotation)
      private Size physicalSize; // the physical size of the display (without rotation)
-@@ -249,10 +252,16 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -249,10 +251,15 @@ public class NewDisplayCapture extends SurfaceCapture {
                              | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
                  }
              }
@@ -148,13 +147,12 @@ index 47ddb4a..1a3e08f 100644
 +            }
              setCurrentVirtualDisplay(vd); // used for client resize
              int virtualDisplayId = vd.getDisplay().getDisplayId();
-+            SystemBars.add(vd.getDisplay()); // Amor
 +            // Amor: must be printed before "New display"
 +            Ln.i("Display group: " + VirtualDevice.displayGroup(virtualDisplayId) + " (virtual device: " + (virtualDevice != null) + ")");
              Ln.i("New display: " + displaySize.getWidth() + "x" + displaySize.getHeight() + "/" + dpi + " (id=" + virtualDisplayId + ")");
  
              if (displayImePolicy != -1) {
-@@ -281,6 +290,30 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -281,6 +288,30 @@ public class NewDisplayCapture extends SurfaceCapture {
          }
      }
  
@@ -185,7 +183,7 @@ index 47ddb4a..1a3e08f 100644
      @Override
      public void start(Surface surface) throws IOException {
          if (displayTransform != null) {
-@@ -323,6 +356,10 @@ public class NewDisplayCapture extends SurfaceCapture {
+@@ -323,6 +354,10 @@ public class NewDisplayCapture extends SurfaceCapture {
              synchronized (this) {
                  virtualDisplay.release();
                  setCurrentVirtualDisplay(null);

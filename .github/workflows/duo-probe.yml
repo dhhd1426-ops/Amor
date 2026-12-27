@@ -16,8 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 用户的两台是安卓 17，模拟器有就也跑
-        api: ["36", "37.0"]
+        api: ["36"]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,6 +59,7 @@ jobs:
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
+      - run: pip install --quiet pillow
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

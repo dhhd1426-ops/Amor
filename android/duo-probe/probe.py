@@ -36,7 +36,7 @@ class Phone:
     def __init__(self, port, tok):
         self.port, self.tok = port, tok
         self.pong = self.frame = self.last = 0.0; self.rtt = []; self.n = 0; self.dead = ""; self.gap = 0.0; self.drop = 0.0
-        self.cmd = self.dial({"k": "open", "w": 1080, "h": 2400, "dpi": 480, "hevc": False, "bars": "143,60"})
+        self.cmd = self.dial({"k": "open", "w": 1080, "h": 2400, "dpi": 480, "hevc": False})
         r = json.loads(self.line(self.cmd)); say("open:", r)
         self.sid = r["sid"]
         self.ctl = self.dial({"k": "c", "sid": self.sid}); self.v = self.dial({"k": "v", "sid": self.sid}); self.a = self.dial({"k": "a", "sid": self.sid})
@@ -147,21 +147,6 @@ for p in ("com.android.settings", "com.google.android.deskclock", "com.android.c
 say("应用", apps)
 for c in apps[:4]: sh(f"am start --display {vd} -n {c}"); time.sleep(4)
 say("开完应用", top(vd), adj())
-say("系统栏窗口", sh("dumpsys window windows | grep -E 'Window #.*Amor(Status|Navigation)Bar'"))
-say("留白", sh(f"dumpsys window displays | grep -A400 'mDisplayId={vd}' | grep -E 'InsetsSource .*(statusBars|navigationBars)' | head -4"))
-f.shots = []
-
-
-def frame(name):
-    """这会儿的画面在码流里的位置，拿下来再抽。"""
-    time.sleep(1); f.shots.append(name + " " + str(f.n)); open(OUT + "/shots.txt", "w").write("\n".join(f.shots))
-
-
-for c in apps[:5]: sh(f"am start --display {vd} -n {c}"); time.sleep(4); frame(c.split("/")[0].split(".")[-1])
-f.tell("home"); time.sleep(2); frame("desk")
-f.tap(540, 1300, .05); time.sleep(3)
-
-
 def turn(i, x):
     """走一遍：最近任务，点第 x 处的卡片，看后面 12 秒。"""
     f.tell("recents"); time.sleep(3)
@@ -185,7 +170,10 @@ say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|
 
 
 # ---- 配对页长什么样：拿一个假主机在网关上答话 ----
-def shot(n): sh(f"screencap -p /sdcard/{n}.png"); adb("pull", f"/sdcard/{n}.png", f"{OUT}/{n}.png")
+def shot(n): sh(f"screencap -p /sdcard/{n}.png"); adb("pull", f"/sdcard/{n}.png", f"{OUT}/{n}.png"); pics.append(n)
+
+
+pics = []
 
 
 def hit(t, tries=6):
@@ -211,7 +199,7 @@ def fake():
 
 sh(f"am force-stop {P}; am force-stop com.google.android.apps.messaging"); adb("forward", "--remove-all")
 adb("root"); time.sleep(3); adb("wait-for-device"); sh(f"rm {D}/shared_prefs/duo.xml")
-sh("svc wifi enable; settings put system accelerometer_rotation 0"); sh(f"am start -n {P}/.MainActivity"); time.sleep(9)
+sh("input keyevent 224; wm dismiss-keyguard; svc wifi enable; settings put system accelerometer_rotation 0"); sh(f"am start -n {P}/.MainActivity"); time.sleep(9)
 shot("0-start"); sh("input swipe 20 1200 900 1200 250"); time.sleep(1.5); shot("1-side")
 if hit("我的") and hit("功能") and hit("双机互联"):
     time.sleep(1); shot("2-pick"); hit("当主机"); time.sleep(2); shot("3-code"); sh("input keyevent 4"); time.sleep(1.5)
@@ -227,3 +215,12 @@ if hit("我的") and hit("功能") and hit("双机互联"):
         if hit("我的") and hit("功能") and hit("双机互联"): time.sleep(10); shot(n)
         if role == "host" and hit("没有线", 2): time.sleep(1); shot("8b-nowire")
 say("界面日志", sh("logcat -d | grep -A12 'FATAL EXCEPTION' | tail -30")[-1500:])
+
+# 图放进日志里带出来：缩小，转成文字
+from PIL import Image
+import io
+for n in pics:
+    try:
+        i = Image.open(f"{OUT}/{n}.png").convert("RGB"); i.thumbnail((540, 1200)); b = io.BytesIO(); i.save(b, "JPEG", quality=62); t = base64.b64encode(b.getvalue()).decode()
+        for k in range(0, len(t), 4000): print(f"PIC {n} {t[k:k + 4000]}", flush=True)
+    except Exception as e: say("图没出来", n, e)

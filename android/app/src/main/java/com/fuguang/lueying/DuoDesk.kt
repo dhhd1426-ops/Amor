@@ -41,8 +41,6 @@ class DuoDesk : Activity() {
             numColumns = GridView.AUTO_FIT; columnWidth = dp(82); stretchMode = GridView.STRETCH_COLUMN_WIDTH; verticalSpacing = dp(18)
             clipToPadding = false; setPadding(dp(14), dp(8), dp(14), dp(40)); isVerticalScrollBarEnabled = false; setSelector(android.R.color.transparent)
             adapter = ad
-            // 底下是手势条的地方，最后一排别压在上面
-            setOnApplyWindowInsetsListener { v, i -> @Suppress("DEPRECATION") v.setPadding(dp(14), dp(8), dp(14), dp(40) + i.systemWindowInsetBottom); i }
             setOnItemClickListener { _, _, i, _ -> open(apps[i]) }
         }
         deck = FrameLayout(this).apply { setBackgroundColor(0xD9121422.toInt()); visibility = View.GONE; setOnClickListener { shut() } }

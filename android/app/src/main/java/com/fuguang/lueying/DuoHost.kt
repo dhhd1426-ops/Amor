@@ -208,7 +208,7 @@ class DuoHost : Service() {
             "open" -> {
                 val s = synchronized(gate) {
                     session ?: run {
-                        val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"), hi.optBoolean("hevc") && DuoCodec.hevc(true, hi.optInt("w"), hi.optInt("h")), hi.optString("bars").takeIf { it.matches(Regex("\\d{1,3},\\d{1,3}")) }.orEmpty())
+                        val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"), hi.optBoolean("hevc") && DuoCodec.hevc(true, hi.optInt("w"), hi.optInt("h")))
                         session = n
                         try { n.start(); n } catch (e: Exception) {
                             Duo.note("没开起来：" + why(e))
@@ -233,12 +233,11 @@ class DuoHost : Service() {
     }
 
     /** 一场：从第一次连上到有人点「断开」。结束时 scrcpy-server 跟着退，它自己会把主屏亮度还原。 */
-    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int, private val hevc: Boolean, private val bars: String) {
+    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int, private val hevc: Boolean) {
         val sid = java.lang.Long.toHexString(SecureRandom().nextLong())
         private val scid = SecureRandom().nextInt() and 0x7fffffff
         private var proc: DuoPipe? = null
         @Volatile private var gone = false   // 组件退了
-        @Volatile private var bare = false   // 虚拟屏上没有系统栏，应用会画到四个角
         private var ctl: DuoPipe? = null
         private val relays = HashMap<String, Relay>()
         // 现在连着的对面，没有就是它离开了
@@ -274,7 +273,7 @@ class DuoHost : Service() {
             val jar = "/data/local/tmp/amor-scrcpy-${"%08x".format(scid)}.jar"
             val cp = DuoSh.shell("cp '${src.path}' $jar && echo done")
             if (!cp.endsWith("done")) throw IOException("组件放不进去：" + cp.take(80))
-            val p = DuoSh.open("shell:exec env ${if (bars.isEmpty()) "" else "AMOR_BARS=$bars "}CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
+            val p = DuoSh.open("shell:exec env CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
                 "send_dummy_byte=false send_device_meta=false video_codec=${if (hevc) "h265" else "h264"} video_bit_rate=20000000 video_codec_options=frame-rate:int=120,operating-rate:int=120 max_fps=120 audio_codec=raw " +
                 "new_display=${w}x$h/$dpi vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
             proc = p
@@ -413,9 +412,7 @@ class DuoHost : Service() {
                         if (s.startsWith("ERROR")) lastErr = s.removePrefix("ERROR: ").take(120)
                         Regex("""Display group: (-?\d+)""").find(s)?.let { group = it.groupValues[1].toInt() }
                         Regex("""New display: .*\(id=(\d+)\)""").find(s)?.let { vd = it.groupValues[1].toInt(); gotVd.countDown() }
-                        // 三星不让放系统栏：叫对面把画面往里收
-                        if (s.contains("System bars refused")) { bare = true; cmd?.let { c -> thread(name = "duo-bare") { tell(c, "bare") } } }
-                        if (s.startsWith("ERROR") || s.contains("System bars") || s.startsWith("WARN") || s.contains("isplay") || s.startsWith("INFO: Retrying")) Duo.note("组件：" + s.take(160))
+                        if (s.startsWith("ERROR") || s.startsWith("WARN") || s.contains("isplay") || s.startsWith("INFO: Retrying")) Duo.note("组件：" + s.take(160))
                     }
                 }
             }
@@ -493,7 +490,6 @@ class DuoHost : Service() {
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
             thread(name = "duo-hz") { runCatching { quick(true); Thread.sleep(1500); beat() } }
             c.soTimeout = 40_000
-            if (bare) tell(c, "bare")
             if (!c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
             var spots = ""; var n = 0
             runCatching {

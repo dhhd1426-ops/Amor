@@ -147,20 +147,28 @@ class DuoView : Activity() {
         DuoStay.go(this)
     }
 
-    /** 主机的虚拟屏照这台的整屏尺寸开，竖着算。 */
+    /**
+     * 主机的虚拟屏照这台的整屏尺寸开，竖着算，上下各去掉圆角、前摄和小白条占的地方：虚拟屏没有系统栏，
+     * 应用会把字一直画到四个角，到这台的圆屏上就被切掉。空出来的两条由 [edge] 接着画面的颜色铺满。
+     */
     private fun measure() {
         val m = resources.displayMetrics
         val (w, h) = if (Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() } else m.widthPixels to m.heightPixels
-        Duo.put("size", "${min(w, h) and -8},${max(w, h) and -8},${m.densityDpi}")
-        if (Build.VERSION.SDK_INT < 30 || w > h) return
-        // 四个角：告诉主机上下各让多少，应用照平常那样自己避开。圆角比系统栏还深的，按离边 16dp 的字刚好不被切到算
-        val i = windowManager.currentWindowMetrics.windowInsets
-        val bar = i.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        fun deep(at: Int): Int {
-            val r = (if (Build.VERSION.SDK_INT >= 31) i.getRoundedCorner(at)?.radius else null)?.toFloat() ?: return 0
-            val d = r - dp(16f); return if (d <= 0) 0 else (r - kotlin.math.sqrt(r * r - d * d)).roundToInt()
+        // 横着打开时量不准，用上次的
+        if (w > h && Duo.get("bars").isNotEmpty()) return
+        var t = 0; var b = 0
+        if (Build.VERSION.SDK_INT >= 30 && w <= h) {
+            val i = windowManager.currentWindowMetrics.windowInsets
+            // 圆角比系统栏还深的，按离边 16dp 的字刚好不被切到算
+            fun deep(at: Int): Int {
+                val r = (if (Build.VERSION.SDK_INT >= 31) i.getRoundedCorner(at)?.radius else null)?.toFloat() ?: return 0
+                val d = r - dp(16f); return if (d <= 0) 0 else (r - kotlin.math.sqrt(r * r - d * d)).roundToInt()
+            }
+            i.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { t = max(it.top, deep(0)); b = max(it.bottom, deep(3)) }   // 0 左上、3 左下
+            t = min(t, h / 10); b = min(b, h / 10)
         }
-        Duo.put("bars", "${max(bar.top, deep(0)).coerceAtMost(400)},${max(bar.bottom, deep(3)).coerceAtMost(400)}")   // 0 左上、3 左下
+        Duo.put("bars", "$t,$b")
+        Duo.put("size", "${min(w, h) and -8},${(max(w, h) - t - b) and -8},${m.densityDpi}")
     }
 
     private var on = false
@@ -240,15 +248,16 @@ class DuoView : Activity() {
         (box.layoutParams as FrameLayout.LayoutParams).let { l -> if (l.width != bw.roundToInt() || l.height != bh.roundToInt()) { l.width = bw.roundToInt(); l.height = bh.roundToInt(); box.requestLayout() } }
         (head.layoutParams as FrameLayout.LayoutParams).let { if (it.topMargin != top + dp(4f)) { it.topMargin = top + dp(4f); head.requestLayout() } }
         (keys.layoutParams as FrameLayout.LayoutParams).let { if (it.bottomMargin != bottom + dp(8f)) { it.bottomMargin = bottom + dp(8f); keys.requestLayout() } }
+        // 竖着全屏时上下留的不一样高，空出来的按那个比例分
+        val sink = if (h > w) Duo.get("bars").split(',').mapNotNull { it.toFloatOrNull() }.let { if (it.size == 2 && it[0] + it[1] > 0) (h - bh) * (it[0] / (it[0] + it[1]) - .5f) else 0f } else 0f
         val y0 = top + dp(60f); val y1 = h - bottom - dp(80f)
         val s = min(1f, min((y1 - y0) / bh, (w - dp(28f)) / bw)).coerceAtLeast(.1f)
-        // 主机上放不了系统栏时，全屏也往里收，躲开四个角
-        val most = if (DuoStay.bare && h > w) min(1f, (h - top - bottom) / bh) else 1f
-        val z = (s + (most - s) * p) * (1 - pull)
+        val z = (s + (1 - s) * p) * (1 - pull)
         box.scaleX = z; box.scaleY = z
-        box.translationY = ((y0 + y1) / 2 - h / 2) * (1 - p) + (if (most < 1f) (top - bottom) / 2f * p else 0f) - pull * h * .25f
+        box.translationY = ((y0 + y1) / 2 - h / 2) * (1 - p) + sink * p - pull * h * .25f
         round = dp(26f) / z * max(1 - p, min(1f, pull * 8)); box.invalidateOutline()
-        crisp(p == 0f && pull == 0f && z < .98f)
+        val lit = p * (1 - min(1f, pull * 8))
+        if (lit > 0f) edge(w / 2 - bw * z / 2, h / 2 + box.translationY - bh * z / 2, bw * z, bh * z, lit) else crisp(pull == 0f && z < .98f)
         head.alpha = 1 - p; keys.alpha = 1 - p
         val v = if (p >= 1f) View.INVISIBLE else View.VISIBLE
         head.visibility = v; keys.visibility = v
@@ -257,12 +266,25 @@ class DuoView : Activity() {
     }
 
     private var clear = false
+    private var edged = false
     /** 只在嵌着、停稳时开：全屏是一个点对一个点，不用也不该再动。提得有上下限，不会出白边。安卓 13 以下没有这个。 */
     private fun crisp(v: Boolean) {
-        if (Build.VERSION.SDK_INT < 33 || clear == v) return
-        clear = v
+        if (Build.VERSION.SDK_INT < 33 || clear == v && !edged) return
+        clear = v; edged = false
         lens.setRenderEffect(if (v) runCatching { android.graphics.RenderEffect.createRuntimeShaderEffect(android.graphics.RuntimeShader(CRISP), "img") }.getOrNull() else null)
     }
+
+    /** 全屏时画面外空着的边：把画面最外一圈的颜色抹开接着铺，看着像应用自己画到了头。安卓 13 以下就是黑的。 */
+    private fun edge(l: Float, t: Float, w: Float, h: Float, a: Float) {
+        if (Build.VERSION.SDK_INT < 33) return
+        edged = true
+        lens.setRenderEffect(runCatching {
+            val s = (rim as? android.graphics.RuntimeShader) ?: android.graphics.RuntimeShader(EDGE).also { rim = it }
+            s.setFloatUniform("box", l, t, l + w, t + h); s.setFloatUniform("lit", a)
+            android.graphics.RenderEffect.createRuntimeShaderEffect(s, "img")
+        }.getOrNull())
+    }
+    private var rim: Any? = null
 
     /** 横着的应用（游戏）全屏时把手机也横过来。 */
     private fun turn() { requestedOrientation = if (full && DuoStay.vw > DuoStay.vh) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
@@ -650,6 +672,16 @@ uniform shader img;
 half4 main(float2 p) {
     half4 c = img.eval(p), a = img.eval(p + float2(0, -1)), b = img.eval(p + float2(0, 1)), l = img.eval(p + float2(-1, 0)), r = img.eval(p + float2(1, 0));
     return clamp(c * 1.8 - (a + b + l + r) * 0.2, min(c, min(min(a, b), min(l, r))), max(c, max(max(a, b), max(l, r))));
+}"""
+        private const val EDGE = """uniform shader img; uniform float4 box; uniform float lit;
+half4 main(float2 p) {
+    float2 lo = box.xy + 0.5, hi = box.zw - 0.5, q = clamp(p, lo, hi);
+    float2 off = abs(p - q); float d = off.x + off.y;
+    if (d < 1.0) return img.eval(p);
+    float2 way = off.y > off.x ? float2(1, 0) : float2(0, 1);
+    half4 s = half4(0);
+    for (int i = -4; i <= 4; i++) s += img.eval(clamp(q + way * (float(i) * d * 0.35), lo, hi));
+    return s / 9.0 * half(lit);
 }"""
         internal const val BACK = "M14.500 6L8.500 12L14.500 18"
         private const val HOME = "M4.500 11L12 4.500L19.500 11M6.500 9.500V19H17.500V9.500"
