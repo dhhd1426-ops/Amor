@@ -12,7 +12,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +34,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # EasyTier 的安卓库头一次要编十几分钟
+      - uses: actions/cache@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: android/app/build/duo-far
+          key: duo-far-x86_64-${{ hashFiles('android/duo-far/build.sh') }}
       - uses: gradle/actions/setup-gradle@v5
         if: steps.apk.outputs.cache-hit != 'true'
       - name: Fonts
