@@ -8,7 +8,8 @@ SDK="$1"; ABI="$2"; OUT="$3"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 case "$ABI" in arm64-v8a) T=aarch64-linux-android ;; x86_64) T=x86_64-linux-android ;; *) echo "不认识 $ABI"; exit 1 ;; esac
-NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$SDK"/ndk/* | sort -V | tail -n 1)}"
+# 只用 27、28：30 起不收不带系统版本的目标名，kcp-sys 过不去
+NDK="$(ls -d "$SDK"/ndk/2[78].* | sort -V | head -n 1)"
 export ANDROID_NDK_HOME="$NDK" ANDROID_NDK_ROOT="$NDK"
 
 git -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" https://github.com/EasyTier/EasyTier "$WORK/et"
@@ -21,6 +22,7 @@ unzip -q "$WORK/pc.zip" -d "$WORK/pc"
 export PROTOC="$WORK/pc/bin/protoc" PATH="$WORK/pc/bin:$PATH"
 command -v cargo-ndk > /dev/null || (cd / && cargo install cargo-ndk --version 4.1.2 --locked)
 # 安卓 15 起有的手机一页 16 KB，本机库要按 16 KB 对齐
+export BINDGEN_EXTRA_CLANG_ARGS="--target=${T}29"
 export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 cargo ndk -t "$ABI" -P 29 build --release --locked
 mkdir -p "$(dirname "$OUT")"
