@@ -13,8 +13,10 @@ def tap(*names):
         m = re.search(r'text="' + n + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
         if m: a = list(map(int, m.groups())); sh(f"input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}"); return n
     say("没找到", names, re.findall(r'text="([^"]+)"', x)[:14]); return None
+def tree():
+    sh("uiautomator dump --windows /sdcard/w.xml"); return sh("cat /sdcard/w.xml")
 def prefs(): return sh(f"run-as {P} cat shared_prefs/duo.xml")
-def flags(): return re.findall(r"mDisabled1=(\S+)", sh("dumpsys statusbar"))[:1]
+def flags(): return re.findall(r"mDisabled[12]=\S+", sh("dumpsys statusbar"))[:2]
 # 换成中文：自动点按认的是字，安卓 17 改过这几个字
 subprocess.run(["adb", "root"], capture_output=True); time.sleep(4); subprocess.run(["adb", "wait-for-device"])
 sh("setprop persist.sys.locale zh-CN; setprop sys.boot_completed 0; stop; sleep 2; start")
@@ -32,7 +34,15 @@ open("/tmp/duo.xml", "w").write('<?xml version="1.0" encoding="utf-8" standalone
 subprocess.run(["adb", "push", "/tmp/duo.xml", "/data/local/tmp/duo.xml"], capture_output=True)
 sh(f"run-as {P} mkdir -p shared_prefs; cat /data/local/tmp/duo.xml | run-as {P} sh -c 'cat > shared_prefs/duo.xml'")
 say("先放的", prefs())
-sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14); pic("1-open")
+sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14)
+def calm():
+    for _ in range(12):
+        x = tree()
+        if "去授权" in x: return
+        m = re.search(r'text="(?:Wait|等待)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        if m: a = list(map(int, m.groups())); sh(f"input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}")
+        time.sleep(5)
+calm(); pic("1-open")
 say("点", tap("去授权")); time.sleep(8); pic("2-settings"); say(prefs()[-500:])
 # 开关和确认框是人点的
 sh("settings put global adb_wifi_enabled 1"); time.sleep(3); pic("3-confirm"); say("点", tap("Allow", "ALLOW", "允许"))
@@ -43,13 +53,12 @@ for i in range(12):
 time.sleep(3); pic("5-after"); say("系统记着", flags())
 m = re.search(r'name="bar-log">([^<]*)', prefs()); say("App 记录：\n" + (m[1] if m else "没有"))
 sh("input keyevent 3"); time.sleep(3); pic("6-home")
-sh(f"am start -n {P}/.MainActivity"); time.sleep(5); pic("7-again")
+sh("input keyevent 223"); time.sleep(3); sh("input keyevent 224"); time.sleep(4); pic("6-lock"); say("锁屏后", flags()); sh("wm dismiss-keyguard"); time.sleep(2)
+sh(f"am start -n {P}/.MainActivity"); time.sleep(5); pic("7-again"); say("锁屏记录", re.findall(r"锁屏.*", prefs())[-3:])
 say("Duo 记录\n" + sh(f"run-as {P} cat files/duo-log.txt")[-900:])
 say(sh("logcat -d -b crash | head -30"))
 
 # 第二回：没开无障碍，人自己在小窗里填
-def tree():
-    sh("uiautomator dump --windows /sdcard/w.xml"); return sh("cat /sdcard/w.xml")
 def hit(pat):
     for _ in range(4):
         m = re.search(r'text="(' + pat + r')"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tree())
@@ -58,7 +67,7 @@ def hit(pat):
     say("没找到", pat); return None
 sh("cmd statusbar send-disable-flag none; settings put secure enabled_accessibility_services ''; settings put secure accessibility_enabled 0; settings put global adb_wifi_enabled 0")
 sh("pkill -f amor_shell"); sh(f"pm clear {P}; appops set {P} SYSTEM_ALERT_WINDOW allow; pm grant {P} android.permission.POST_NOTIFICATIONS"); time.sleep(3)
-sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(12)
+sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(12); calm()
 say("二 点", hit("去授权")); time.sleep(6); pic("b1-pill")
 sh("settings put global adb_wifi_enabled 1"); time.sleep(3); hit("允许|Allow"); time.sleep(2)
 say("二 点", hit("无线调试")); time.sleep(4); say("二 点", hit("[^\"]*配对码[^\"]*设备")); time.sleep(4)

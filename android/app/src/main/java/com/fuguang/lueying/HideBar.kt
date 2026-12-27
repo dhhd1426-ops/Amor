@@ -90,22 +90,25 @@ internal object HideBar {
         runCatching {
             app.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
                 NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
-                object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { if (on != wide) thread(name = "bar-wifi") { Thread.sleep(3000); run() } } },
+                object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { if (due()) thread(name = "bar-wifi") { Thread.sleep(3000); run() } } },
             )
         }
     }
 
     /** 打开 Amor、开机时：该藏没藏、该还没还的补上。 */
-    fun sync(ctx: Context) { if (!here) return; init(ctx); if (on != wide) thread(name = "bar-sync") { run() } }
+    fun sync(ctx: Context) { if (!here) return; init(ctx); if (due()) thread(name = "bar-sync") { run() } }
 
     fun set(v: Boolean) { on = v; note = ""; Duo.put("bar-off", if (v) "" else "1"); thread(name = "bar-set") { run() } }
 
     private fun boot() = runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT).toString() }.getOrDefault("")
 
+    /** 锁屏那个开关这次开机发过了没有。旧版升上来的只发过第一条，也要补。 */
+    private fun due() = on != wide || on && Duo.get("bar-lock") != boot()
+
     /** 把系统那边改成和开关一样。会卡住，在后台线程里调。 */
     @Synchronized fun run() {
         val want = on
-        if (want == wide) return
+        if (!due()) return
         if (!granted) {
             // 插线授权过的，Amor 重启后那个小进程要一会儿才找回来；没来就是没授权，不当成出错
             if (Duo.get("gate-port").isEmpty()) return
@@ -121,15 +124,43 @@ internal object HideBar {
             log("${if (want) "藏" else "还原"}：${said.ifEmpty { "没报错" }}，系统记着 ${got?.let { "0x%x".format(it) } ?: "没读到"}")
             val ok = if (got != null) (got and BITS == BITS) == want else said.isEmpty()
             if (!ok) throw java.io.IOException("系统没收这条命令" + said.lines().first().take(80).let { if (it.isEmpty()) "" else "：$it" })
+            lock(want)
             extra(want)
             wide = want; note = ""
             Duo.put("bar-boot", if (want) boot() else "")
         } catch (e: Exception) {
-            note = if (e is java.io.IOException && DuoHost.raw(e).any { it in '一'..'鿿' }) DuoHost.raw(e) else "没连上系统的无线调试，看看 Wi-Fi 和无线调试开着没有"
+            if (want != wide) note = if (e is java.io.IOException && DuoHost.raw(e).any { it in '一'..'鿿' }) DuoHost.raw(e) else "没连上系统的无线调试，看看 Wi-Fi 和无线调试开着没有"
             log("没成：" + DuoHost.raw(e))
         } finally { busy = false }
         // 途中又拨了开关
         if (on != want) run()
+    }
+
+    /**
+     * 澎湃的锁屏是小米自己画的（MiuiKeyguardStatusBarView），真机上第一条命令藏住了桌面、没藏住锁屏。
+     * 安卓原版的锁屏还认第二个开关，一起发；澎湃认不认要看真机。成不成都只记一次，不反复试。
+     */
+    private fun lock(want: Boolean) {
+        val said = DuoSh.shell("pkill -f '^amor_bar'; " + if (want) "trap '' HUP; CLASSPATH='${app.applicationInfo.sourceDir}' nohup setsid app_process /system/bin --nice-name=amor_bar ${DuoShell::class.java.name} bar </dev/null >/data/local/tmp/amor-bar.log 2>&1 & sleep 2; head -c 300 /data/local/tmp/amor-bar.log; dumpsys statusbar | grep mDisabled2" else "echo ok")
+        log("锁屏开关${if (want) "开" else "关"}：${said.replace('\n', ' ').take(200)}")
+        Duo.put("bar-lock", if (want) boot() else "")
+    }
+
+    private var sawAt = 0L
+    /** 锁屏上顶上那一条还剩什么，记进诊断。只记控件的名字，不记上面写的字。 */
+    fun peek(s: PhoneA11y) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!here || !wide || sawAt != 0L && now - sawAt < 600_000) return
+        if (!s.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked || !s.getSystemService(android.os.PowerManager::class.java).isInteractive) return
+        val h = s.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) s.resources.getDimensionPixelSize(it) else return }
+        val box = android.graphics.Rect(); val seen = LinkedHashSet<String>()
+        for (r in runCatching { s.windows.mapNotNull { it.root } }.getOrDefault(emptyList())) {
+            if (r.packageName != "com.android.systemui") continue
+            val all = ArrayList<AccessibilityNodeInfo>(); walk(r, all)
+            for (n in all) { n.getBoundsInScreen(box); if (n.isVisibleToUser && !box.isEmpty && box.bottom <= h * 3 / 2) seen += n.viewIdResourceName?.substringAfter('/') ?: n.className?.toString()?.substringAfterLast('.').orEmpty() }
+        }
+        if (seen.isEmpty()) return
+        sawAt = now; log("锁屏顶上还有：" + seen.joinToString("、").take(300))
     }
 
     /** DuoHost 配对成了：马上发命令。返回给通知上写的那句。 */

@@ -30,7 +30,11 @@ import javax.crypto.spec.SecretKeySpec;
 public final class DuoShell {
     static final String HELLO = "amor1";
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        if (args[0].equals("bar")) {
+            bar();
+            return;
+        }
         int port = Integer.parseInt(args[0]);
         byte[] key = System.getenv("AMOR_K").getBytes(StandardCharsets.UTF_8);
         long lost = System.currentTimeMillis();
@@ -54,6 +58,22 @@ public final class DuoShell {
                 System.exit(0);
             }
         }
+    }
+
+    /**
+     * 隐藏状态栏（HideBar）的第二个开关 DISABLE2_SYSTEM_ICONS：cmd statusbar 没有给它留名字，只能自己调系统服务。
+     * 系统把它记在这个进程名下，进程一退就还原，所以一直挂着。单独一个进程，不和上面那个混。
+     */
+    private static void bar() throws Exception {
+        android.os.IBinder mine = new android.os.Binder();
+        Object raw = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "statusbar");
+        Object bar = Class.forName("com.android.internal.statusbar.IStatusBarService$Stub").getMethod("asInterface", android.os.IBinder.class).invoke(null, raw);
+        Class.forName("com.android.internal.statusbar.IStatusBarService").getMethod("disable2ForUser", int.class, android.os.IBinder.class, String.class, int.class)
+                .invoke(bar, 1 << 1, mine, "com.android.shell", 0);
+        System.out.println("ok");
+        do {
+            Thread.sleep(3600_000L);
+        } while (installed());
     }
 
     /** 听吩咐。返回 true 是叫它退出。 */

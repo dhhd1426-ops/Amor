@@ -54,6 +54,7 @@ class PhoneA11y : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e != null) changedAt = android.os.SystemClock.uptimeMillis()
         if (e != null && HideBar.asking && e.packageName == "com.android.settings") HideBar.look(this)
+        if (e != null && HideBar.wide && e.packageName == "com.android.systemui") HideBar.peek(this)
     }
 
     override fun onInterrupt() {}
