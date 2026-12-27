@@ -111,69 +111,69 @@ def ready():
 ready()
 say("系统", sh("getprop ro.build.version.release"), sh("getprop ro.build.version.sdk"))
 say("安装", adb("install", "-r", "-g", sys.argv[1])[-60:])
-sh(f"am start -n {P}/.MainActivity"); time.sleep(20)
-sh(f"am force-stop {P}")
-xml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">host</string><boolean name=\"awake\" value=\"true\"/><boolean name=\"granted\" value=\"true\"/></map>"
-open("/tmp/duo.xml", "w").write(xml); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
 D = f"/data/data/{P}"
-say(sh(f"mkdir -p {D}/shared_prefs; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; O=$(stat -c %u:%g {D}); chown $O {D}/shared_prefs {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; ls -lZ {D}/shared_prefs/duo.xml"))
-adb("unroot"); time.sleep(4); adb("wait-for-device")   # 授权进程要以 shell 身份跑
-sh(f"am start -n {P}/.MainActivity"); time.sleep(8); sh("input keyevent 3"); time.sleep(2)
+PAGES = True   # 只看配对页；改成 False 连着走一遍最近任务
+pics = []
+if not PAGES:
+    sh(f"am start -n {P}/.MainActivity"); time.sleep(20)
+    sh(f"am force-stop {P}")
+    xml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">host</string><boolean name=\"awake\" value=\"true\"/><boolean name=\"granted\" value=\"true\"/></map>"
+    open("/tmp/duo.xml", "w").write(xml); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
+    say(sh(f"mkdir -p {D}/shared_prefs; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; O=$(stat -c %u:%g {D}); chown $O {D}/shared_prefs {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; ls -lZ {D}/shared_prefs/duo.xml"))
+    adb("unroot"); time.sleep(4); adb("wait-for-device")   # 授权进程要以 shell 身份跑
+    sh(f"am start -n {P}/.MainActivity"); time.sleep(8); sh("input keyevent 3"); time.sleep(2)
 
 
-def join():
-    t = sh(f"content call --uri content://{P}.duo --method join --arg eA")
-    m = re.search(r"\bd=([\w-]+)", t)
-    if not m: say("问不到", t[:300]); return {}
-    return json.loads(base64.urlsafe_b64decode(m[1] + "=" * (-len(m[1]) % 4)))
+    def join():
+        t = sh(f"content call --uri content://{P}.duo --method join --arg eA")
+        m = re.search(r"\bd=([\w-]+)", t)
+        if not m: say("问不到", t[:300]); return {}
+        return json.loads(base64.urlsafe_b64decode(m[1] + "=" * (-len(m[1]) % 4)))
 
 
-r = {}
-for _ in range(12):
-    r = join()
-    if r.get("boot") or "code" in r: break
-    time.sleep(6)
-if r.get("boot"): say("拉起授权进程", sh(r["boot"])); time.sleep(6); r = join()
-if "code" not in r: say("没拿到码", r); say(sh("logcat -d | grep -iE 'lueying|AndroidRuntime' | tail -30")); sys.exit(0)
-code = json.loads(r["code"]); port = code["port"]
-adb("forward", f"tcp:{port}", f"tcp:{port}")
-f = Phone(port, code["t"]); time.sleep(5)
-vd = re.findall(r"virtual:|mDisplayId=(\d+)", sh("dumpsys display | grep -E 'mDisplayId='")); vd = max(int(x) for x in vd if x)
-say("虚拟屏", vd, "连上后", adj())
-apps = []
-for p in ("com.android.settings", "com.google.android.deskclock", "com.android.chrome", "com.google.android.apps.messaging", "com.google.android.contacts", "com.google.android.apps.photos"):
-    c = sh(f"cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {p}").splitlines()[-1:]
-    if c and "/" in c[0]: apps.append(c[0])
-say("应用", apps)
-for c in apps[:4]: sh(f"am start --display {vd} -n {c}"); time.sleep(4)
-say("开完应用", top(vd), adj())
-def turn(i, x):
-    """走一遍：最近任务，点第 x 处的卡片，看后面 12 秒。"""
-    f.tell("recents"); time.sleep(3)
-    a = top(vd); b = adj(); f.gap = f.drop = 0.0; n = f.n
-    f.tap(x, 1110); seen = []
-    for _ in range(6): time.sleep(.4); seen.append(adj().split("adj ")[-1])
-    time.sleep(8)
-    say(f"第{i}遍 最近任务时[{a}] {b} -> 点后[{top(vd)}] {adj()} 期间最高{max(int(x.split()[0]) for x in seen if x.split() and x.split()[0].lstrip('-').isdigit())} 新帧{f.n - n} 画面最长停{f.drop:.1f}s 回话最长隔{f.gap:.1f}s 离上次回话{time.time() - f.pong:.1f}s {f.dead}")
+    r = {}
+    for _ in range(12):
+        r = join()
+        if r.get("boot") or "code" in r: break
+        time.sleep(6)
+    if r.get("boot"): say("拉起授权进程", sh(r["boot"])); time.sleep(6); r = join()
+    if "code" not in r: say("没拿到码", r); say(sh("logcat -d | grep -iE 'lueying|AndroidRuntime' | tail -30")); sys.exit(0)
+    code = json.loads(r["code"]); port = code["port"]
+    adb("forward", f"tcp:{port}", f"tcp:{port}")
+    f = Phone(port, code["t"]); time.sleep(5)
+    vd = re.findall(r"virtual:|mDisplayId=(\d+)", sh("dumpsys display | grep -E 'mDisplayId='")); vd = max(int(x) for x in vd if x)
+    say("虚拟屏", vd, "连上后", adj())
+    apps = []
+    for p in ("com.android.settings", "com.google.android.deskclock", "com.android.chrome", "com.google.android.apps.messaging", "com.google.android.contacts", "com.google.android.apps.photos"):
+        c = sh(f"cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {p}").splitlines()[-1:]
+        if c and "/" in c[0]: apps.append(c[0])
+    say("应用", apps)
+    for c in apps[:4]: sh(f"am start --display {vd} -n {c}"); time.sleep(4)
+    say("开完应用", top(vd), adj())
+    def turn(i, x):
+        """走一遍：最近任务，点第 x 处的卡片，看后面 12 秒。"""
+        f.tell("recents"); time.sleep(3)
+        a = top(vd); b = adj(); f.gap = f.drop = 0.0; n = f.n
+        f.tap(x, 1110); seen = []
+        for _ in range(6): time.sleep(.4); seen.append(adj().split("adj ")[-1])
+        time.sleep(8)
+        say(f"第{i}遍 最近任务时[{a}] {b} -> 点后[{top(vd)}] {adj()} 期间最高{max(int(x.split()[0]) for x in seen if x.split() and x.split()[0].lstrip('-').isdigit())} 新帧{f.n - n} 画面最长停{f.drop:.1f}s 回话最长隔{f.gap:.1f}s 离上次回话{time.time() - f.pong:.1f}s {f.dead}")
 
 
-for i in range(1, 4):
-    if f.dead: break
-    turn(i, 950 if i % 2 else 450)
-sh("input keyevent 223"); time.sleep(3); say("主屏关了", sh("dumpsys power | grep mWakefulness="))
-for i in range(4, 6):
-    if f.dead: break
-    turn(i, 950 if i % 2 else 450)
-say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-3500:])
-say("---- 退出 ----\n" + sh(f"dumpsys activity exit-info {P} | grep -E 'timestamp|reason|description' | head -20"))
-say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|scrcpy|am_kill|am_anr|am_proc_died|reez.*lueying' | tail -40")[-3500:])
+    for i in range(1, 4):
+        if f.dead: break
+        turn(i, 950 if i % 2 else 450)
+    sh("input keyevent 223"); time.sleep(3); say("主屏关了", sh("dumpsys power | grep mWakefulness="))
+    for i in range(4, 6):
+        if f.dead: break
+        turn(i, 950 if i % 2 else 450)
+    say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-3500:])
+    say("---- 退出 ----\n" + sh(f"dumpsys activity exit-info {P} | grep -E 'timestamp|reason|description' | head -20"))
+    say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|scrcpy|am_kill|am_anr|am_proc_died|reez.*lueying' | tail -40")[-3500:])
 
 
 # ---- 配对页长什么样：拿一个假主机在网关上答话 ----
 def shot(n): sh(f"screencap -p /sdcard/{n}.png"); adb("pull", f"/sdcard/{n}.png", f"{OUT}/{n}.png"); pics.append(n)
-
-
-pics = []
 
 
 def hit(t, tries=6):
@@ -198,9 +198,10 @@ def fake():
 
 
 sh(f"am force-stop {P}; am force-stop com.google.android.apps.messaging"); adb("forward", "--remove-all")
-adb("root"); time.sleep(3); adb("wait-for-device"); sh(f"rm {D}/shared_prefs/duo.xml")
-sh("input keyevent 224; wm dismiss-keyguard; svc wifi enable; settings put system accelerometer_rotation 0"); sh(f"am start -n {P}/.MainActivity"); time.sleep(9)
-shot("0-start"); sh("input swipe 20 1200 900 1200 250"); time.sleep(1.5); shot("1-side")
+sh("wm size 1080x2340; wm density 432")
+adb("root"); time.sleep(3); adb("wait-for-device"); sh(f"rm -f {D}/shared_prefs/duo.xml")
+sh("input keyevent 224; wm dismiss-keyguard; svc wifi enable; settings put system accelerometer_rotation 0"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14)
+shot("0-start"); hit("对话和助理"); shot("1-side")
 if hit("我的") and hit("功能") and hit("双机互联"):
     time.sleep(1); shot("2-pick"); hit("当主机"); time.sleep(2); shot("3-code"); sh("input keyevent 4"); time.sleep(1.5)
     hit("当遥控"); time.sleep(2); shot("4-find")
@@ -211,7 +212,7 @@ if hit("我的") and hit("功能") and hit("双机互联"):
     for n, role, extra in (("8-host-wire", "host", '<boolean name="awake" value="true"/>'), ("9-screen-wire", "screen", '<boolean name="need" value="true"/><string name="code">{}</string>')):
         open("/tmp/duo.xml", "w").write(f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">{role}</string><string name=\"peer\">Xiaomi 17 Ultra</string>{extra}</map>"); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
         sh(f"am force-stop {P}; pkill -f DuoShell; pkill amor_shell; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; chown $(stat -c %u:%g {D}) {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; am start -n {P}/.MainActivity"); time.sleep(7)
-        sh("input swipe 20 1200 900 1200 250"); time.sleep(1.5)
+        hit("对话和助理")
         if hit("我的") and hit("功能") and hit("双机互联"): time.sleep(10); shot(n)
         if role == "host" and hit("没有线", 2): time.sleep(1); shot("8b-nowire")
 say("界面日志", sh("logcat -d | grep -A12 'FATAL EXCEPTION' | tail -30")[-1500:])
