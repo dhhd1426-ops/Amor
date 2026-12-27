@@ -172,7 +172,7 @@ say("相册里的视频", sh("content query --uri content://media/external/video
 say("摆法", sh(f"run-as {P} cat shared_prefs/duo.xml | grep -o 'name=\"desk\">.*' | head -c 700"))
 say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-2500:]); say("崩溃", crash()); say("帧", m.n)
 # 最后停在满屏是字的一页，等会儿给小米那头看上下空边
-v = re.findall(r"id=(\d+)\)", sh(f"run-as {P} cat files/duo-log.txt")); root(True); say("打开设置", sh(f"am start --display {v[-1]} -a android.settings.SETTINGS")[-80:]); time.sleep(4)
+v = re.findall(r"id=(\d+)\)", sh(f"run-as {P} cat files/duo-log.txt")); say("打开设置", sh(f"am start --display {v[-1]} -a android.settings.SETTINGS")[-80:]); time.sleep(4)
 m.drag([(W * .5, H * .7), (W * .5, H * .7 - 333)]); time.sleep(3); m.look("b4-words")
 m.tell("end"); time.sleep(2)
 
