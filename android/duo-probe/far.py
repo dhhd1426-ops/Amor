@@ -1,7 +1,7 @@
 """出门也能连：编译机当用户买的服务器（真的 sshd 和 systemd），模拟器先当小米再当三星，脚本当另一台。
 假三星关在单独的网络空间里，只有「在旁边」时开一条直通的路，关掉就等于出门。
 用法：far.py <安装包>。要能 sudo。结果写到 /tmp/tr/report.txt。"""
-import os, sys
+import atexit, os, sys
 CORE = "/tmp/far/easytier-core"; NS = "172.30.0."; PORT = 47510; ROOTPW = "Amor-probe-77"
 kit = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "desk.py")).read().split("\nroot(True)\n")[0]
 if sys.argv[1] == "sam": kit = kit.replace("from PIL import Image\n", "").replace('rep = open(OUT + "/report.txt", "w")', "rep = None")   # 假三星用 root 跑，没装 PIL，也别清掉报告
@@ -119,7 +119,8 @@ say("服务器", host("systemctl is-active ssh; ss -Hltn 'sport = :22 or sport =
 host(f"ip netns add sam; ip link add vs type veth peer name eth0 netns sam; ip addr add {NS}1/24 dev vs; ip link set vs up; ip -n sam addr add {NS}2/24 dev eth0; ip -n sam link set eth0 up; ip -n sam link set lo up; ip -n sam route add default via {NS}1; iptables -I INPUT -i vs -j ACCEPT")
 subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=x 2>/dev/null; cat /tmp/k.pem /tmp/c.pem > /tmp/f.pem; openssl x509 -in /tmp/c.pem -outform der -out /tmp/c.der; ffmpeg -v error -y -f lavfi -i testsrc2=s=1080x2256:r=30 -t 4 -c:v libx264 -preset veryfast -profile:v baseline -g 120 -b:v 3M -bsf:v h264_metadata=aud=insert -f h264 /tmp/far/v.h264", shell=True)
 fp = hashlib.sha256(open("/tmp/c.der", "rb").read()).hexdigest()
-subprocess.Popen(["sudo", "ip", "netns", "exec", "sam", "python3", os.path.abspath(__file__), "sam"]); near = Near()
+subprocess.Popen(["sudo", "ip", "netns", "exec", "sam", "python3", os.path.abspath(__file__), "sam"], stdin=subprocess.DEVNULL, stdout=open("/tmp/tr/sam-out.txt", "w"), stderr=subprocess.STDOUT)   # 不能连着这边的输出，不然脚本完了模拟器那步也不结束
+atexit.register(host, "pkill -f far/sam.toml; pkill -f far/mi.toml; pkill -f '[f]ar.py sam'"); near = Near()
 
 root(True)
 for _ in range(60):
