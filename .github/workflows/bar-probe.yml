@@ -1,0 +1,30 @@
+name: Status bar probe
+
+# 全局隐藏状态栏的系统命令在模拟器里试（桌面、应用、锁屏），不出安装包
+on:
+  push:
+    branches: [claude/project-thread-9jdrwh]
+    paths: ["android/bar-probe/**", ".github/workflows/bar-probe.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  bar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          cp android/bar-probe/probe.py /tmp/probe.py; pip install -q pillow
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: timeout 900 python3 /tmp/probe.py
