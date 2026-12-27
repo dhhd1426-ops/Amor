@@ -31,6 +31,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /**
  * 更新 Amor 自己（原型 GRNey65kFGZfjYZtYD15ry）：从 GitHub 发布里找新版，下载、核对，双机互联配着对时先传给主机装好，最后装这台。
@@ -219,7 +220,7 @@ internal object AmorUp {
                     c.inputStream.use { i ->
                         FileOutputStream(f, k == 206).use { o ->
                             val b = ByteArray(64 * 1024)
-                            while (true) { val n = i.read(b); if (n < 0) break; live(my); o.write(b, 0, n); at += n; pm = (at.toFloat() / r.size).coerceAtMost(1f) }
+                            while (true) { val n = i.read(b); if (n < 0) break; live(my); o.write(b, 0, n); at += n; (at.toFloat() / r.size).coerceAtMost(1f).let { if (abs(it - pm) >= .004f || it == 1f) pm = it } }
                         }
                     }
                     if (at > r.size) { f.delete(); throw Fail("m", "安装包大小不对，没有装") }
@@ -268,7 +269,7 @@ internal object AmorUp {
                         step = "send"; at = a.getLong("at")
                         RandomAccessFile(f, "r").use { i ->
                             i.seek(at); val b = ByteArray(32 * 1024); val o = s.outputStream
-                            while (at < r.size) { val n = i.read(b); if (n < 0) throw Fail("m", "安装包读不全"); o.write(b, 0, n); at += n; ps = at.toFloat() / r.size; live(my) }
+                            while (at < r.size) { val n = i.read(b); if (n < 0) throw Fail("m", "安装包读不全"); o.write(b, 0, n); at += n; (at.toFloat() / r.size).let { if (abs(it - ps) >= .004f || it == 1f) ps = it }; live(my) }
                             o.flush()
                         }
                         s.soTimeout = 90_000   // 那头要先核对一遍

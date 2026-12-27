@@ -17,6 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         api: ["36"]
+        part: ["1", "2", "3"]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -29,7 +30,7 @@ jobs:
         id: apk
         with:
           path: /tmp/apk
-          key: up-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/app/build.gradle.kts', '.github/workflows/up-probe.yml') }}
+          key: up-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/app/build.gradle.kts') }}
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -89,11 +90,11 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           disable-animations: false
-          script: timeout 1400 python3 /tmp/up-probe/up.py /tmp/apk
+          script: timeout 1400 python3 /tmp/up-probe/up.py /tmp/apk ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: up-${{ matrix.api }}
+          name: up-${{ matrix.part }}
           path: /tmp/tr
           retention-days: 3
       - name: Report
@@ -104,5 +105,5 @@ jobs:
           import os
           t = open("/tmp/tr/report.txt").read() if os.path.exists("/tmp/tr/report.txt") else "模拟器没跑起来"
           for i in range(0, min(len(t), 12000), 1300):
-              print("::notice title=up %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+              print("::notice title=up ${{ matrix.part }} %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
           P

@@ -3,7 +3,7 @@
 import base64, hashlib, http.server, io, json, os, re, socket, ssl, subprocess, sys, threading, time
 from PIL import Image
 
-P = "com.fuguang.lueying"; D = f"/data/data/{P}"; OUT = "/tmp/tr"; A = sys.argv[1] + "/"
+P = "com.fuguang.lueying"; D = f"/data/data/{P}"; OUT = "/tmp/tr"; A = sys.argv[1] + "/"; PART = sys.argv[2]   # 小米那半边分三段，各开一台模拟器同时跑
 os.makedirs(OUT, exist_ok=True); rep = open(OUT + "/report.txt", "w"); bad = []
 
 
@@ -137,6 +137,7 @@ class Hub(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/releases"):
             mk = lambda v, h: {"tag_name": f"app-build-{v}", "body": "沿用 check 分支通过编译的 APK。\n- 第一条\n- 第二条\n构建记录：x", "assets": [{"name": f"amor-{v}.apk", "size": len(d), "digest": "sha256:" + h, "browser_download_url": "http://10.0.2.2:8099/a.apk"}]}
             b = json.dumps([mk(607, "1" * 64), mk(902, HASH[0]), mk(901, "2" * 64)]).encode(); self.send_response(200); self.send_header("Content-Length", len(b)); self.end_headers(); self.wfile.write(b); return
+        if self.path == "/speed": self.send_response(200); self.send_header("Content-Length", 40 << 20); self.end_headers(); self.wfile.write(d[:40 << 20]); return
         at = int((re.search(r"bytes=(\d+)-", self.headers.get("Range") or "") or [0, 0])[1]); gets.append(at)
         self.send_response(206 if at else 200); self.send_header("Content-Length", len(d) - at)
         if at: self.send_header("Content-Range", f"bytes {at}-{len(d) - 1}/{len(d)}")
@@ -186,19 +187,28 @@ def mi(gate=True):
     sh(f"run-as {P} rm -rf files/up shared_prefs/up.xml"); sh(f"am start -n {P}/.MainActivity"); time.sleep(12)
 
 
-mi(); shot("m1-idle"); say(texts()[:16])
-err[0] = "空间不够"; hit("两台都更新"); ok("三星没装上会停下", until(lambda: any("没装上" in t for t in texts()), 60) and ver() == 901, texts()[:12]); shot("m2-bad"); ok("下到一半断开接着下", len(gets) >= 2 and gets[-1] > 0, gets)
-err[0] = ""; hit("再试一次"); time.sleep(3); shot("m3-send")
-ok("传到一半断开后接上，小米也换成新版", until(lambda: ver() == 902, 90)); ok("自己回到前面", until(lambda: P in top(), 25), top()); time.sleep(6); shot("m4-back"); t = texts(); ok("停在更新页说好了", any("两台都好了" in x for x in t), t[:12]); say("记录", uplog()); say("崩溃", crash())
 
-HASH[0] = "3" * 64; mi(); hit("先更新这台" if S["ver"] == 0 else "两台都更新"); ok("下载的包校验不对就不装", until(lambda: any("对不上" in t for t in texts()), 60) and ver() == 901, texts()[:8]); shot("m5-sha"); HASH[0] = sha("902.apk")
+def speed(n): say("网速", n, sh("curl -s -o /dev/null -w '%{speed_download}' http://10.0.2.2:8099/speed", 200))
 
-# 没有授权进程、系统也要人点：走系统的确认框，装完靠通知
-sh("pkill -f amor_shell"); say("系统改成要人点", sh("pm set-silent-updates-policy --throttle-time 3600"), "授权进程", sh("pidof amor_shell")); S["ver"] = 902
-mi(False); S["ver"] = 902; sh(f"am force-stop {P}; am start -n {P}/.MainActivity"); time.sleep(10); hit("更新这台")
-def dlg(): return P not in top() or any(x in texts() for x in ("Update", "Cancel"))
-sil = until(lambda: ver() == 902 or dlg(), 60); shot("m6-ask"); say("最前面", top(), texts()[:10])
-if ver() == 901:
-    hit("Cancel"); time.sleep(3); shot("m7-no"); ok("取消了会说还没更新", any("还没更新" in t for t in texts()), texts()[:8]); hit("更新这台"); time.sleep(6); hit("Update")
-ok("点了更新就装上", until(lambda: ver() == 902, 60)); time.sleep(9); shot("m8-after"); n = sh("dumpsys notification --noredact | grep -A25 'pkg=" + P + "' | grep -iE 'android.title|android.text' | head -4"); ok("回来了或者有通知", P in top() or "更新好了" in n, (top(), n))
-say("记录", uplog()); say("崩溃", crash()); say("没过的", bad or "没有")
+
+if PART == "1":
+    speed("页面没开"); mi(); shot("m1-idle"); say(texts()[:16])
+    err[0] = "空间不够"; hit("两台都更新"); time.sleep(6); speed("更新页开着时"); say(sh("top -b -n 1 -m 6 | tail -7")); ok("三星没装上会停下", until(lambda: any("没装上" in t for t in texts()), 240) and ver() == 901, texts()[:12]); shot("m2-bad"); ok("下到一半断开接着下", len(gets) >= 2 and gets[-1] > 0, gets)
+    err[0] = ""; hit("再试一次"); time.sleep(3); shot("m3-send")
+    ok("传到一半断开后接上，小米也换成新版", until(lambda: ver() == 902, 300)); ok("自己回到前面", until(lambda: P in top(), 25), top()); time.sleep(6); shot("m4-back"); t = texts(); ok("停在更新页说好了", any("两台都好了" in x for x in t), t[:12]); say("记录", uplog()); say("崩溃", crash())
+
+if PART == "2":
+    HASH[0] = "3" * 64; mi(); hit("先更新这台" if S["ver"] == 0 else "两台都更新"); ok("下载的包校验不对就不装", until(lambda: any("对不上" in t for t in texts()), 240) and ver() == 901, texts()[:8]); shot("m5-sha"); HASH[0] = sha("902.apk")
+
+if PART == "3":
+    # 没有授权进程、系统也要人点：走系统的确认框，装完靠通知
+    sh("pkill -f amor_shell"); say("系统改成要人点", sh("pm set-silent-updates-policy --throttle-time 3600"), "授权进程", sh("pidof amor_shell")); S["ver"] = 902
+    mi(False); S["ver"] = 902; sh(f"am force-stop {P}; am start -n {P}/.MainActivity"); time.sleep(10); hit("更新这台")
+    def dlg(): return "Update" in texts()
+    sil = until(lambda: ver() == 902 or dlg(), 240); shot("m6-ask"); say("最前面", top(), texts()[:10])
+    if ver() == 901:
+        hit("Cancel"); time.sleep(3); shot("m7-no"); ok("取消了会说还没更新", any("还没更新" in t for t in texts()), texts()[:8]); hit("更新这台"); until(dlg, 60); hit("Update")
+    ok("点了更新就装上", until(lambda: ver() == 902, 60)); time.sleep(9); shot("m8-after"); n = sh("dumpsys notification --noredact | grep -A25 'pkg=" + P + "' | grep -iE 'android.title|android.text' | head -4"); ok("回来了或者有通知", P in top() or "更新好了" in n, (top(), n))
+    say("记录", uplog()); say("崩溃", crash())
+
+say("没过的", bad or "没有")
