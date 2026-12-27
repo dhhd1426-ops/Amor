@@ -123,7 +123,7 @@ film = open("/tmp/t.mp4", "rb").read(); say("测试视频", len(film))
 
 # ---- 模拟器当三星 ----
 sh(f"am start -n {P}/.MainActivity"); time.sleep(20); sh(f"am force-stop {P}")
-prefs('<string name="role">host</string><boolean name="awake" value="true"/><boolean name="granted" value="true"/>')
+prefs('<string name="role">host</string><boolean name="awake" value="true"/><boolean name="granted" value="true"/><string name="desk-wx">' + json.dumps({"t": 3, "f": 1, "c": 2, "at": int(time.time() * 1000)}).replace('"', "&quot;") + '</string>')
 root(False); sh(f"am start -n {P}/.MainActivity"); time.sleep(8); sh("input keyevent 3"); time.sleep(2)
 
 
@@ -147,12 +147,19 @@ left = [(W * .85, H * .5), (W * .2, H * .5)]
 m.drag(left); time.sleep(1.5); m.look("a2-page2")
 m.tap(X(0), Y(0)); time.sleep(1.5); m.look("a3-folder")
 m.tap(W * .5, H * .93); time.sleep(1.2); m.look("a4-shut")
-m.drag([(X(1), Y(0)), (X(1), Y(0) + 40), (X(3), Y(4))], hold=.8, wait=.4); time.sleep(1.5); m.look("a5-moved")
-m.drag([(X(2), Y(0)), (X(2), Y(0) + 40), (X(3), Y(4))], hold=.8, wait=.4); time.sleep(1.5); m.look("a6-merged")
-m.at(0, X(3), Y(0)); time.sleep(.8)
-for k in range(12): m.at(2, X(3) + (W - 20 - X(3)) * k / 11, Y(0) + ST * 3 * k / 11); time.sleep(.02)
-time.sleep(.9); m.look("a7-edge"); m.at(2, X(2), Y(4)); time.sleep(.3); m.at(1, X(2), Y(4)); time.sleep(1.5); m.look("a8-page3")
-m.tap(W * .78, W * .34); time.sleep(2.5); m.look("a9-mem")
+m.drag([(W * .2, H * .5), (W * .85, H * .5)]); time.sleep(1.5)
+R = ROWS - 2
+m.drag([(X(1), Y(R)), (X(1), Y(R) - 40), (X(3), Y(R - 2))], hold=.8, wait=.4); time.sleep(1.5); m.look("a5-moved")
+m.at(0, X(2), Y(R)); time.sleep(.8)
+for k in range(12): m.at(2, X(2) + (X(3) - X(2)) * k / 11, Y(R) - ST * 2 * k / 11); time.sleep(.02)
+time.sleep(.5); m.look("a6-ripe"); m.at(1, X(3), Y(R - 2)); time.sleep(1.5); m.look("a6-merged")
+m.at(0, X(0), Y(R)); time.sleep(.8)
+for k in range(12): m.at(2, X(0) + (W - 20 - X(0)) * k / 11, Y(R) - ST * 3 * k / 11); time.sleep(.02)
+time.sleep(1.6); m.look("a7-edge"); m.at(2, X(3), Y(1)); time.sleep(.3); m.at(1, X(3), Y(1)); time.sleep(1.5); m.look("a8-dropped")
+m.drag(left); time.sleep(1.5); m.tap(W * .78, W * .34); time.sleep(2.5); m.look("a9-mem")
+m.tap(W * .5, H - W * .303); time.sleep(1); m.tap(X(0), Y(0)); time.sleep(1.2)
+FX = lambda c: W * .14 + W * .15 + W * .21 * c; FY = lambda r: H / 2 - W * .36 + W * .15 + W * .21 * r
+m.drag([(FX(1), FY(1)), (FX(1), FY(1) + 40), (X(2), Y(5))], hold=.8, wait=.5); time.sleep(1.5); m.look("b0-out")
 m.at(0, X(1), Y(ROWS - 1)); time.sleep(.9); m.at(1, X(1), Y(ROWS - 1)); time.sleep(.8); m.look("b1-wall")
 m.tap(W * .5, H - W * .36 - W * .065); time.sleep(5); m.look("b2-picker"); m.tell("home"); time.sleep(3); m.look("b3-back")
 m.film(film, len(film) // 3, "a" * 32)
@@ -204,11 +211,11 @@ def fake():
 
 
 threading.Thread(target=fake, daemon=True).start()
-sh("wm size 1080x2348; wm density 440; cmd overlay enable com.android.internal.systemui.navbar.gestural; settings put system accelerometer_rotation 0; settings put secure immersive_mode_confirmations confirmed; svc wifi enable; input keyevent 224; wm dismiss-keyguard")
+sh("cmd overlay enable com.android.internal.systemui.navbar.gestural; settings put system accelerometer_rotation 0; settings put secure immersive_mode_confirmations confirmed; svc wifi enable; input keyevent 224; wm dismiss-keyguard")
 c = json.dumps({"amor": 1, "ip": "10.0.2.2", "port": 47555, "fp": fp, "t": "x", "n": "Galaxy Z Fold8"}).replace('"', "&quot;")
 prefs(f'<string name="role">screen</string><string name="peer">Galaxy Z Fold8</string><boolean name="hold" value="true"/><string name="code">{c}</string><string name="asked-images">1</string>')
 sh(f"am start -n {P}/.MainActivity"); time.sleep(14); sh(f"am start -n {P}/.DuoView"); time.sleep(9); shot("c1-embed")
-A, B = 1080, 2348; dp = 440 / 160
+A, B = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]); dp = int(re.findall(r"(\d+)", sh("wm density"))[-1]) / 160; say("屏", A, B, dp)
 
 
 def hit(t):
@@ -228,6 +235,9 @@ def press(x, y): emu(x, y, 1); time.sleep(.08); emu(x, y, 0)
 def top(): return (re.search(r"topResumedActivity=.*? u0 (\S+)", sh("dumpsys activity activities")) or ["", "?"])[1]
 
 
+hit("传图和视频"); time.sleep(6); shot("d1-picker")
+if not hit("Video taken"): sh(f"input tap {A // 6} {int(B * .62)}")
+time.sleep(2); shot("d2-send"); time.sleep(4); shot("d3-half"); time.sleep(12); shot("d4-done")
 hit("全屏"); time.sleep(3); shot("c2-full")
 LX, LY, EY = A - 32 * dp, B / 2 - 27 * dp, B / 2 + 27 * dp
 press(LX, LY); time.sleep(1.5); shot("c3-ask"); hit("取消"); time.sleep(1)
@@ -237,7 +247,5 @@ for i in range(3):
     slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.3); shot(f"c5-swipe{i}") if i == 0 else None; time.sleep(1.2)
 say("锁着上滑三次", top(), "三星收到", heard); slide(3, B // 2, A // 2, B // 2); time.sleep(1); say("锁着侧滑", top())
 press(LX, LY); time.sleep(2); shot("c6-unlocked"); say("解锁", top(), sh("dumpsys accessibility | grep -i 'touchExplorationEnabled' | head -2"))
-hit("传图和视频") or press(A - 32 * dp, EY); time.sleep(2); hit("传图和视频"); time.sleep(5); shot("d1-picker")
-sh(f"input tap {A // 6} {int(B * .62)}"); time.sleep(1.5); shot("d2-send"); time.sleep(4); shot("d3-half"); time.sleep(14); shot("d4-done")
 slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.4); slide(A // 2, B - 4, A // 2, B // 2); time.sleep(2); say("没锁时上滑", top())
 say("---- 记录 ----\n" + sh(f"cat {D}/files/duo-log.txt")[-2500:]); say("崩溃", crash())
