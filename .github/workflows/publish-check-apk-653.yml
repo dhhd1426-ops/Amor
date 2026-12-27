@@ -1,0 +1,37 @@
+name: Publish check APK 653
+
+on:
+  push:
+    branches: [release/check-apk-653]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17971091427/zip" > artifact.zip
+          echo "c41653fe52fa2812a5af212e970f86e670a7a87e0b1cb18d441a1c971bd327fa  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-653.apk > amor-653.apk
+          test -s amor-653.apk
+          unzip -tq amor-653.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-653.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-653.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          gh release create app-build-653 amor-653.apk \
+            --target 18cb35910309f68047d85c5014226be22a9835d5 --prerelease \
+            --title "Amor 第 653 版" \
+            --notes "沿用 check 分支通过编译的 APK。双机互联：全屏能锁手势；三星桌面换成分页布局，能换壁纸、拖着摆；能传视频；右上角显示三星的信号和电量。小米自动隐藏状态栏。底部和左边导航切换更顺。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52095317409"
