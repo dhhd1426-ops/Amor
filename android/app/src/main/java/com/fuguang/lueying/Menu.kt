@@ -50,12 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.innerShadow
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -311,7 +306,7 @@ internal fun ConvLine(
 
 /**
  * 底部一排（原型 YTMqZa8Qmre2mT8EdoxNzm）：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话。
- * 齿轮固定暗、新对话固定白，质感和高度一样；中间的搜索是压进去的凹槽。
+ * 齿轮固定暗、新对话固定白，质感和高度一样；中间的搜索是浅浅的凹槽。
  */
 @Composable
 private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
@@ -374,21 +369,11 @@ internal fun SideNew(onNew: () -> Unit) {
 /** 凹槽里的字和放大镜。 */
 internal val GrooveInk: Color get() = Page.ink.copy(alpha = .64f)
 
-/** 搜索框的凹槽（原型 17fghEpqmWBymYKcwAamgf 的「深凹」）：比底色深一层，上沿一道内阴影，下沿一线高光，像压进去的。侧栏底下和「全部对话」的底条共用。 */
+/** 搜索框的凹槽（原型 17fghEpqmWBymYKcwAamgf 的「浅凹＋」）：比底色深一档的平涂，上沿一丝很淡的内阴影。侧栏底下和「全部对话」的底条共用。 */
 internal fun Modifier.groove(shape: Shape): Modifier {
-    val light = Skin.light
-    val fill = if (Skin.frost) Color.Black.copy(alpha = .4f) else if (light) Skin.ink.copy(alpha = .12f) else Color(0xFF050505)
-    val dark = if (light) Skin.ink else Color.Black
-    val shine = Color.White.copy(alpha = if (light) .9f else .2f)
-    return background(fill, shape)
-        .drawWithCache {
-            // 下沿那一线：整块减去往上挪 1dp 的自己
-            val all = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
-            val up = Path().apply { addPath(all, Offset(0f, -1.dp.toPx())) }
-            val rim = Path().apply { op(all, up, PathOperation.Difference) }
-            onDrawBehind { drawPath(rim, shine) }
-        }
-        .innerShadow(shape, Shadow(radius = 5.dp, color = dark.copy(alpha = if (light) .34f else .75f), offset = DpOffset(0.dp, 2.dp)))
+    val fill = if (Skin.frost) Color.Black.copy(alpha = .33f) else if (Skin.light) Skin.ink.copy(alpha = .105f) else Color.White.copy(alpha = .1f)
+    val edge = if (Skin.light) Skin.ink.copy(alpha = .16f) else Color.Black.copy(alpha = .4f)
+    return background(fill, shape).innerShadow(shape, Shadow(radius = 2.5.dp, color = edge, offset = DpOffset(0.dp, 1.dp)))
 }
 
 /** 底栏的一颗：按下 100ms 缩到 .88、投影收紧；松手弹过头（1.10 → .96 → 1.02）再落定，共 550ms。[face] 画它的底，[lift] 是平时浮起的高度。 */
