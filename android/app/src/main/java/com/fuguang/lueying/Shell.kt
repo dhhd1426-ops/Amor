@@ -127,6 +127,8 @@ object Shell {
     fun title(t: String) = when (t) { PROJ -> "项目"; SBX -> "沙箱"; WORK -> "作品"; else -> "对话" }
 
     var tab by mutableStateOf(CHAT)
+    /** 手指正按着的那一页：按下就先搭好（看不见），松手切换时不和导航的水抢那一帧。 */
+    var warm by mutableStateOf("")
     /** 顶栏的搜索开着：内容卡换成搜到的对话和项目，标签栏让开。 */
     var search by mutableStateOf(false)
     var query by mutableStateOf("")
@@ -380,7 +382,7 @@ private fun ShellPage(t: String, content: @Composable () -> Unit) {
     val on = Shell.tab == t && !Shell.search
     val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(200, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "shellPageA")
     val y by animateFloatAsState(if (on) 0f else 1f, if (on) tween(260, 40, Curves.standard) else tween(120, easing = Curves.accel), label = "shellPageY")
-    if (a <= 0f && !on) return
+    if (a <= 0f && !on && Shell.warm != t) return
     // 从顶栏下面起整块接住触摸：底下的对话页看不见了，也不能被点到、滚到
     Box(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset().padding(top = Shell.BarH)
@@ -545,7 +547,7 @@ internal fun ShellSortMenu() {
 /* ---------- 底部标签栏 ---------- */
 
 private const val CELL = 78f
-private val POP_MS = intArrayOf(360, 340, 320, 420)
+private val POP_MS = intArrayOf(280, 260, 240, 300)
 
 /** 原型里的 Sp：一根有阻尼的弹簧，单位 dp。 */
 private class Sp(var x: Float, private val zeta: Float, var k: Float) {
@@ -616,7 +618,6 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     val still = Toy.still()
     val drop = remember { RailDrop(sel, bar = true) }
     val dropPath = remember { Path() }
-    var pokes by remember { mutableIntStateOf(0) }
     val sT = remember { Sp(CELL / 2, 1f, 170f) }
     var tipX by remember { mutableFloatStateOf(CELL / 2) }
     var kick by remember { mutableIntStateOf(0) }
@@ -641,7 +642,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
         scope.launch { c.pop.snapTo(0f); c.pop.animateTo(1f, tween(POP_MS[i], easing = LinearEasing)) }
     }
 
-    LaunchedEffect(sel, scrub, down, pokes) {
+    LaunchedEffect(sel, scrub, down) {
         if (!scrub) {
             drop.lean = if (down < 0 || still) 0f else 5f * (down - sel).coerceIn(-1, 1)
             drop.go(sel, still)
@@ -653,11 +654,11 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     cells.forEachIndexed { i, c ->
         val lit = if (scrub) hov == i else sel == i
         val isDown = down == i
-        // 按下缩到 0.94，选中弹到 1.05
+        // 按下缩到 0.94，选中放到 1.05，不回弹
         LaunchedEffect(lit, isDown) {
             when {
                 isDown -> c.all.animateTo(.94f, tween(80, easing = LinearEasing))
-                lit -> c.all.animateTo(1.05f, spring(dampingRatio = .5f, stiffness = 900f))
+                lit -> c.all.animateTo(1.05f, spring(dampingRatio = 1f, stiffness = 900f))
                 else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
             }
         }
@@ -696,6 +697,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                         val i0 = (d.position.x / cellPx).toInt().coerceIn(0, 3)
                         val t0 = System.currentTimeMillis()
                         down = i0
+                        Shell.warm = Shell.order[i0]
                         var on = false
                         var commit = false
                         try {
@@ -706,6 +708,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                                 if (!on && abs(ch.position.x - d.position.x) >= slop) {
                                     on = true
                                     down = -1
+                                    Shell.warm = ""
                                     sT.snap(i0 * CELL + CELL / 2)
                                     tipX = sT.x
                                     drop.follow(i0 * CELL + CELL / 2)
@@ -738,7 +741,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                                 val left = (90 - (System.currentTimeMillis() - t0)).coerceAtLeast(0)
                                 scope.launch { delay(left); if (down == i0) down = -1 }
                                 if (commit && Shell.order[i0] != Shell.tab) Shell.tab = Shell.order[i0]
-                                else if (commit && !still) { drop.poke(); pokes++ }
+                                Shell.warm = ""
                             }
                         }
                     }
@@ -812,8 +815,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val drop = remember { RailDrop(sel) }
     val dropPath = remember { Path() }
     var held by remember { mutableIntStateOf(-1) }
-    var pokes by remember { mutableIntStateOf(0) }
-    LaunchedEffect(sel, held, pokes) {
+    LaunchedEffect(sel, held) {
         drop.lean = if (held < 0 || still) 0f else 3.5f * (held - sel).coerceIn(-1, 1)
         drop.go(sel, still)
         // 水到了，图标才做自己的动作
@@ -843,11 +845,14 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
                 val on = sel == i
                 val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                 val down by src.collectIsPressedAsState()
-                LaunchedEffect(down) { if (down) held = i else if (held == i) held = -1 }
+                LaunchedEffect(down) {
+                    if (down) { held = i; Shell.warm = Shell.order[i] }
+                    else if (held == i) { held = -1; Shell.warm = "" }
+                }
                 LaunchedEffect(on, down) {
                     when {
                         down -> c.all.animateTo(.94f, tween(80, easing = LinearEasing))
-                        on -> c.all.animateTo(1.05f, spring(dampingRatio = .5f, stiffness = 900f))
+                        on -> c.all.animateTo(1.05f, spring(dampingRatio = 1f, stiffness = 900f))
                         else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
                     }
                 }
@@ -856,7 +861,6 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
                     Modifier.size(64.dp, RailDrop.CELL.dp).clickable(src, null, onClickLabel = name, role = androidx.compose.ui.semantics.Role.Tab) {
                         Shell.search = false
                         if (Shell.order[i] != Shell.tab) Shell.tab = Shell.order[i]
-                        else if (!still) { drop.poke(); pokes++ }
                     },
                 ) {
                     drop.tick
@@ -896,7 +900,7 @@ private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: 
     val std = Curves.standard
     val dec = Curves.decel
     when (i) {
-        0 -> rotate(keys(t, Kf(0f, 0f, dec), Kf(.3f, -8f, std), Kf(.72f, 1.5f, std), Kf(1f, 0f)), Offset(30f, 30f)) {
+        0 -> rotate(keys(t, Kf(0f, 0f, dec), Kf(.3f, -8f, std), Kf(1f, 0f)), Offset(30f, 30f)) {
             if (o > 0f) { drawPath(p.chat1o, off.a(o), style = TabStroke); drawPath(p.chat2, off.a(o), style = TabStroke) }
             if (f > 0f) {
                 drawPath(p.chat1f, ink.a(f)); drawPath(p.chat1f, ink.a(f), style = TabStroke)
@@ -904,7 +908,7 @@ private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: 
             }
         }
         1 -> {
-            fun dy(d: Float) = keys(t, Kf(0f, 0f, dec), Kf(.3f, d), Kf(.5f, d, std), Kf(.82f, -d * .14f, std), Kf(1f, 0f))
+            fun dy(d: Float) = keys(t, Kf(0f, 0f, dec), Kf(.3f, d), Kf(.5f, d, std), Kf(1f, 0f))
             val line = lerp(off, ink, f)
             translate(0f, dy(8f)) { drawPath(p.projL1, line, style = TabStroke) }
             translate(0f, dy(3.6f)) { drawPath(p.projL2, line, style = TabStroke) }
@@ -928,8 +932,8 @@ private fun DrawScope.tabIcon(i: Int, p: TabPaths, f: Float, t: Float, pressed: 
             translate(dx(-1f), 0f) { drawPath(p.chevR, c, style = st) }
         }
         else -> {
-            // 两张卡向两边错开再收拢：各转 13°、往外移 3 个单位左右，回来时过头两成（原型里从 6° 放大的，6° 在手机上看不出来）
-            val k = keys(t, Kf(0f, 0f, dec), Kf(.32f, 1f, std), Kf(.74f, -.2f, std), Kf(1f, 0f))
+            // 两张卡向两边错开再收拢：各转 13°、往外移 3 个单位左右，回来不过头，停下才不颤（原型里从 6° 放大的，6° 在手机上看不出来）
+            val k = keys(t, Kf(0f, 0f, dec), Kf(.32f, 1f, std), Kf(1f, 0f))
             val fp = Offset(21.3f, 34.5f)
             val bp = Offset(39.5f, 25.2f)
             val fAt = Offset(10.05f, 19f)
