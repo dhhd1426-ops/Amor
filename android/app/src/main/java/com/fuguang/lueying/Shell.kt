@@ -77,8 +77,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
@@ -174,12 +172,10 @@ internal fun sideScale(fold: Boolean, q: Float, f: Float): Float =
 internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
 /**
- * 导航选中的底，停着和途中都是它。磨砂是一层亮的灰玻璃：深色半透明叠在暗壁纸上看不见（用户：「磨砂主题不够明显，不够统一」），白色薄层在哪都比壁纸亮一档。
+ * 导航选中的底，停着、途中、横滑都是它，不跟着动作变（用户：「切换的时候和静态的时候颜色不统一」）。磨砂是一层亮的灰玻璃：深色半透明叠在暗壁纸上看不见（用户：「磨砂主题不够明显，不够统一」），白色薄层在哪都比壁纸亮一档。
  * 渐变和白色主题同一块灰（用户：「渐变色统一按照这个灰色来」），实色，不被底下的渐变染色。暗黑、白色就是 [ShellBlock]。
  */
 private val ShellNav: Color get() = if (Skin.frost) veil(.24f) else if (Skin.grad) Color(0xFFECEAE5) else ShellBlock
-/** 导航的水在途中的颜色：白色主题的灰和底色太近，流动时同色加深一点点；别的主题全程不变色。 */
-private val ShellWet: Color get() = if (Skin.id == Skin.LIGHT) Color(0xFFE5E2DA) else ShellNav
 private val TabOff: Color get() = if (Skin.frost || Skin.grad) Page.muted else if (Skin.light) Color(0xFF8A8982) else Color(0xFF848484)
 
 internal val ShellMenuIc = Ic("M6 9.5h12M6 14.5h7")
@@ -576,7 +572,6 @@ private class Sp(var x: Float, private val zeta: Float, var k: Float) {
 
 private class TabCell(selected: Boolean) {
     val pressA = Animatable(0f)
-    val pressS = Animatable(1.1f)
     val all = Animatable(if (selected) 1.05f else 1f)
     /** 图标自己的那个动作：0 → 1 走一遍，1 = 停着。 */
     val pop = Animatable(1f)
@@ -671,25 +666,18 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                 else -> c.all.animateTo(1f, tween(150, easing = Curves.standard))
             }
         }
-        // 按下那格亮一颗 54×34 的小圆块
-        LaunchedEffect(isDown) {
-            if (isDown) { c.pressS.snapTo(1f); c.pressA.animateTo(1f, tween(80, easing = LinearEasing)) }
-            else { launch { c.pressS.animateTo(1.1f, tween(250, easing = Curves.decel)) }; c.pressA.animateTo(0f, tween(250, easing = LinearEasing)) }
-        }
+        // 按下只动图标（缩小、括号往里靠），水往那边探一点；不另亮小圆块，切换时只有色块这一种颜色
+        LaunchedEffect(isDown) { c.pressA.animateTo(if (isDown) 1f else 0f, tween(if (isDown) 80 else 250, easing = LinearEasing)) }
     }
 
-    val spillA by animateFloatAsState(if (scrub) 1f else 0f, tween(140, easing = LinearEasing), label = "tabSpill")
     val tipA by animateFloatAsState(if (scrub) 1f else 0f, if (scrub) tween(160, easing = Curves.decel) else tween(140, easing = Curves.accel), label = "tabTip")
     var tipW by remember { mutableIntStateOf(0) }
     var tipText by remember { mutableStateOf("") }
     if (hov >= 0) tipText = Shell.title(Shell.order[hov])
 
     val block = ShellNav
-    val wet = ShellWet
     // 实心图标里镂空的线：磨砂的底是亮的，镂空还用深的才看得见
     val hole = if (Skin.frost) ShellBlock else block
-    // 浅色主题按下是半透的色块颜色，和色块一家
-    val press = if (Skin.light) ShellWet.copy(alpha = .5f) else veil(.12f)
     val off = TabOff
     val ink = Page.ink
 
@@ -749,7 +737,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
                                 Shell.scrub = false
                                 if (commit) Shell.tab = Shell.order[i]
                             } else {
-                                // 普通点按：小圆块至少亮够 90ms
+                                // 普通点按：图标至少缩够 90ms
                                 val left = (90 - (System.currentTimeMillis() - t0)).coerceAtLeast(0)
                                 scope.launch { delay(left); if (down == i0) down = -1 }
                                 if (commit && Shell.order[i0] != Shell.tab) Shell.tab = Shell.order[i0]
@@ -762,18 +750,7 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
             Canvas(Modifier.matchParentSize()) {
                 drop.tick
                 drop.outline(dropPath, 24f)
-                // 按下那颗小圆块：水盖住的地方不画，不叠出第二层
-                if (cells.any { it.pressA.value > 0f }) scale(density, density, Offset.Zero) {
-                    clipPath(dropPath, ClipOp.Difference) {
-                        cells.forEachIndexed { i, c ->
-                            val mid = Offset(CELL * (i + .5f), 24f)
-                            if (c.pressA.value > 0f) scale(c.pressS.value, c.pressS.value, mid) {
-                                drawRoundRect(press.copy(alpha = press.alpha * c.pressA.value), Offset(mid.x - 27f, 7f), Size(54f, 34f), CornerRadius(17f))
-                            }
-                        }
-                    }
-                }
-                scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, kotlin.math.max(spillA, drop.wet()))) }
+                scale(density, density, Offset.Zero) { drawPath(dropPath, block) }
             }
             Row {
                 cells.forEachIndexed { i, c ->
@@ -826,7 +803,6 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val cells = remember { List(4) { TabCell(it == sel) } }
     val paths = remember { TabPaths() }
     val block = ShellNav
-    val wet = ShellWet
     // 实心图标里镂空的线：磨砂的底是亮的，镂空还用深的才看得见
     val hole = if (Skin.frost) ShellBlock else block
     val off = TabOff
@@ -858,7 +834,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
             Modifier.drawBehind {
                 drop.tick
                 drop.outline(dropPath, 32f)
-                scale(density, density, Offset.Zero) { drawPath(dropPath, lerp(block, wet, drop.wet())) }
+                scale(density, density, Offset.Zero) { drawPath(dropPath, block) }
             },
         ) {
             cells.forEachIndexed { i, c ->
