@@ -3,6 +3,7 @@ package com.fuguang.lueying
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -12,6 +13,7 @@ import android.os.Build
 import android.provider.Settings
 import android.view.View
 import android.view.Window
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -115,6 +117,7 @@ internal object HideBar {
             log("${if (want) "藏" else "还原"}：${said.ifEmpty { "没报错" }}，系统记着 ${got?.let { "0x%x".format(it) } ?: "没读到"}")
             val ok = if (got != null) (got and BITS == BITS) == want else said.isEmpty()
             if (!ok) throw java.io.IOException("系统没收这条命令" + said.lines().first().take(80).let { if (it.isEmpty()) "" else "：$it" })
+            extra(want)
             wide = want; note = ""
             Duo.put("bar-boot", if (want) boot() else "")
         } catch (e: Exception) {
@@ -130,7 +133,78 @@ internal object HideBar {
         asking = false
         log("配对成了，自动恢复${if (self()) "有" else "没有"}权限")
         run()
+        // 码是自己读的，人还停在系统设置里：带回来看结果
+        PhoneA11y.live?.let { s -> runCatching { s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) } }
         return if (wide) "状态栏都藏好了" else note.ifEmpty { "没藏成，回 Amor 再试一次" }
+    }
+
+    // ---- 还看得见时再加的两招 ----
+
+    // 澎湃上有人和那条命令一起用（Elnix90/StatusBar-Hider）。写进系统设置里，卸载 Amor 也不会自己还原，所以只在人说还看得见时才加，关开关时还回去
+    private const val SLOTS = "clock,alarm_clock,battery,mobile,data_connection,phone_signal,wifi,airplane,bluetooth,volume,mute,zen,dnd,nfc,vpn,hotspot,location,headset,cast,ethernet,volte,vowifi,ims_volte,nosim,managed_profile,secure,speakerphone,tty,sync_active,privacy_mode"
+
+    fun more() { Duo.put("bar-more", "1"); note = ""; thread(name = "bar-more") { synchronized(this) { busy = true; try { DuoSh.ensure(app); extra(on) } catch (e: Exception) { log("那两招没加上：" + DuoHost.raw(e)) } finally { busy = false } } } }
+    val hasMore: Boolean get() = Duo.get("bar-more").isNotEmpty()
+
+    private fun extra(want: Boolean) {
+        if (!hasMore) return
+        // 原来的值只在还没换成我们的时候记
+        if (want && Duo.get("bar-old").isEmpty()) Duo.put("bar-old", DuoSh.shell("settings get secure icon_blacklist").ifEmpty { "null" })
+        val old = Duo.get("bar-old")
+        val said = if (want) DuoSh.shell("settings put global policy_control 'immersive.status=*'; settings put secure icon_blacklist $SLOTS")
+            else DuoSh.shell("settings delete global policy_control >/dev/null; " + if (old.isEmpty() || old == "null") "settings delete secure icon_blacklist >/dev/null" else "settings put secure icon_blacklist '${old.filter { it.isLetterOrDigit() || it in ",_-." }}'")
+        if (!want && said.isEmpty()) { Duo.put("bar-old", ""); Duo.put("bar-more", "") }
+        log("加的两招${if (want) "写上" else "还原"}：${said.lines().first().take(160).ifEmpty { "没报错" }}")
+    }
+
+    // ---- 自己读配对码 ----
+
+    private var opened = false
+    private var tapped = false
+    private var tried = ""
+    private var lookAt = 0L
+    fun begin() { asking = true; note = ""; opened = false; tapped = false; tried = "" }
+
+    /**
+     * 人点了「去授权」、又开着 Amor 的无障碍：在系统设置里替他点进「无线调试」、点「使用配对码配对设备」，把弹窗上的码和端口读出来直接配。
+     * 无线调试的开关和系统的确认框留给人自己点。只在 [asking] 时看，只看系统设置。
+     */
+    fun look(s: PhoneA11y) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lookAt < 200) return
+        lookAt = now
+        val roots = runCatching { s.windows.mapNotNull { it.root } }.getOrDefault(emptyList()).filter { it.packageName == "com.android.settings" }
+        for (r in roots) {
+            val all = ArrayList<AccessibilityNodeInfo>(); walk(r, all)
+            val at = all.indexOfFirst { CODE.matches(words(it)) }
+            if (at >= 0) {
+                val code = words(all[at]).filter { it.isDigit() }
+                // 底下那一页也写着一个地址，端口不一样：只认和码同一个窗口、排在码后面的
+                val spot = all.drop(at + 1).firstNotNullOfOrNull { SPOT.matchEntire(words(it)) }
+                val key = code + (spot?.value ?: "")
+                if (key == tried || spot == null && !DuoHost.heard) return
+                tried = key; log("读到配对码${if (spot != null) "和端口" else "，没读到端口"}")
+                DuoHost.read(app, code, spot?.groupValues?.get(1), spot?.groupValues?.get(2)?.toIntOrNull() ?: 0)
+                return
+            }
+            if (!tapped && tap(all, "使用配对码配对设备", "Pair device with pairing code")) { tapped = true; log("点了用配对码配对"); return }
+            if (!opened && !tapped && tap(all, "无线调试", "Wireless debugging")) { opened = true; log("点进了无线调试"); return }
+        }
+    }
+
+    private val CODE = Regex("\\d{3}[ -]?\\d{3}")
+    private val SPOT = Regex("(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{2,5})")
+    private fun words(n: AccessibilityNodeInfo) = n.text?.toString()?.trim().orEmpty()
+    private fun walk(n: AccessibilityNodeInfo, to: ArrayList<AccessibilityNodeInfo>) { if (to.size > 600) return; to += n; for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, to) } }
+    /** 找到写着这几个字的那一行，点它能点的那一层。灰着的不点。 */
+    private fun tap(all: List<AccessibilityNodeInfo>, vararg names: String): Boolean {
+        for (n in all) {
+            if (words(n) !in names) continue
+            var p: AccessibilityNodeInfo? = n; var up = 0
+            while (p != null && !p.isClickable && up++ < 5) p = p.parent
+            if (p != null && p.isClickable && p.isEnabled && n.isEnabled) return p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        return false
     }
 
     /** 重启后能不能自己把无线调试开回来。 */
@@ -185,11 +259,12 @@ internal object HideBar {
 
     // ---- 授权 ----
 
-    /** 头一次打开时问一次，之后都从「我的 › 功能」进。 */
+    /** 还没授权时打开 Amor 问一句，最多三回；点了「先只隐藏 Amor」就不再问，之后从「我的 › 功能」进。 */
     fun askOnce() {
-        if (!here || !on || wide || granted || Duo.get("bar-asked").isNotEmpty()) return
-        Duo.put("bar-asked", "1"); open(false)
+        val n = if (here && on && !wide && !granted) Duo.get("bar-ask").toIntOrNull() ?: 0 else return
+        if (n < 3) { Duo.put("bar-ask", "${n + 1}"); open(false) }
     }
+    fun enough() = Duo.put("bar-ask", "3")
     fun open(diag: Boolean = true) = AppSheet.open { HideBarSheet(diag) }
 }
 
@@ -197,7 +272,7 @@ internal object HideBar {
 private fun HideBarSheet(diag: Boolean) {
     val ctx = LocalContext.current
     fun go() {
-        HideBar.asking = true; HideBar.note = ""
+        HideBar.begin()
         DuoHost.go(ctx, "pair")
         if (!develop(ctx, "toggle_adb_wireless")) {
             HideBar.note = "先在「关于手机」里连点 7 下「OS 版本号」，再回来点「去授权」"
@@ -209,6 +284,7 @@ private fun HideBarSheet(diag: Boolean) {
     val was = remember { HideBar.wide }
     LaunchedEffect(HideBar.wide) { if (HideBar.wide && !was && !diag) { delay(900); AppSheet.close() } }
     var again by remember { mutableStateOf(false) }
+    val eyes = remember(Keep.ver) { PhoneA11y.live != null }
     val pair = !HideBar.granted || again
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Txt(if (!HideBar.on) (if (HideBar.wide) "状态栏还没放出来" else "隐藏状态栏关着") else if (HideBar.wide) "都藏好了" else "桌面、锁屏、抖音也一起隐藏", Page.ink, 20.sp, Modifier.padding(top = 10.dp), weight = FontWeight.SemiBold, align = TextAlign.Center)
@@ -217,11 +293,17 @@ private fun HideBarSheet(diag: Boolean) {
             HideBar.note.isNotEmpty() -> HideBar.note
             !HideBar.on -> ""
             HideBar.wide -> HideBar.after()
+            pair && eyes -> "在「无线调试」里把开关打开，别的 Amor 自己点、自己填"
             pair -> "连着 Wi-Fi，在「无线调试」里点「使用配对码配对设备」，再下拉通知，把那 6 位码填进去"
             else -> "手机重启过，连上 Wi-Fi 会自己恢复"
         }
         if (say.isNotEmpty()) Txt(say, Page.muted, 14.sp, Modifier.padding(top = 8.dp), align = TextAlign.Center, lineHeight = 22.sp)
-        if (pair && HideBar.on && !HideBar.wide) Txt("通知里点不动「填配对码」，就在系统的通知设置里换成原生样式", Page.muted, 12.sp, Modifier.padding(top = 6.dp), align = TextAlign.Center, lineHeight = 19.sp)
+        if (pair && !eyes && HideBar.on && !HideBar.wide) PressSurface({ runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }, Modifier.padding(top = 6.dp), fill = Color.Transparent, label = "打开无障碍，让 Amor 自己填") {
+            Txt("打开无障碍，让 Amor 自己填", Skin.accent, 14.sp, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        }
+        if (HideBar.on && HideBar.wide && !HideBar.busy && !HideBar.hasMore) PressSurface({ HideBar.more() }, Modifier.padding(top = 10.dp), label = "还看得见") {
+            Txt("还看得见，再试一招", Page.ink, 14.sp, Modifier.padding(horizontal = 18.dp, vertical = 11.dp))
+        }
         if (HideBar.on != HideBar.wide) {
             val text = if (pair) "去授权" else "再试一次"
             PressSurface({
@@ -230,14 +312,14 @@ private fun HideBarSheet(diag: Boolean) {
                     !pair -> HideBar.sync(ctx)
                     Build.VERSION.SDK_INT < 30 -> HideBar.note = "这台系统太旧，要安卓 11 以上"
                     !HideBar.wifi() -> HideBar.note = "先连上一个 Wi-Fi，再点「去授权」"
-                    Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    !eyes && Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
                     else -> go()
                 }
             }, Modifier.padding(top = 22.dp).fillMaxWidth().height(52.dp), fill = Skin.accent, pressedFill = Skin.accent, pressScale = .97f, label = text) {
                 Txt(text, Skin.onAccent, 16.sp, Modifier.align(Alignment.Center), weight = FontWeight.SemiBold)
             }
             val low = if (pair) "先只隐藏 Amor" else "重新授权"
-            PressSurface({ if (pair) AppSheet.close() else { again = true; HideBar.note = "" } }, Modifier.padding(top = 4.dp).fillMaxWidth().height(46.dp), fill = Color.Transparent, label = low) {
+            PressSurface({ if (pair) { HideBar.enough(); AppSheet.close() } else { again = true; HideBar.note = "" } }, Modifier.padding(top = 4.dp).fillMaxWidth().height(46.dp), fill = Color.Transparent, label = low) {
                 Txt(low, Page.muted, 14.5.sp, Modifier.align(Alignment.Center))
             }
         }

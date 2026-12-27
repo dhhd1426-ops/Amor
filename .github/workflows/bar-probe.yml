@@ -4,7 +4,7 @@ name: Status bar probe
 on:
   push:
     branches: [claude/project-thread-9jdrwh]
-    paths: ["android/bar-probe/**", ".github/workflows/bar-probe.yml"]
+    paths: ["android/bar-probe/**", "android/app/src/main/java/com/fuguang/lueying/HideBar.kt", ".github/workflows/bar-probe.yml"]
 
 permissions:
   contents: read
@@ -15,8 +15,46 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
+      # App 没改就用上次编的包，只重跑脚本
+      - uses: actions/cache@v4
+        id: apk
+        with:
+          path: /tmp/apk
+          key: bar-page-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/app/build.gradle.kts') }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.apk.outputs.cache-hit != 'true'
+      - name: Fonts
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          pip install --quiet fonttools
+          F=https://raw.githubusercontent.com/google/fonts/main/ofl; R=android/app/src/main/res/font; mkdir -p $R
+          get() { curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o "$1" "$2"; }
+          get cg.ttf "$F/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
+          fonttools varLib.instancer cg.ttf wght=300 -o $R/cormorant_light_italic.ttf
+          get bm.ttf "$F/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
+          fonttools varLib.instancer bm.ttf wght=600 opsz=28 -o $R/bodoni_moda_semibold_italic.ttf
+          get dm.ttf "$F/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
+          for w in 400:regular 500:medium 600:semibold; do fonttools varLib.instancer dm.ttf wght=${w%%:*} opsz=14 -o $R/dm_sans_${w##*:}.ttf; done
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          # 只在这里改：探测用的包当自己是小米
+          F=app/src/main/java/com/fuguang/lueying/HideBar.kt
+          sed -i 's/val here: Boolean = .*/val here: Boolean = true/' $F; grep -c 'Boolean = true' $F
+          # 拉模型偶尔 503，隔一会儿再来一次
+          ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
+          ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+      - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
       - run: |
-          cp android/bar-probe/probe.py /tmp/probe.py; pip install -q pillow
+          cp android/bar-probe/*.py /tmp/; pip install -q pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -27,4 +65,4 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: timeout 900 python3 /tmp/probe.py
+          script: timeout 900 python3 /tmp/pair.py /tmp/apk/a.apk

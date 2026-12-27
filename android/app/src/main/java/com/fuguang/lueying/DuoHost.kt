@@ -151,7 +151,7 @@ class DuoHost : Service() {
     // ---- 授权 ----
 
     private fun startPair() {
-        runCatching { mdns?.stop() }
+        runCatching { mdns?.stop() }; pairPort = 0
         Duo.pairNote = "等你点「使用配对码配对设备」"
         mdns = AdbMdns(this, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { host, port ->
             if (host != null && port > 0) { pairHost = host.hostAddress.orEmpty(); pairPort = port; askCode("输入配对码") }
@@ -166,8 +166,10 @@ class DuoHost : Service() {
     }
 
     private fun takeCode(i: Intent) {
-        val code = RemoteInput.getResultsFromIntent(i)?.getCharSequence("code")?.filter { it.isDigit() }?.toString().orEmpty()
-        val host = pairHost; val port = pairPort
+        // 开着无障碍时 HideBar 自己从屏幕上读到码和端口，直接带过来
+        val code = i.getStringExtra("read") ?: RemoteInput.getResultsFromIntent(i)?.getCharSequence("code")?.filter { it.isDigit() }?.toString().orEmpty()
+        val port = i.getIntExtra("port", 0).takeIf { it > 0 } ?: pairPort
+        val host = i.getStringExtra("host") ?: pairHost
         if (port <= 0) { nm.cancel(ID_CODE); return }
         fun say(s: String) = nm.notify(ID_CODE, Notification.Builder(this, CH_CODE).setSmallIcon(R.drawable.ic_notify).setContentTitle(s).setOnlyAlertOnce(true).setTimeoutAfter(6000).build())
         say("正在配对")
@@ -701,6 +703,8 @@ class DuoHost : Service() {
         // 服务可能在人填码时被重建，端口放在进程里
         @Volatile private var pairHost = "127.0.0.1"
         @Volatile private var pairPort = 0
+        /** 系统广播过配对端口了。 */
+        val heard: Boolean get() = pairPort > 0
 
         /** 这一场没结束就不返回，给 [DuoDoor] 用。没有在用就马上返回。 */
         fun stay() { me?.session?.stay() }
@@ -719,6 +723,7 @@ class DuoHost : Service() {
         }
         fun raw(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
 
+        fun read(ctx: Context, code: String, host: String?, port: Int) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction("code").putExtra("read", code).putExtra("host", host).putExtra("port", port)) } }
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction(action)) } }
         /** 解除配对：停掉，忘掉另一台，顺手删掉登记过的虚拟设备。 */
         fun forget(ctx: Context) {

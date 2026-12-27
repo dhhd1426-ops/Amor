@@ -1,0 +1,35 @@
+"""模拟器里把「隐藏状态栏」的授权整条走一遍：点去授权 → 自己点进无线调试 → 自己读码配对 → 状态栏藏掉。安装包里把「是不是小米」改成了真。"""
+import base64, io, re, subprocess, sys, time
+from PIL import Image
+P = "com.fuguang.lueying"
+def sh(c): return subprocess.run(["adb", "shell", c], capture_output=True, text=True, errors="replace").stdout.strip()
+def say(*a): print("BARLOG", *a, flush=True)
+def pic(n):
+    i = Image.open(io.BytesIO(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)).convert("RGB"); i.thumbnail((360, 800)); b = io.BytesIO(); i.save(b, "JPEG", quality=60); t = base64.b64encode(b.getvalue()).decode()
+    for k in range(0, len(t), 4000): print(f"PIC {n} {t[k:k + 4000]}", flush=True)
+def tap(*names):
+    sh("uiautomator dump /sdcard/u.xml"); x = sh("cat /sdcard/u.xml")
+    for n in names:
+        m = re.search(r'text="' + n + r'"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        if m: a = list(map(int, m.groups())); sh(f"input tap {(a[0]+a[2])//2} {(a[1]+a[3])//2}"); return n
+    say("没找到", names, re.findall(r'text="([^"]+)"', x)[:14]); return None
+def prefs(): return sh(f"run-as {P} cat shared_prefs/duo.xml")
+def flags(): return re.findall(r"mDisabled1=(\S+)", sh("dumpsys statusbar"))[:1]
+say(subprocess.run(["adb", "install", "-r", "-g", sys.argv[1]], capture_output=True, text=True).stdout.strip()[-60:])
+sh("settings put system screen_off_timeout 1800000; settings put global development_settings_enabled 1; svc wifi enable; input keyevent 224; wm dismiss-keyguard; settings put secure immersive_mode_confirmations confirmed")
+sh(f"settings put secure enabled_accessibility_services {P}/{P}.PhoneA11y; settings put secure accessibility_enabled 1"); time.sleep(8)
+say("wifi", sh("dumpsys wifi | grep -m1 'mWifiInfo' | cut -c1-120"))
+sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14); pic("1-open")
+say("点", tap("去授权")); time.sleep(8); pic("2-settings"); say(prefs()[-500:])
+# 开关和确认框是人点的
+sh("settings put global adb_wifi_enabled 1"); time.sleep(3); pic("3-confirm"); say("点", tap("Allow", "ALLOW", "允许"))
+for i in range(12):
+    time.sleep(4)
+    if i in (0, 2): pic(f"4-wait{i}")
+    if "bar-boot" in prefs(): break
+time.sleep(3); pic("5-after"); say("系统记着", flags())
+m = re.search(r'name="bar-log">([^<]*)', prefs()); say("App 记录：\n" + (m[1] if m else "没有"))
+sh("input keyevent 3"); time.sleep(3); pic("6-home")
+sh(f"am start -n {P}/.MainActivity"); time.sleep(5); pic("7-again")
+say("Duo 记录\n" + sh(f"run-as {P} cat files/duo-log.txt")[-900:])
+say(sh("logcat -d -b crash | head -30"))

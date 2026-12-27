@@ -127,7 +127,8 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
         if (HideBar.here) {
             Spacer(Modifier.height(6.dp))
             Column(Modifier.spot("hidebar")) {
-                MineRow(7, 1f, "隐藏状态栏", if (HideBar.busy) "正在生效" else if (!HideBar.on) (if (HideBar.wide) "还没放出来，点开再试" else "") else if (HideBar.wide) "桌面、锁屏、抖音都藏着" else "只藏了 Amor", { HideBar.open() }, glyph = { SvgIcon(barIc, warm, 19.dp, stroke = 1.6f) }) {
+                MineRow(7, 1f, "隐藏状态栏", if (HideBar.busy) "正在生效" else if (!HideBar.on) (if (HideBar.wide) "还没放出来，点开再试" else "") else if (HideBar.wide) "桌面、锁屏、抖音都藏着" else "只藏了 Amor，还差授权", { HideBar.open() }, glyph = { SvgIcon(barIc, warm, 19.dp, stroke = 1.6f) }) {
+                    if (HideBar.on && !HideBar.wide && !HideBar.busy) { Txt("去授权", warm, 13.sp); Spacer(Modifier.width(10.dp)) }
                     CardSwitch(HideBar.on, "隐藏状态栏") { v -> HideBar.set(v); if (v && !HideBar.granted) HideBar.open(false) }
                 }
             }
