@@ -29,18 +29,19 @@ def pic(n):
 SEQ = (("滑一次", (up,)), ("滑两次", (up, up)), ("停住一次", (hold,)), ("停住两次", (hold, hold)), ("滑一次再停住", (up, hold)), ("快滑四次", (up,) * 4))
 seen = False
 # 0 什么都不加；1 系统的固定应用；3 shell 关掉主屏和最近任务手势
-for pin, m in ((1, "none"), (1, "nav"), (1, "rehide")):
-    for name, acts in SEQ:
-        sh("cmd statusbar send-disable-flag none; am task lock stop; input keyevent 3"); time.sleep(1.5); sh("am force-stop p.pin; logcat -c")
-        sh(f"am start -n p.pin/p.Pin --es m {m} --ei pin {pin}"); time.sleep(4)
-        if pin == 1 and not seen: pic("ask"); say("固定的确认框", texts()[:8], top(), sh("dumpsys activity activities | grep -i locktask | head -5"))
-        if pin == 1 and "PINNED" not in top():
-            sh(f"input tap {W * 236 // 320} {H * 604 // 640}")   # 确认框界面树里读不到，按位置点「Got it」
-            time.sleep(2)
-        if pin == 1 and not seen: pic("pinned"); seen = True
-        if pin == 3: sh("cmd statusbar send-disable-flag home recents"); time.sleep(1)
+# 4 无障碍服务接管触摸；5 再放开，确认能恢复
+def side(): sh(f"input swipe 2 {H//2} {W//2} {H//2} 160")
+def down(): sh(f"input swipe {W//2} 2 {W//2} {H//2} 160")
+for pin, SQ in ((4, SEQ + (("左边侧滑", (side,)), ("下拉通知", (down,)), ("点一下", (lambda: sh(f"input tap {W//2} {H//2}"),)))), (5, SEQ[:1])):
+    for name, acts in SQ:
+        sh("input keyevent 3"); time.sleep(1); sh("am force-stop p.pin; settings put secure enabled_accessibility_services none; logcat -c"); time.sleep(1)
+        sh("settings put secure enabled_accessibility_services p.pin/p.Hold; settings put secure accessibility_enabled 1"); time.sleep(2)
+        sh("am start -n p.pin/p.Pin --ei pin 4"); time.sleep(4)
+        if pin == 5: sh("am start -n p.pin/p.Pin --ei pin 5"); time.sleep(2)
         a = top()
         for f in acts: f(); time.sleep(.35)
-        time.sleep(1.8); b = top(); g = re.findall(r"PIN *: (.*)", sh("logcat -d -s PIN"))
-        say(f"pin={pin} {m} {name}: {a} -> {b} | {' ; '.join(g[-5:])}", "拦住" if "p.pin" in b and (pin != 1 or "PINNED" in b) else "漏了")
-say(sh("cmd statusbar help | grep -A12 disable-flag"))
+        time.sleep(1.8); b = top(); g = re.findall(r"PIN *: (.*)", sh("logcat -d -s PIN AndroidRuntime:E"))
+        w = sh("dumpsys window | grep mCurrentFocus")[-80:]
+        say(f"pin={pin} {name}: {a} -> {b} {w} | {' ; '.join(g[-9:])}", "拦住" if "p.pin" in b else "漏了")
+        if name == "滑一次": pic(f"p{pin}")
+say(sh("logcat -d | grep -A8 FATAL | head -20"))

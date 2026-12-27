@@ -19,9 +19,9 @@ jobs:
           set -e
           B=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1); J=$(ls -d "$ANDROID_HOME"/platforms/android-3[56]*/android.jar | sort -V | tail -1); echo "$B $J"
           cd android/duo-pin; mkdir -p /tmp/o
-          javac --release 17 -cp "$J" -d /tmp/o src/p/Pin.java
-          "$B/d8" --lib "$J" --min-api 30 --output /tmp $(find /tmp/o -name '*.class')
-          "$B/aapt2" link -o /tmp/u.apk --manifest AndroidManifest.xml -I "$J"
+          javac --release 17 -cp "$J" -d /tmp/o src/p/*.java
+          "$B/d8" --lib "$J" --min-api 33 --output /tmp $(find /tmp/o -name '*.class')
+          "$B/aapt2" compile --dir res -o /tmp/r.zip; "$B/aapt2" link /tmp/r.zip -o /tmp/u.apk --manifest AndroidManifest.xml -I "$J"
           (cd /tmp && zip -q u.apk classes.dex); "$B/zipalign" -f 4 /tmp/u.apk /tmp/pin.apk
           keytool -genkeypair -keystore /tmp/k.jks -storepass 123456 -alias a -keyalg RSA -dname CN=a -validity 9 2>/dev/null
           "$B/apksigner" sign --ks /tmp/k.jks --ks-pass pass:123456 /tmp/pin.apk
