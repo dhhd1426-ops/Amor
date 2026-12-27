@@ -900,26 +900,20 @@ half4 main(float2 p) {
         /**
          * 空边的底色。先看这条边两头的页边，再在七个点上各找离页边最近的那种颜色，点和点之间平滑过渡：
          * 字和图标不会被抹出来，壁纸从左到右的深浅还在。贴着画面的 40 个点里再掺一点和底色接近的细节，接缝看不出来。
+         * 不用数组、不套循环：那样写过一版，模拟器一进全屏整个退出。
          */
         private const val EDGE = """uniform shader img; uniform float4 box; uniform float lit;
-half3 calm(half3 c[16], half3 m) {
-    for (int n = 0; n < 4; n++) {
-        float3 s = float3(0); float t = 0;
-        for (int i = 0; i < 16; i++) { float3 e = c[i] - m; float w = 1.0 / (0.004 + dot(e, e)); w *= w; s += c[i] * w; t += w; }
-        m = half3(s / t);
-    }
-    return m;
-}
-half3 look(float2 a, float2 at, float2 deep, float i) { return img.eval(a + at + deep * (1.0 + 5.0 * mod(i, 3.0))).rgb; }
+half3 pick(float2 a, float2 at, float2 deep, float i) { return img.eval(a + at + deep * (1.0 + 5.0 * mod(i, 3.0))).rgb; }
 half3 rim(float2 a, float2 way, float2 deep, float at) {
-    half3 m = half3(0);
-    for (int i = 0; i < 3; i++) { float j = float(i); m += look(a, way * abs(at - 0.004 - j * 0.008), deep, j) / 3.0; }
-    return m;
+    return (pick(a, way * abs(at - 0.004), deep, 0.0) + pick(a, way * abs(at - 0.012), deep, 1.0) + pick(a, way * abs(at - 0.020), deep, 2.0)) / 3.0;
 }
 half3 part(float2 a, float2 way, float2 deep, float k, half3 m) {
-    half3 c[16];
-    for (int i = 0; i < 16; i++) { float j = float(i); c[i] = look(a, way * clamp((k + (j - 7.5) / 14.0) / 6.0, 0.0, 1.0), deep, j); }
-    return calm(c, m);
+    float3 s = float3(0); float t = 0;
+    for (int i = 0; i < 12; i++) {
+        float j = float(i); half3 c = pick(a, way * clamp((k + (j - 5.5) / 10.5) / 6.0, 0.0, 1.0), deep, j);
+        float3 e = c - m; float w = 1.0 / (0.004 + dot(e, e)); w *= w; s += c * w; t += w;
+    }
+    return half3(s / t);
 }
 half4 main(float2 p) {
     float2 lo = box.xy + 1.5, hi = box.zw - 1.5, q = clamp(p, lo, hi);
@@ -932,11 +926,11 @@ half4 main(float2 p) {
     half3 g = rim(a, way * len, side, 0.0), h = rim(a, way * len, side, 1.0);
     half3 b = mix(part(a, way * len, side, k, mix(g, h, half(k / 6.0))), part(a, way * len, side, k + 1.0, mix(g, h, half((k + 1.0) / 6.0))), half(f * f * (3.0 - 2.0 * f)));
     half3 s = half3(0);
-    for (int i = -4; i <= 4; i++) {
-        half3 e = img.eval(clamp(q + way * (float(i) * (1.0 + d * 0.35)), lo, hi)).rgb - b;
+    for (int i = -2; i <= 2; i++) {
+        half3 e = img.eval(clamp(q + way * (float(i) * (2.0 + d * 0.7)), lo, hi)).rgb - b;
         s += e * (1.0 - smoothstep(0.02, 0.08, length(e)));
     }
-    return half4(b + s / 9.0 * half(1.0 - smoothstep(0.0, 40.0, d)), 1) * half(lit);
+    return half4(b + s / 5.0 * half(1.0 - smoothstep(0.0, 40.0, d)), 1) * half(lit);
 }"""
         internal const val BACK = "M14.500 6L8.500 12L14.500 18"
         private const val HOME = "M4.500 11L12 4.500L19.500 11M6.500 9.500V19H17.500V9.500"
