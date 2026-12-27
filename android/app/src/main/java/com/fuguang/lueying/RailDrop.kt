@@ -47,6 +47,9 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     /** 正被手指按着横滑（只有底栏）：头追手指，松手再 [go]。 */
     private var dragging = false
     private var to = at(sel)
+    /** 选中哪格；每格图标许不许亮：只有出发和到达的两格会亮，路过的不变。 */
+    private var goal = sel
+    private val lit = FloatArray(4) { if (it == sel) 1f else 0f }
     private var age = 9f
     private var landed = true
     private var stamp = 0L
@@ -60,6 +63,8 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     private fun at(i: Int) = cell * (i + .5f)
 
     fun go(i: Int, still: Boolean) {
+        goal = i
+        if (still) for (j in lit.indices) lit[j] = if (j == i) 1f else 0f
         // 横滑松手：滑的时候图标已经动过了，落回格子里就行
         if (dragging) {
             dragging = false
@@ -97,7 +102,8 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
     }
 
     private fun quiet() = !dragging && landed && abs(head.x - to - lean) < .02f && abs(head.v) < .2f && abs(tail.x - head.x) < .02f &&
-        abs(stretch.x) + abs(pear.x) < .0008f && abs(stretch.v) < .02f
+        abs(stretch.x) + abs(pear.x) < .0008f && abs(stretch.v) < .02f &&
+        lit.indices.all { abs(lit[it] - if (it == goal) 1f else 0f) < .004f }
 
     private fun step(dt: Float) {
         age += dt
@@ -106,10 +112,13 @@ internal class RailDrop(sel: Int, private val bar: Boolean = false) {
         val sp = 1f - exp(-abs(head.v) / (620f * wide))
         stretch.step(.12f * sp, 900f, dt)
         pear.step(-sign(head.v) * .075f * sp, 900f, dt)
+        val f = 1f - exp(-dt / .04f)
+        // 横滑时手指到哪格哪格亮
+        for (i in lit.indices) lit[i] += ((if (dragging || i == goal) 1f else 0f) - lit[i]) * f
     }
 
-    /** 头盖住第 [i] 格多少：图标跟着从线框变实心。 */
-    fun on(i: Int) = 1f - smooth(12f * wide, 32f * wide, abs(head.x - at(i)))
+    /** 第 [i] 格图标从线框变实心多少：头盖过来才亮，只是路过的不亮。 */
+    fun on(i: Int) = lit[i] * (1f - smooth(12f * wide, 32f * wide, abs(head.x - at(i))))
 
     /** 图标被水带着走多远。 */
     fun ride(i: Int) = (head.x - at(i)) * .22f * on(i)
