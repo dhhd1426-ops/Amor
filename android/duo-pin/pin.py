@@ -29,14 +29,13 @@ def pic(n):
 SEQ = (("滑一次", (up,)), ("滑两次", (up, up)), ("停住一次", (hold,)), ("停住两次", (hold, hold)), ("滑一次再停住", (up, hold)), ("快滑四次", (up,) * 4))
 seen = False
 # 0 什么都不加；1 系统的固定应用；3 shell 关掉主屏和最近任务手势
-for pin, m in ((0, "none"), (1, "none"), (1, "nav"), (3, "none")):
+for pin, m in ((1, "none"), (1, "nav"), (1, "rehide")):
     for name, acts in SEQ:
         sh("cmd statusbar send-disable-flag none; am task lock stop; input keyevent 3"); time.sleep(1.5); sh("am force-stop p.pin; logcat -c")
         sh(f"am start -n p.pin/p.Pin --es m {m} --ei pin {pin}"); time.sleep(4)
         if pin == 1 and not seen: pic("ask"); say("固定的确认框", texts()[:8], top(), sh("dumpsys activity activities | grep -i locktask | head -5"))
         if pin == 1 and "PINNED" not in top():
-            for t in ("Got it", "Start", "OK", "Pin"): 
-                if tap(t): say("点了", t); break
+            sh(f"input tap {W * 236 // 320} {H * 604 // 640}")   # 确认框界面树里读不到，按位置点「Got it」
             time.sleep(2)
         if pin == 1 and not seen: pic("pinned"); seen = True
         if pin == 3: sh("cmd statusbar send-disable-flag home recents"); time.sleep(1)
