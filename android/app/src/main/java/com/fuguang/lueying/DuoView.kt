@@ -473,7 +473,8 @@ class DuoView : Activity() {
     private fun lock(v: Boolean) {
         if (locked == v) return
         locked = v; lock.set(v); lock.contentDescription = if (v) "解锁手势" else "锁住手势"
-        exit.isEnabled = !v
+        // 退出收到锁底下去了：连「能点」也关掉，不然它盖在锁上面，点锁会被它吃掉
+        exit.isEnabled = !v; exit.isClickable = !v
         exit.animate().translationY(if (v) -dp(54f).toFloat() else 0f).scaleX(if (v) .6f else 1f).scaleY(if (v) .6f else 1f).alpha(if (v) 0f else 1f).setDuration(if (v) 220 else 320).setInterpolator(if (v) std else slow)
         grip(v)
     }
@@ -858,9 +859,9 @@ half4 main(float2 p) {
 }"""
         private const val EDGE = """uniform shader img; uniform float4 box; uniform float lit;
 half4 main(float2 p) {
-    float2 lo = box.xy + 0.5, hi = box.zw - 0.5, q = clamp(p, lo, hi);
+    float2 lo = box.xy + 1.5, hi = box.zw - 1.5, q = clamp(p, lo, hi);
     float2 off = abs(p - q); float d = off.x + off.y;
-    if (d < 1.0) return img.eval(p);
+    if (d < 0.01) return img.eval(p);
     float2 way = off.y > off.x ? float2(1, 0) : float2(0, 1);
     half4 s = half4(0);
     for (int i = -4; i <= 4; i++) s += img.eval(clamp(q + way * (float(i) * d * 0.35), lo, hi));

@@ -247,5 +247,5 @@ for i in range(3):
     slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.3); shot(f"c5-swipe{i}") if i == 0 else None; time.sleep(1.2)
 say("锁着上滑三次", top(), "三星收到", heard); slide(3, B // 2, A // 2, B // 2); time.sleep(1); say("锁着侧滑", top())
 press(LX, LY); time.sleep(2); shot("c6-unlocked"); say("解锁", top(), sh("dumpsys accessibility | grep -i 'touchExplorationEnabled' | head -2"))
-slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.4); slide(A // 2, B - 4, A // 2, B // 2); time.sleep(2); say("没锁时上滑", top())
+slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.4); slide(A // 2, B - 4, A // 2, B // 2); time.sleep(2); say("没锁时连着上滑", top(), "三星收到", heard[-3:])
 say("---- 记录 ----\n" + sh(f"cat {D}/files/duo-log.txt")[-2500:]); say("崩溃", crash())

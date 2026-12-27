@@ -607,7 +607,7 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
 
     companion object {
         const val WALL = 41
-        private const val ROCKET = "M12 3c2.600 1.800 4 5 4 8.500l2 2.500v3.500l-3.500 -1.500h-5L6 17.500V14l2 -2.500C8 8 9.400 4.800 12 3M12 18.500v2.500"
+        private const val ROCKET = "M12 2.500c3 2.200 4.200 5.400 4.200 9v5H7.800v-5C7.800 7.900 9 4.700 12 2.500M7.800 11.500L5 14.500V18l2.800 -1.500M16.200 11.500L19 14.500V18l-2.800 -1.500M12 8.500v0.010M10.500 19.200v2M13.500 19.200v2"
         private val CLOUD by lazy { PathParser.createPathFromPathData("M7.500 17.500a4 4 0 0 1 -0.300 -8a5.200 5.200 0 0 1 10 1a3.500 3.500 0 0 1 -0.200 7z") }
         // 头一回摆的时候归到一起的，两个以上才成文件夹
         private val SHOP = listOf("com.taobao.", "com.tmall.", "com.jingdong.", "com.xunmeng.", "com.alibaba.wireless", "com.achievo.vipshop", "com.shizhuang.", "com.cainiao.", "com.suning.", "com.smzdm.", "com.sankuai.", "me.ele")
