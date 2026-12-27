@@ -1,0 +1,37 @@
+name: Publish check APK 650
+
+on:
+  push:
+    branches: [release/check-apk-650]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/17958148231/zip" > artifact.zip
+          echo "670f550a1ebd7ad8900f4ba9852b08f1cc774b04f665724d3976a95c6b29eab2  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-650.apk > amor-650.apk
+          test -s amor-650.apk
+          unzip -tq amor-650.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-650.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-650.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          gh release create app-build-650 amor-650.apk \
+            --target 46c413d673c0c71bf6906eec875f3d90c32d70af --prerelease \
+            --title "Amor 第 650 版" \
+            --notes "沿用 check 分支通过编译的 APK。双机互联：配对改成主机亮 6 位码、遥控输入；全屏时四个角不再切到内容。构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52064427048"
