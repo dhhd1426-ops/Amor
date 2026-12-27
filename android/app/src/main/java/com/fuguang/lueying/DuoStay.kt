@@ -277,6 +277,9 @@ class DuoStay : Service() {
         @Volatile private var trip = -1L
         // 流畅度：动着的时候一秒几帧、三星那头出帧断了几次、路上耽搁了几次
         private var n = 0; private var busy = 0L; private var thin = 0; private var late = 0; private var pts = 0L; private var at = 0L
+        // 手指一直在划的那段：这时画面该一帧接一帧，断了才算真掉帧。光标闪、打字、加载圈本来就慢，不算在里面
+        @Volatile private var slid = 0L; @Volatile private var since = 0L
+        private val steps = ArrayList<Long>()
 
         /** 每收一帧量一下，动了大约半分钟记一条到三星的「最近一次」。停着不动的时候不出帧，不算。 */
         private fun gauge(p: Long) {
@@ -285,13 +288,17 @@ class DuoStay : Service() {
                 n++; busy += far
                 if (far > 34_000) thin++
                 if (near - far > 25_000) late++
+                if (now - slid < 40_000 && at - since > 60_000 && steps.size < 4000) steps += far
             }
             pts = p; at = now
             if (busy > 20_000_000) {
                 val d = video?.cost() ?: 0
-                smooth = "每秒 ${n * 1_000_000L / busy} 帧，三星少帧 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒"
+                val run = steps.sum(); val mid = if (steps.isEmpty()) 0L else steps.sorted()[steps.size / 2]
+                // 比平常隔得久一半以上算掉帧
+                val hand = if (run < 1_000_000) "" else "滑动时每秒 ${steps.size * 1_000_000L / run} 帧，掉帧 ${steps.count { it > mid * 3 / 2 }} 次，最长停 ${steps.max() / 1000} 毫秒；"
+                smooth = "${hand}全部每秒 ${n * 1_000_000L / busy} 帧，慢过 34 毫秒的 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒"
                 say("note 流畅度：$smooth"); Duo.note("流畅度：$smooth")
-                n = 0; busy = 0; thin = 0; late = 0
+                n = 0; busy = 0; thin = 0; late = 0; steps.clear()
             }
         }
 
@@ -344,7 +351,10 @@ class DuoStay : Service() {
             } finally { playing = false; runCatching { t.stop() }; t.release() }
         }
 
-        fun send(b: ByteArray) { out.offer(b) }
+        fun send(b: ByteArray) {
+            if (b.size == 32 && b[0].toInt() == 2 && b[1].toInt() == 2) { val t = System.nanoTime() / 1000; if (t - slid > 40_000) since = t; slid = t }
+            out.offer(b)
+        }
         fun say(s: String) { words.offer(s) }
 
         fun close() {

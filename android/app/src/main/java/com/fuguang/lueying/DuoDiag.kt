@@ -63,13 +63,16 @@ internal object DuoDiag {
         }
         // Amor 前几次是怎么没的：系统清掉的、崩的、自己划掉的，这里看得出来
         if (Build.VERSION.SDK_INT >= 30) add("Amor 上次退出") {
-            ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, 0, 3).joinToString("；") { clock.format(Date(it.timestamp)) + " " + exit(it.reason) }
+            ctx.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(ctx.packageName, 0, 16)
+                // 网页的隔离进程用完就被系统收走，也记在 Amor 名下，不是 Amor 退了
+                .filter { it.processName == ctx.packageName }.take(3)
+                .joinToString("；") { clock.format(Date(it.timestamp)) + " " + exit(it.reason) + if (it.reason == 13) it.description?.let { d -> "：" + d.take(60) } ?: "" else "" }
         }
         return out
     }
 
     private val clock get() = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
-    private fun exit(r: Int) = when (r) { 1 -> "自己退的"; 2 -> "被系统清掉"; 3 -> "内存不够被清"; 4, 5 -> "崩了"; 6 -> "没反应"; 9 -> "占用太多被清"; 10 -> "用户划掉"; 11 -> "用户停掉"; 14 -> "被冻结后清掉"; 16 -> "装了新版"; else -> "其他（$r）" }
+    private fun exit(r: Int) = when (r) { 1 -> "自己退的"; 2 -> "被系统清掉"; 3 -> "内存不够被清"; 4, 5 -> "崩了"; 6 -> "没反应"; 9 -> "占用太多被清"; 10 -> "用户划掉"; 11 -> "用户停掉"; 14 -> "被冻结后清掉"; 16 -> "装了新版"; 13 -> "系统收走"; else -> "其他（$r）" }
 
     fun pack(ctx: Context): String = JSONObject().put("r", JSONArray().apply { mine(ctx).forEach { put(JSONArray().put(it.name).put(it.value).put(when (it.ok) { null -> 0; true -> 1; false -> -1 })) } }).put("l", tail()).toString()
 
