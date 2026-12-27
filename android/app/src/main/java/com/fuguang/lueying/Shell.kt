@@ -175,14 +175,17 @@ internal fun sideScale(fold: Boolean, q: Float, f: Float): Float =
 /** 比卡亮一档的块（原型 --block）、再亮一档（--up）。 */
 internal val ShellBlock: Color get() = Skin.tint(.5f)
 internal val ShellUp: Color get() = veil(if (Skin.light) .1f else .06f).compositeOver(Skin.tint(.5f))
+/** 导航选中的底。渐变主题不用白的，和白色主题同一块灰（用户：「渐变色统一按照这个灰色来」），实色，不被底下的渐变染色；别的主题就是 [ShellBlock]。 */
+private val ShellNav: Color get() = if (Skin.grad) Color(0xFFECEAE5) else ShellBlock
+
 /**
- * 导航的水在途中的颜色，停下都回到 [ShellBlock]。渐变、暗黑的色块本来就清楚，全程不变色；白色主题同色加深一点点。
+ * 导航的水在途中的颜色，停下都回到 [ShellNav]。渐变、暗黑的色块本来就清楚，全程不变色；白色主题同色加深一点点。
  * 磨砂看导航边上的壁纸（[dim]，[NavShade] 量的）：暗的地方原色看不见，透亮；亮的地方还是原色，只加实。
  */
 private fun shellWet(dim: Boolean): Color = when {
     Skin.frost -> if (dim) veil(.16f) else Skin.tint(.8f)
     Skin.id == Skin.LIGHT -> Color(0xFFE5E2DA)
-    else -> ShellBlock
+    else -> ShellNav
 }
 
 /** 量导航边上的壁纸亮不亮：手指按下时从窗口上截一小条没有图标的边，动图、视频壁纸也量得到。量不到就保持上一次的。 */
@@ -716,11 +719,11 @@ internal fun ShellTabs(modifier: Modifier = Modifier) {
     var tipText by remember { mutableStateOf("") }
     if (hov >= 0) tipText = Shell.title(Shell.order[hov])
 
-    val block = ShellBlock
+    val block = ShellNav
     val shade = remember { NavShade() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val wet = shellWet(shade.dim)
-    // 浅色主题按下是白的，和色块一家，不压灰
+    // 浅色主题按下是半透的色块颜色，和色块一家
     val press = if (Skin.light) shellWet(false).copy(alpha = .5f) else veil(.095f)
     val off = TabOff
     val ink = Page.ink
@@ -864,7 +867,7 @@ internal fun ShellRail(modifier: Modifier, onNew: () -> Unit, onSearch: () -> Un
     val sel = Shell.order.indexOf(Shell.tab).coerceAtLeast(0)
     val cells = remember { List(4) { TabCell(it == sel) } }
     val paths = remember { TabPaths() }
-    val block = ShellBlock
+    val block = ShellNav
     val shade = remember { NavShade() }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val wet = shellWet(shade.dim)
