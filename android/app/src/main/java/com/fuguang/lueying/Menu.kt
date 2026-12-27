@@ -48,10 +48,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.innerShadow
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -304,7 +311,7 @@ internal fun ConvLine(
 
 /**
  * 底部一排（原型 YTMqZa8Qmre2mT8EdoxNzm）：齿轮（去「我的」，开着时外面一圈杏色）、搜索、新对话。
- * 齿轮是深蓝灰的实心钮、新对话是带弧面的实心钮，都有高光和投影；搜索是透明磨砂胶囊，只磨身后的列表。
+ * 齿轮固定暗、新对话固定白，质感和高度一样；中间的搜索是压进去的凹槽。
  */
 @Composable
 private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, onSearch: () -> Unit, onNew: () -> Unit) {
@@ -317,20 +324,23 @@ private fun SideFoot(modifier: Modifier, haze: HazeState, onMine: () -> Unit, on
     ) {
         SideGear(onMine)
         val pill: Shape = RoundedCornerShape(50)
+        // 磨砂主题先把身后的列表磨糊，凹槽压在上面
         FootKey(
             onSearch, "搜索", Modifier.weight(1f).height(46.dp), pill, lift = 0.dp,
-            face = Modifier
-                .hazeEffect(haze, HazeStyle(backgroundColor = panel, tints = listOf(HazeTint(veil(.1f))), blurRadius = 14.dp, noiseFactor = 0f, fallbackTint = HazeTint(ShellBlock)))
-                .border(1.dp, veil(.08f), pill),
-        ) { Txt("搜索", Page.muted, 15.sp, Modifier.align(Alignment.CenterStart).padding(start = 18.dp), maxLines = 1) }
+            face = (if (Skin.frost) Modifier.hazeEffect(haze, HazeStyle(backgroundColor = panel, tints = emptyList<HazeTint>(), blurRadius = 14.dp, noiseFactor = 0f, fallbackTint = HazeTint(ShellBlock))) else Modifier).groove(pill),
+        ) {
+            Row(Modifier.align(Alignment.CenterStart).padding(start = 15.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                SvgIcon(SideIcons.search, GrooveInk, 20.dp, stroke = 1.6f)
+                Txt("搜索", GrooveInk, 15.sp, maxLines = 1)
+            }
+        }
         SideNew(onNew)
     }
 }
 
-/** 齿轮（去「我的」，开着时外面一圈杏色）：磨砂主题是高级灰的磨砂玻璃（GlassKey.kt，安卓 13 起），别的主题和老系统是深蓝灰实心钮。侧栏底下和宽屏左边一列共用。 */
+/** 齿轮（去「我的」，开着时外面一圈杏色）：每个主题都是暗的，磨砂主题是暗灰的磨砂玻璃（GlassKey.kt，安卓 13 起），别的主题和老系统是实心。侧栏底下和宽屏左边一列共用。 */
 @Composable
 internal fun SideGear(onMine: () -> Unit) {
-    val hi = if (Skin.light) .3f else 1f
     val haze = LocalHaze.current
     val glass = Skin.frost && haze != null && glassOk
     FootKey(
@@ -339,28 +349,46 @@ internal fun SideGear(onMine: () -> Unit) {
             .drawBehind { if (MineCard.open) drawCircle(SideWarm, size.minDimension / 2 + 1.5.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())) },
         CircleShape, lift = 6.dp,
         face = if (glass) Modifier else Modifier
-            .background(Brush.verticalGradient(if (Skin.light) listOf(ShellBlock, ShellUp) else listOf(Color(0xFF313748), Color(0xFF262B39))))
-            .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .14f * hi), .5f to Color.White.copy(alpha = .07f * hi), 1f to Color.White.copy(alpha = .04f * hi)), CircleShape),
+            .background(Brush.verticalGradient(listOf(Color(0xFF444446), Color(0xFF303032))))
+            .border(1.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .2f), .5f to Color.White.copy(alpha = .08f), 1f to Color.White.copy(alpha = .04f)), CircleShape),
     ) {
         if (glass && haze != null && android.os.Build.VERSION.SDK_INT >= 33) {
             GlassFace(haze) { if (Shell.wide) Shell.sideDim() else 0f }
             SvgIcon(gearIc, Color.Black.copy(alpha = .35f), 22.dp, stroke = 1.9f, modifier = Modifier.align(Alignment.Center).offset(y = 1.dp))
         }
-        SvgIcon(gearIc, Page.ink, 22.dp, stroke = 1.5f, modifier = Modifier.align(Alignment.Center))
+        SvgIcon(gearIc, Color(0xFFF7F6F2), 22.dp, stroke = 1.5f, modifier = Modifier.align(Alignment.Center))
     }
 }
 
-/** 新对话：带弧面的实心钮。侧栏底下和宽屏左边一列共用。 */
+/** 新对话：每个主题都是白的，质感、浮起的高度和齿轮一样。侧栏底下和宽屏左边一列共用。 */
 @Composable
 internal fun SideNew(onNew: () -> Unit) {
-    val hi = if (Skin.light) .3f else 1f
-    val ink = Page.ink
     FootKey(
-        onNew, "新对话", Modifier.size(44.dp), CircleShape, lift = 10.dp,
+        onNew, "新对话", Modifier.size(44.dp), CircleShape, lift = 6.dp,
         face = Modifier
-            .background(Brush.verticalGradient(listOf(lerp(ink, Color.White, .5f), ink, lerp(ink, Color.Black, .08f))))
-            .border(1.5.dp, Brush.verticalGradient(0f to Color.White.copy(alpha = .9f * hi), .45f to Color.Transparent), CircleShape),
-    ) { SvgIcon(newIc, Skin.onInk, 22.dp, stroke = 1.6f, modifier = Modifier.align(Alignment.Center)) }
+            .background(Brush.verticalGradient(listOf(Color.White, Color(0xFFEFEFED))))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White, Color.White.copy(alpha = .5f))), CircleShape),
+    ) { SvgIcon(newIc, Color(0xFF1B1B19), 22.dp, stroke = 1.5f, modifier = Modifier.align(Alignment.Center)) }
+}
+
+/** 凹槽里的字和放大镜。 */
+internal val GrooveInk: Color get() = Page.ink.copy(alpha = .64f)
+
+/** 搜索框的凹槽（原型 17fghEpqmWBymYKcwAamgf 的「深凹」）：比底色深一层，上沿一道内阴影，下沿一线高光，像压进去的。侧栏底下和「全部对话」的底条共用。 */
+internal fun Modifier.groove(shape: Shape): Modifier {
+    val light = Skin.light
+    val fill = if (Skin.frost) Color.Black.copy(alpha = .4f) else if (light) Skin.ink.copy(alpha = .12f) else Color(0xFF050505)
+    val dark = if (light) Skin.ink else Color.Black
+    val shine = Color.White.copy(alpha = if (light) .9f else .2f)
+    return background(fill, shape)
+        .drawWithCache {
+            // 下沿那一线：整块减去往上挪 1dp 的自己
+            val all = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+            val up = Path().apply { addPath(all, Offset(0f, -1.dp.toPx())) }
+            val rim = Path().apply { op(all, up, PathOperation.Difference) }
+            onDrawBehind { drawPath(rim, shine) }
+        }
+        .innerShadow(shape, Shadow(radius = 5.dp, color = dark.copy(alpha = if (light) .34f else .75f), offset = DpOffset(0.dp, 2.dp)))
 }
 
 /** 底栏的一颗：按下 100ms 缩到 .88、投影收紧；松手弹过头（1.10 → .96 → 1.02）再落定，共 550ms。[face] 画它的底，[lift] 是平时浮起的高度。 */
