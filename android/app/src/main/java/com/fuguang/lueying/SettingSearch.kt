@@ -88,7 +88,7 @@ internal object SettingIndex {
         SettingSpot("icon", "图标", "我的 › 主题", "图标 桌面 app 图标 换图标", "theme"),
         SettingSpot("backup", "备份", "我的 › 其他", "备份 导出 恢复 还原 迁移 换手机", "mine"),
         SettingSpot("about", "关于 Amor", "我的 › 其他", "关于 版本 背景 作品 版权", "about"),
-    )
+    ) + if (HideBar.here) listOf(SettingSpot("hidebar", "隐藏状态栏", "我的 › 功能", "隐藏状态栏 状态栏 小米 澎湃 桌面 锁屏 全屏 信号 电量 时间", "features")) else emptyList()
 
     /** 名字开头对上的最前，名字里有的其次，别的叫法对上的最后。 */
     fun find(q: String): List<SettingSpot> {

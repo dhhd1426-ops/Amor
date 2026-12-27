@@ -44,6 +44,7 @@ private val warm: Color get() = Skin.accent
 private val globe = Ic("M4 12h16M12 4c2.4 2.5 2.4 13.5 0 16M12 4c-2.4 2.5-2.4 13.5 0 16", circles = listOf(floatArrayOf(12f, 12f, 8f)))
 private val chevron = Ic("M9.5 6l6 6-6 6")
 private val check = Ic("M5 12.5l4.5 4.5L19 7.5")
+private val barIc = Ic("M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3M7 7.500h10")
 private val plus = Ic("M12 5v14M5 12h14")
 private val play = Ic("M8 5.5v13l10.5-6.5Z")
 
@@ -121,6 +122,15 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
             Spacer(Modifier.width(4.dp))
             SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
         }
+        }
+        // 隐藏状态栏（HideBar.kt）：只有小米有。点开是授权和诊断
+        if (HideBar.here) {
+            Spacer(Modifier.height(6.dp))
+            Column(Modifier.spot("hidebar")) {
+                MineRow(7, 1f, "隐藏状态栏", if (HideBar.busy) "正在生效" else if (!HideBar.on) (if (HideBar.wide) "还没放出来，点开再试" else "") else if (HideBar.wide) "桌面、锁屏、抖音都藏着" else "只藏了 Amor", { HideBar.open() }, glyph = { SvgIcon(barIc, warm, 19.dp, stroke = 1.6f) }) {
+                    CardSwitch(HideBar.on, "隐藏状态栏") { v -> HideBar.set(v); if (v && !HideBar.granted) HideBar.open(false) }
+                }
+            }
         }
     }
 }

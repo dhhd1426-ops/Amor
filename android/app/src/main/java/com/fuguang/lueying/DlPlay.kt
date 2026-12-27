@@ -46,8 +46,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -287,11 +285,11 @@ internal fun DlFull(d: Dl?) {
     val ctx = LocalContext.current
     DisposableEffect(Unit) {
         val a = ctx.activity()
-        a?.let { WindowInsetsControllerCompat(it.window, it.window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE } }
+        a?.let { HideBar.full(it.window, true) }
         if (pl.videoSize.width >= pl.videoSize.height) a?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose {
             a?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            a?.let { WindowInsetsControllerCompat(it.window, it.window.decorView).show(WindowInsetsCompat.Type.systemBars()) }
+            a?.let { HideBar.full(it.window, false) }
         }
     }
     val k by animateFloatAsState(1f, tween(260, easing = Curves.decel), label = "dlfull")

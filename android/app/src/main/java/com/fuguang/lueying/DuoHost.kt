@@ -106,11 +106,18 @@ class DuoHost : Service() {
         val ok = runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(ID, status(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, status())
         }.isSuccess
-        if (!ok || Duo.role != "host" || !Duo.awake) { stopSelf(); return START_NOT_STICKY }
+        // 隐藏状态栏（HideBar）也借这里授权：那台不当主机，只配对，不等对面
+        val host = Duo.role == "host" && Duo.awake
+        val lend = HideBar.asking && (i?.action == "pair" || i?.action == "code")
+        if (!ok || !host && !lend) { stopSelf(); return START_NOT_STICKY }
         when (i?.action) {
             "pair" -> startPair()
             "code" -> takeCode(i)
             "off" -> { off(this); return START_NOT_STICKY }
+        }
+        if (!host) {
+            android.os.Handler(mainLooper).postDelayed({ if (HideBar.asking && !(Duo.role == "host" && Duo.awake)) { HideBar.asking = false; stopSelf() } }, 600_000)
+            return START_NOT_STICKY
         }
         me = this
         // 头一回要造证书，慢的机器得好几秒，别占着界面
@@ -135,7 +142,7 @@ class DuoHost : Service() {
     private fun pi(action: String, mutable: Boolean = false) = PendingIntent.getService(this, action.hashCode(), Intent(this, DuoHost::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or if (mutable && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else if (mutable) 0 else PendingIntent.FLAG_IMMUTABLE)
 
     private fun status(): Notification = Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_notify)
-        .setContentTitle(if (Duo.live) "正在 ${Duo.peer.ifEmpty { "另一台" }} 上使用" else "双机互联")
+        .setContentTitle(if (HideBar.asking) "隐藏状态栏" else if (Duo.live) "正在 ${Duo.peer.ifEmpty { "另一台" }} 上使用" else "双机互联")
         .setOngoing(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PUBLIC)
         .setContentIntent(PendingIntent.getActivity(this, ID, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
         .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "关闭", pi("off")).build())
@@ -171,6 +178,11 @@ class DuoHost : Service() {
             Duo.grant(true); Duo.pairNote = ""
             say("已授权")
             runCatching { DuoAdb.settle(this) }.onFailure { Duo.note("授权后试连：" + why(it)) }
+            if (HideBar.asking) {
+                say(HideBar.paired())
+                Thread.sleep(3000)
+                if (Duo.role != "host" || !Duo.awake) stopSelf()
+            }
         }
     }
 
