@@ -1,0 +1,31 @@
+name: Duo far
+
+# 出门也能连：编 EasyTier 的安卓库。只在开发分支跑，不出安装包
+on:
+  push:
+    branches: [claude/project-thread-axk8ju]
+    paths: ["android/duo-far/**", ".github/workflows/duo-far.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  lib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        id: lib
+        with:
+          path: android/app/build/duo-far
+          key: duo-far-${{ matrix.abi }}-${{ hashFiles('android/duo-far/build.sh') }}
+      - if: steps.lib.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          bash android/duo-far/build.sh "$ANDROID_HOME" ${{ matrix.abi }} "$PWD/android/app/build/duo-far/${{ matrix.abi }}/libeasytier_android_jni.so" 2>&1 | tee b.log || { grep -E '^error|error:|panicked' -A6 b.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done; tail -n 12 b.log | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+      - run: f=$(ls android/app/build/duo-far/*/*.so); echo "::notice::$(ls -la $f) $(sha256sum $f | cut -c1-16) $(readelf -lW $f | grep LOAD | awk '{print $NF}' | sort -u | tr '\n' ' ')"
