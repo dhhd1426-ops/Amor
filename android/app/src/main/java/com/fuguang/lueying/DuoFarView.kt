@@ -7,6 +7,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -48,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,7 +99,13 @@ class DuoFarView : ComponentActivity() {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)   // 这页要填服务器密码，不进截图和最近任务
         Duo.init(this); Skin.init(Prefs(this))
-        setContent { Box(Modifier.fillMaxSize().background(Page.ground), Alignment.TopCenter) { FarPage { finish() } } }
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        setContent {
+            // 图标深浅跟 Amor 的主题走，不跟系统的
+            val light = Skin.light
+            SideEffect { bars.isAppearanceLightStatusBars = light; bars.isAppearanceLightNavigationBars = light }
+            Box(Modifier.fillMaxSize().background(Page.ground), Alignment.TopCenter) { FarPage { finish() } }
+        }
     }
 
     companion object { fun open(ctx: Context) = ctx.startActivity(Intent(ctx, DuoFarView::class.java)) }
