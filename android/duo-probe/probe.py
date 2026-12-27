@@ -1,0 +1,160 @@
+"""双机互联：在模拟器里当一回「小米」，反复走「上滑看最近任务，点卡片回应用」，看画面和回话停没停。
+用法：probe.py <安装包>。结果写到 /tmp/tr/report.txt，画面写到 /tmp/tr/v.h264。"""
+import base64, json, os, re, socket, ssl, struct, subprocess, sys, threading, time
+
+P = "com.fuguang.lueying"
+OUT = "/tmp/tr"
+os.makedirs(OUT, exist_ok=True)
+rep = open(OUT + "/report.txt", "w")
+
+
+def say(*a):
+    s = time.strftime("%H:%M:%S ") + " ".join(str(x) for x in a)
+    print(s, flush=True); rep.write(s + "\n"); rep.flush()
+
+
+def sh(c, t=40):
+    try:
+        return subprocess.run(["adb", "shell", c], capture_output=True, text=True, timeout=t, errors="replace").stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "(命令超时)"
+
+
+def adb(*a): return subprocess.run(["adb", *a], capture_output=True, text=True, errors="replace").stdout.strip()
+
+
+def read(s, n):
+    b = b""
+    while len(b) < n:
+        d = s.recv(n - len(b))
+        if not d: raise EOFError
+        b += d
+    return b
+
+
+class Phone:
+    def __init__(self, port, tok):
+        self.port, self.tok = port, tok
+        self.pong = self.frame = self.last = 0.0; self.rtt = []; self.n = 0; self.dead = ""; self.gap = 0.0; self.drop = 0.0
+        self.cmd = self.dial({"k": "open", "w": 1080, "h": 2400, "dpi": 480, "hevc": False})
+        r = json.loads(self.line(self.cmd)); say("open:", r)
+        self.sid = r["sid"]
+        self.ctl = self.dial({"k": "c", "sid": self.sid}); self.v = self.dial({"k": "v", "sid": self.sid}); self.a = self.dial({"k": "a", "sid": self.sid})
+        for f in (self.words, self.video, self.audio, self.ask): threading.Thread(target=self.run, args=(f,), daemon=True).start()
+
+    def dial(self, o):
+        c = ssl.create_default_context(); c.check_hostname = False; c.verify_mode = ssl.CERT_NONE
+        s = c.wrap_socket(socket.create_connection(("127.0.0.1", self.port), 20)); s.settimeout(60)
+        s.sendall((json.dumps({**o, "t": self.tok}) + "\n").encode()); return s
+
+    def line(self, s):
+        b = b""
+        while not b.endswith(b"\n"): b += read(s, 1)
+        return b.decode()
+
+    def run(self, f):
+        try: f()
+        except Exception as e:
+            if not self.dead: self.dead = f"{f.__name__}: {e!r}"; say("断了", self.dead)
+
+    def ask(self):
+        while not self.dead: self.last = time.time(); self.cmd.sendall(b"ping\n"); time.sleep(.5)
+
+    def words(self):
+        while True:
+            t = self.line(self.cmd).strip()
+            if t == "pong":
+                now = time.time()
+                if self.pong: self.gap = max(self.gap, now - self.pong)
+                self.pong = now
+
+    def video(self):
+        read(self.v, 4); f = open(OUT + "/v.h264", "wb")
+        while True:
+            h = read(self.v, 12)
+            if h[0] & 0x80: say("尺寸", struct.unpack(">II", h[4:])); continue
+            f.write(read(self.v, struct.unpack(">I", h[8:])[0])); f.flush(); self.n += 1
+            now = time.time()
+            if self.frame: self.drop = max(self.drop, now - self.frame)
+            self.frame = now
+
+    def audio(self):
+        while True: read(self.a, 1024)
+
+    def tell(self, s): self.cmd.sendall((s + "\n").encode())
+
+    def tap(self, x, y, up=.08):
+        for act in (0, 1):
+            self.ctl.sendall(struct.pack(">BBqiihhHii", 2, act, 1, x, y, 1080, 2400, 0 if act else 65535, 0, 0)); time.sleep(up)
+
+
+def adj():
+    pid = sh(f"pidof {P}").split(" ")[0]
+    t = sh(f"cat /proc/{pid}/oom_score_adj; dumpsys activity processes {P} | grep -oE 'curProcState=[0-9]+|setProcState=[0-9]+|isFrozen=[a-z]+|frozen=[a-z]+' | sort -u | head -5")
+    return pid + " adj " + t.replace("\n", " ")
+
+
+def top(vd):
+    return " | ".join(re.findall(r"ResumedActivity[:=].*?u0 (\S+)", sh("dumpsys activity activities | grep -E 'ResumedActivity'")))
+
+
+adb("root"); time.sleep(3); adb("wait-for-device")
+say("安装", adb("install", "-r", "-g", sys.argv[1])[-60:])
+sh(f"am start -n {P}/.MainActivity"); time.sleep(12)
+sh(f"am force-stop {P}")
+xml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">host</string><boolean name=\"awake\" value=\"true\"/><boolean name=\"granted\" value=\"true\"/></map>"
+open("/tmp/duo.xml", "w").write(xml); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
+D = f"/data/data/{P}"
+say(sh(f"mkdir -p {D}/shared_prefs; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; O=$(stat -c %u:%g {D}); chown $O {D}/shared_prefs {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; ls -lZ {D}/shared_prefs/duo.xml"))
+adb("unroot"); time.sleep(4); adb("wait-for-device")   # 授权进程要以 shell 身份跑
+sh(f"am start -n {P}/.MainActivity"); time.sleep(8); sh("input keyevent 3"); time.sleep(2)
+
+
+def join():
+    t = sh(f"content call --uri content://{P}.duo --method join --arg eA")
+    m = re.search(r"\bd=([\w-]+)", t)
+    if not m: say("问不到", t[:300]); return {}
+    return json.loads(base64.urlsafe_b64decode(m[1] + "=" * (-len(m[1]) % 4)))
+
+
+r = join()
+if r.get("boot"): say("拉起授权进程", sh(r["boot"])); time.sleep(4); r = join()
+if "code" not in r: say("没拿到码", r); say(sh("logcat -d | grep -iE 'lueying|AndroidRuntime' | tail -30")); sys.exit(0)
+code = json.loads(r["code"]); port = code["port"]
+adb("forward", f"tcp:{port}", f"tcp:{port}")
+f = Phone(port, code["t"]); time.sleep(5)
+vd = re.findall(r"virtual:|mDisplayId=(\d+)", sh("dumpsys display | grep -E 'mDisplayId='")); vd = max(int(x) for x in vd if x)
+say("虚拟屏", vd, "连上后", adj())
+apps = []
+for p in ("com.android.settings", "com.google.android.deskclock", "com.android.chrome", "com.google.android.apps.messaging", "com.google.android.contacts", "com.google.android.apps.photos"):
+    c = sh(f"cmd package resolve-activity --brief -c android.intent.category.LAUNCHER {p}").splitlines()[-1:]
+    if c and "/" in c[0]: apps.append(c[0])
+say("应用", apps)
+for c in apps[:4]: sh(f"am start --display {vd} -n {c}"); time.sleep(4)
+say("开完应用", top(vd), adj())
+
+
+def turn(i, x):
+    """走一遍：最近任务，点第 x 处的卡片，看后面 12 秒。"""
+    f.tell("recents"); time.sleep(3)
+    a = top(vd); b = adj(); f.gap = f.drop = 0.0; n = f.n
+    f.tap(x, 1110); seen = []
+    for _ in range(6): time.sleep(.4); seen.append(adj().split("adj ")[-1])
+    time.sleep(8)
+    say(f"第{i}遍 最近任务时[{a}] {b} -> 点后[{top(vd)}] {adj()} 期间{sorted(set(seen))} 新帧{f.n - n} 画面最长停{f.drop:.1f}s 回话最长隔{f.gap:.1f}s 离上次回话{time.time() - f.pong:.1f}s {f.dead}")
+
+
+for i in range(1, 9):
+    if f.dead: break
+    turn(i, 950 if i % 2 else 450)
+sh("input keyevent 223"); time.sleep(3); say("主屏关了", sh("dumpsys power | grep mWakefulness="))
+for i in range(9, 17):
+    if f.dead: break
+    turn(i, 950 if i % 2 else 450)
+if not f.dead:
+    say("对照：手动冻住 Amor", sh(f"am freeze {P}")); f.gap = 0; time.sleep(12)
+    say(f"冻住 12 秒：离上次回话{time.time() - f.pong:.1f}s 离上一帧{time.time() - f.frame:.1f}s", adj(), "adb 还通:", sh("echo ok"))
+    say(sh(f"am unfreeze {P}")); time.sleep(5); say(f"解冻后离上次回话{time.time() - f.pong:.1f}s", f.dead)
+say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-3500:])
+say("---- 退出 ----\n" + sh(f"dumpsys activity exit-info {P} | grep -E 'timestamp|reason|description' | head -20"))
+say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|scrcpy|am_kill|am_anr|am_proc_died|Freez|freez' | tail -40")[-3500:])

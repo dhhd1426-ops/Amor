@@ -248,6 +248,8 @@ class DuoHost : Service() {
         @Volatile private var lastErr = ""
         @Volatile private var closed = false
         private val gotVd = CountDownLatch(1)
+        private val over = CountDownLatch(1)
+        fun stay() = over.await()
         private val began = System.currentTimeMillis()
         private var blacks = 0
         private val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
@@ -263,6 +265,7 @@ class DuoHost : Service() {
             require(w in 320..8192 && h in 320..8192 && dpi in 80..900) { "屏幕尺寸不对" }
             cpu.acquire(3600_000L); wifi.acquire()
             DuoSh.ensure(this@DuoHost)
+            thread(name = "duo-hold") { hold() }
             // shell 读得到 App 的外部目录，拷到 /data/local/tmp 再跑（scrcpy 的规矩位置，别的 App 改不了）
             val src = File(getExternalFilesDir(null), "scrcpy-server")
             assets.open("duo/scrcpy-server").use { i -> src.outputStream().use { i.copyTo(it) } }
@@ -290,6 +293,18 @@ class DuoHost : Service() {
                 DuoDiag.Row("出帧节拍", hz.ifEmpty { "还没量" }, if (hz.contains("限在")) false else null)) }
             nm.notify(ID, status())
             thread(name = "duo-watch") { runCatching { watch() }.onFailure { if (!closed) Duo.note("看守停了：" + why(it)) } }
+        }
+
+        /**
+         * 让 shell 一直拉着 Amor 的手（占着 DuoDoor 的一次调用不放），整场都算「正在被系统前台的人用」。
+         * 只靠前台服务不够：桌面和最近任务是 Amor 自己的界面，点开别的应用的那一刻 Amor 从最前面退下来，
+         * 正是系统收拾后台的时候，画面和命令又都从 Amor 这里过，被冻住就整个停下、断开。
+         */
+        private fun hold() {
+            while (!closed) {
+                runCatching { DuoSh.open("shell:content call --uri content://$packageName.duo --method hold").let { p -> try { val b = ByteArray(256); while (p.input.read(b, 0, b.size) >= 0) Unit } finally { p.close() } } }
+                if (!closed) Thread.sleep(2000)
+            }
         }
 
         /** 服务端要一会儿才把口子开出来，没开之前连会被拒，隔 100 毫秒再试。 */
@@ -577,6 +592,7 @@ class DuoHost : Service() {
 
         fun close(reason: String, tellEnd: Boolean = false) {
             synchronized(this) { if (closed) return; closed = true }
+            over.countDown()
             Duo.note("结束：$reason，共 ${(System.currentTimeMillis() - began) / 60_000} 分钟，黑过 $blacks 次")
             if (session === this) { session = null; DuoDiag.session = null; Duo.live = false; if (!quit) nm.notify(ID, status()) }
             // 断开按钮在主线程上点，连接的事放后台做
@@ -609,6 +625,9 @@ class DuoHost : Service() {
         // 服务可能在人填码时被重建，端口放在进程里
         @Volatile private var pairHost = "127.0.0.1"
         @Volatile private var pairPort = 0
+
+        /** 这一场没结束就不返回，给 [DuoDoor] 用。没有在用就马上返回。 */
+        fun stay() { me?.session?.stay() }
 
         /** 给人看的原因。系统给的英文换成中文，原文留在记录里（[raw]）。 */
         fun why(e: Throwable?): String {
