@@ -176,10 +176,10 @@ internal object DuoUsb {
         thread(name = "duo-usb-bridge") {
             while (!s.isClosed) { val a = runCatching { s.accept() }.getOrNull() ?: continue; thread(name = "duo-usb-pipe") { pipe(a, c, far) } }
         }
-        val fresh = Duo.peer.isEmpty()
+        val fresh = Duo.peer.isEmpty() || Duo.need
         Duo.put("code", host.toString()); Duo.link(host.optString("n").ifBlank { "另一台" })
         port = s.localPort; note = ""
-        if (fresh) Duo.fresh = true
+        if (fresh) { Duo.lack(false); Duo.fresh = true }
         DuoStay.moved()
         // 线断了 adb 连接自己会结束；线还在、那头却不吭声的，只有问了才知道
         thread(name = "duo-usb-watch") {

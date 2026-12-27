@@ -36,7 +36,7 @@ class Phone:
     def __init__(self, port, tok):
         self.port, self.tok = port, tok
         self.pong = self.frame = self.last = 0.0; self.rtt = []; self.n = 0; self.dead = ""; self.gap = 0.0; self.drop = 0.0
-        self.cmd = self.dial({"k": "open", "w": 1080, "h": 2400, "dpi": 480, "hevc": False})
+        self.cmd = self.dial({"k": "open", "w": 1080, "h": 2400, "dpi": 480, "hevc": False, "bars": "143,60"})
         r = json.loads(self.line(self.cmd)); say("open:", r)
         self.sid = r["sid"]
         self.ctl = self.dial({"k": "c", "sid": self.sid}); self.v = self.dial({"k": "v", "sid": self.sid}); self.a = self.dial({"k": "a", "sid": self.sid})
@@ -133,6 +133,19 @@ for p in ("com.android.settings", "com.google.android.deskclock", "com.android.c
 say("应用", apps)
 for c in apps[:4]: sh(f"am start --display {vd} -n {c}"); time.sleep(4)
 say("开完应用", top(vd), adj())
+say("系统栏窗口", sh("dumpsys window windows | grep -E 'Window #.*Amor(Status|Navigation)Bar'"))
+say("留白", sh(f"dumpsys window displays | grep -A400 'mDisplayId={vd}' | grep -E 'InsetsSource .*(statusBars|navigationBars)' | head -4"))
+f.shots = []
+
+
+def frame(name):
+    """这会儿的画面在码流里的位置，拿下来再抽。"""
+    time.sleep(1); f.shots.append(name + " " + str(f.n)); open(OUT + "/shots.txt", "w").write("\n".join(f.shots))
+
+
+for c in apps[:5]: sh(f"am start --display {vd} -n {c}"); time.sleep(4); frame(c.split("/")[0].split(".")[-1])
+f.tell("home"); time.sleep(2); frame("desk")
+f.tap(540, 1300, .05); time.sleep(3)
 
 
 def turn(i, x):
@@ -145,17 +158,58 @@ def turn(i, x):
     say(f"第{i}遍 最近任务时[{a}] {b} -> 点后[{top(vd)}] {adj()} 期间最高{max(int(x.split()[0]) for x in seen if x.split() and x.split()[0].lstrip('-').isdigit())} 新帧{f.n - n} 画面最长停{f.drop:.1f}s 回话最长隔{f.gap:.1f}s 离上次回话{time.time() - f.pong:.1f}s {f.dead}")
 
 
-for i in range(1, 9):
+for i in range(1, 4):
     if f.dead: break
     turn(i, 950 if i % 2 else 450)
 sh("input keyevent 223"); time.sleep(3); say("主屏关了", sh("dumpsys power | grep mWakefulness="))
-for i in range(9, 17):
+for i in range(4, 6):
     if f.dead: break
     turn(i, 950 if i % 2 else 450)
-if not f.dead:
-    say("对照：手动冻住 Amor", sh(f"am freeze {P}")); f.gap = 0; time.sleep(12)
-    say(f"冻住 12 秒：离上次回话{time.time() - f.pong:.1f}s 离上一帧{time.time() - f.frame:.1f}s", adj(), "adb 还通:", sh("echo ok"))
-    say(sh(f"am unfreeze {P}")); time.sleep(5); say(f"解冻后离上次回话{time.time() - f.pong:.1f}s", f.dead)
 say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-3500:])
 say("---- 退出 ----\n" + sh(f"dumpsys activity exit-info {P} | grep -E 'timestamp|reason|description' | head -20"))
 say("---- 日志 ----\n" + sh("logcat -d | grep -E 'FATAL|ANR in|AndroidRuntime|scrcpy|am_kill|am_anr|am_proc_died|reez.*lueying' | tail -40")[-3500:])
+
+
+# ---- 配对页长什么样：拿一个假主机在网关上答话 ----
+def shot(n): sh(f"screencap -p /sdcard/{n}.png"); adb("pull", f"/sdcard/{n}.png", f"{OUT}/{n}.png")
+
+
+def hit(t, tries=6):
+    for _ in range(tries):
+        sh("uiautomator dump /sdcard/u.xml"); x = sh("cat /sdcard/u.xml")
+        m = re.search(r'(?:text|content-desc)="' + t + r'[^"]*"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        if m:
+            a = [int(v) for v in m.groups()]; sh(f"input tap {(a[0] + a[2]) // 2} {(a[1] + a[3]) // 2}"); time.sleep(1.5); return True
+        time.sleep(1)
+    say("没找到", t, sorted(set(re.findall(r'(?:text|content-desc)="([^"]+)"', x)))[:40]); return False
+
+
+def fake():
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain("/tmp/f.pem")
+    s = socket.create_server(("0.0.0.0", 47510))
+    while True:
+        try:
+            k = c.wrap_socket(s.accept()[0], server_side=True); k.settimeout(5); r = json.loads(k.recv(4096))
+            if r["k"] == "who": k.sendall((json.dumps({"n": "Galaxy Z Fold8", "b": "三星"}) + "\n").encode())
+            k.close()
+        except Exception as e: say("假主机", e)
+
+
+sh(f"am force-stop {P}; am force-stop com.google.android.apps.messaging"); adb("forward", "--remove-all")
+adb("root"); time.sleep(3); adb("wait-for-device"); sh(f"rm {D}/shared_prefs/duo.xml")
+sh("svc wifi enable; settings put system accelerometer_rotation 0"); sh(f"am start -n {P}/.MainActivity"); time.sleep(9)
+shot("0-start"); sh("input swipe 20 1200 900 1200 250"); time.sleep(1.5); shot("1-side")
+if hit("我的") and hit("功能") and hit("双机互联"):
+    time.sleep(1); shot("2-pick"); hit("当主机"); time.sleep(2); shot("3-code"); sh("input keyevent 4"); time.sleep(1.5)
+    hit("当遥控"); time.sleep(2); shot("4-find")
+    subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=x 2>/dev/null; cat /tmp/k.pem /tmp/c.pem > /tmp/f.pem", shell=True)
+    threading.Thread(target=fake, daemon=True).start(); time.sleep(14); shot("5-pin")
+    sh("input text 482"); time.sleep(.7); shot("6-half"); sh("input text 913"); time.sleep(3); shot("7-bad")
+    sh(f"am force-stop {P}")
+    for n, role, extra in (("8-host-wire", "host", '<boolean name="awake" value="true"/>'), ("9-screen-wire", "screen", '<boolean name="need" value="true"/><string name="code">{}</string>')):
+        open("/tmp/duo.xml", "w").write(f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"role\">{role}</string><string name=\"peer\">Xiaomi 17 Ultra</string>{extra}</map>"); adb("push", "/tmp/duo.xml", "/data/local/tmp/duo.xml")
+        sh(f"am force-stop {P}; pkill -f DuoShell; pkill amor_shell; cp /data/local/tmp/duo.xml {D}/shared_prefs/duo.xml; chown $(stat -c %u:%g {D}) {D}/shared_prefs/duo.xml; restorecon -R {D}/shared_prefs; am start -n {P}/.MainActivity"); time.sleep(7)
+        sh("input swipe 20 1200 900 1200 250"); time.sleep(1.5)
+        if hit("我的") and hit("功能") and hit("双机互联"): time.sleep(10); shot(n)
+        if role == "host" and hit("没有线", 2): time.sleep(1); shot("8b-nowire")
+say("界面日志", sh("logcat -d | grep -A12 'FATAL EXCEPTION' | tail -30")[-1500:])

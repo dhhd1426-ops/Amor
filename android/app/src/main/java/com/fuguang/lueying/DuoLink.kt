@@ -10,6 +10,8 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.muntashirakon.crypto.spake2.Spake2Context
+import io.github.muntashirakon.crypto.spake2.Spake2Role
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -42,8 +44,8 @@ import javax.net.ssl.X509TrustManager
  * 双机互联：一台放兜里当主机，另一台显示它的独立虚拟屏并操作。
  *
  * 主机这边：Amor 用无线调试和自己配对（DuoAdb），或者插数据线由另一台授权（DuoUsb、DuoDoor），拿到 shell 权限后启动 scrcpy-server 5.1，它开虚拟屏、录屏、录声音、注入触摸（DuoHost）。
- * 屏幕这边：扫主机上的码，走 TLS 直连主机的 Amor，常驻后台解码、播声音（DuoStay），操控页在 DuoView。
- * 两台之间的证书是主机自己签的，指纹和口令都在二维码里：别的设备连不上，路上也看不见内容。
+ * 屏幕这边：输主机上的 6 位码（或者插线），走 TLS 直连主机的 Amor，常驻后台解码、播声音（DuoStay），操控页在 DuoView。
+ * 两台之间的证书是主机自己签的，配对时把指纹和口令交给对面：别的设备连不上，路上也看不见内容。
  *
  * 这里放两边共用的：身份、配对信息、连接、状态。只存本机（单独一个设置文件，不进备份：换了手机要重新配对）。
  */
@@ -71,6 +73,9 @@ object Duo {
     /** 放兜里这台的总开关：关着就什么都不跑，只有自己点才打开。拿手上那台的开关就是 [hold]。 */
     var awake by mutableStateOf(false)
         private set
+    /** 拿手上这台：码对上了，主机还没授权，等它插一次线。 */
+    var need by mutableStateOf(false)
+        private set
     /** 刚配上，界面看到了就直接进操控页。 */
     var fresh by mutableStateOf(false)
     /** 主机：监听端口，0 是还没起来。 */
@@ -89,6 +94,7 @@ object Duo {
         peer = sp.getString("peer", "").orEmpty()
         hold = sp.getBoolean("hold", false)
         awake = sp.getBoolean("awake", false)
+        need = sp.getBoolean("need", false)
         log = runCatching { logFile.readText() }.getOrDefault("")
     }
 
@@ -97,13 +103,14 @@ object Duo {
     fun link(name: String) { peer = name; sp.edit().putString("peer", name).apply() }
     fun keep(v: Boolean) { hold = v; sp.edit().putBoolean("hold", v).apply() }
     fun wake(v: Boolean) { awake = v; sp.edit().putBoolean("awake", v).apply() }
+    fun lack(v: Boolean) { need = v; sp.edit().putBoolean("need", v).apply() }
     fun get(k: String): String = sp.getString(k, "").orEmpty()
     fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
 
     /** 解除配对：口令换新的，旧的那台再也连不上。 */
     fun forget() {
-        sp.edit().remove("role").remove("peer").remove("token").remove("code").remove("hold").remove("sid").remove("awake").apply()
-        role = ""; peer = ""; hold = false; awake = false
+        sp.edit().remove("role").remove("peer").remove("token").remove("code").remove("hold").remove("sid").remove("awake").remove("need").apply()
+        role = ""; peer = ""; hold = false; awake = false; need = false; paired = false
     }
 
     val myName: String get() = Build.MODEL.let { m -> runCatching { android.provider.Settings.Global.getString(app.contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: m }
@@ -158,7 +165,7 @@ object Duo {
         return SSLContext.getInstance("TLS").apply { init(km.keyManagers, null, SecureRandom()) }
     }
 
-    // ---- 二维码 ----
+    // ---- 主机的地址和口令 ----
 
     /** 这台手机在局域网（或自己开的热点）里的地址。 */
     fun myIps(): List<String> = runCatching {
@@ -167,7 +174,7 @@ object Duo {
             .flatMap { n -> n.inetAddresses.toList().filter { it is Inet4Address && it.isSiteLocalAddress }.mapNotNull { it.hostAddress } }
     }.getOrDefault(emptyList())
 
-    /** 主机的码：地址、端口、证书指纹、口令、名字。 */
+    /** 给对面记着的：地址、端口、证书指纹、口令、名字。 */
     fun code(): String = JSONObject().put("amor", 1).put("ip", myIps().joinToString(",")).put("port", port)
         .put("fp", finger(identity.cert)).put("t", token).put("n", myName).toString()
 
@@ -210,7 +217,7 @@ object Duo {
         for ((ip, p) in spots + near) try {
             return open(ip, p, fp, host, hello, net).also { host.put("ip", (listOf(ip) + spots.map { it.first }.filter { it != ip }).joinToString(",")) }
         } catch (e: Exception) { err = e }
-        val found = find(fp) ?: throw (err ?: java.io.IOException("找不到主机"))
+        val found = find(nsdName(fp)) ?: throw (err ?: java.io.IOException("找不到主机"))
         val s = open(found.first, found.second, fp, host, hello, net)
         // 记下新地址
         host.put("ip", found.first).put("port", found.second)
@@ -242,18 +249,18 @@ object Duo {
         } catch (e: Exception) { runCatching { raw.close() }; throw e }
     }
 
-    /** 只认二维码里那张证书。 */
+    /** 只认配对时记下的那张证书。[fp] 空着是还没配对，谁都先连上，真假由配对码来验。 */
     @android.annotation.SuppressLint("CustomX509TrustManager")
-    private fun clientContext(fp: String) = SSLContext.getInstance("TLS").apply {
+    private fun clientContext(fp: String?) = SSLContext.getInstance("TLS").apply {
         init(null, arrayOf(object : X509TrustManager {
             override fun checkClientTrusted(c: Array<X509Certificate>, a: String) { throw CertificateException() }
-            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) { if (c.isEmpty() || finger(c[0]) != fp) throw CertificateException("不是配对过的那台") }
+            override fun checkServerTrusted(c: Array<X509Certificate>, a: String) { if (c.isEmpty() || fp != null && finger(c[0]) != fp) throw CertificateException("不是配对过的那台") }
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }), SecureRandom())
     }
 
     @Suppress("DEPRECATION")
-    private fun find(fp: String): Pair<String, Int>? {
+    private fun find(name: String): Pair<String, Int>? {
         val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
         val got = AtomicReference<Pair<String, Int>?>(null)
         val done = CountDownLatch(1)
@@ -264,7 +271,7 @@ object Duo {
             override fun onStopDiscoveryFailed(t: String, e: Int) {}
             override fun onServiceLost(i: NsdServiceInfo) {}
             override fun onServiceFound(i: NsdServiceInfo) {
-                if (!i.serviceName.startsWith(nsdName(fp))) return
+                if (!i.serviceName.startsWith(name)) return
                 nsd.resolveService(i, object : NsdManager.ResolveListener {
                     override fun onResolveFailed(i: NsdServiceInfo, e: Int) {}
                     override fun onServiceResolved(i: NsdServiceInfo) { i.host?.hostAddress?.let { got.set(it to i.port) }; done.countDown() }
@@ -276,6 +283,94 @@ object Duo {
         runCatching { nsd.stopServiceDiscovery(l) }
         return got.get()
     }
+
+    // ---- 配对码 ----
+    //
+    // 主机亮 6 位码，对面输。用 SPAKE2（安卓无线调试配对也是它）：码不在路上走，错一次只能当一次猜，抓包也算不出来。
+    // 双方再拿算出来的钥匙给主机的证书指纹盖章，中间有人冒充，指纹就对不上。
+
+    /** 主机现在亮着的码。 */
+    var pin by mutableStateOf("")
+        private set
+    private var tried = 0
+    /** 主机：这次是输码配上的，还没授权就马上叫人插线，不用等。 */
+    @Volatile var paired = false
+        private set
+
+    @Synchronized fun freshPin() { tried = 0; pin = "%06d".format(SecureRandom().nextInt(1_000_000)) }
+    /** 有人来试一次。试满五次换一个新码。 */
+    @Synchronized private fun guess(): String { val p = pin; if (++tried >= 5) freshPin(); return p }
+
+    /** 哪家的手机，界面上好认。 */
+    val brand: String get() = when (Build.MANUFACTURER.lowercase()) { "samsung" -> "三星"; "xiaomi" -> "小米"; "huawei" -> "华为"; "honor" -> "荣耀"; "oppo" -> "OPPO"; "vivo" -> "vivo"; else -> "" }
+
+    private fun b64(b: ByteArray) = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)
+    private fun unb64(s: String) = android.util.Base64.decode(s, android.util.Base64.NO_WRAP)
+    private fun put(s: Socket, o: JSONObject) { s.getOutputStream().apply { write((o.toString() + "\n").toByteArray()); flush() } }
+    private fun spake(host: Boolean) = "amor-duo screen".toByteArray().let { a -> "amor-duo host".toByteArray().let { b ->
+        if (host) Spake2Context(Spake2Role.Bob, b, a) else Spake2Context(Spake2Role.Alice, a, b) } }
+
+    /** 主机：还没配对的人来了。问名字的就答，来配对的走一遍码。[ready] 是这台授权过没有。 */
+    fun welcome(c: Socket, hi: JSONObject, ready: () -> Boolean) {
+        // 配好了就不再理陌生人
+        if (role != "host" || !awake || peer.isNotEmpty() || pin.isEmpty()) return c.close()
+        if (hi.optString("k") == "who") { put(c, JSONObject().put("n", myName).put("b", brand)); return c.close() }
+        val x = spake(true)
+        try {
+            val mine = x.generateMessage(guess().toByteArray())
+            val key = x.processMessage(unb64(hi.getString("m"))) ?: return c.close()
+            put(c, JSONObject().put("m", b64(mine)))
+            val fp = finger(identity.cert)
+            val r = JSONObject(line(c.getInputStream()) ?: return c.close())
+            if (!DuoShell.same(r.optString("c"), DuoShell.sign(key, "screen$fp"))) { Thread.sleep(600); put(c, JSONObject().put("bad", true)); return c.close() }
+            put(c, JSONObject().put("c", DuoShell.sign(key, "host$fp")).put("code", code()).put("ok", ready()))
+            paired = true; pin = ""
+            link(hi.optString("n").take(40).ifBlank { "另一台" })
+        } finally { x.destroy(); runCatching { c.close() } }
+    }
+
+    /** 找到的主机。 */
+    class Spot(val ip: String, val port: Int, val name: String, val brand: String, internal val net: Network?)
+    class WrongPin : Exception("不对，再看一眼主机上的码")
+
+    private fun knock(ip: String, port: Int, net: Network?, hello: JSONObject): SSLSocket {
+        val raw = reach(ip, port, net)
+        try {
+            val s = clientContext(null).socketFactory.createSocket(raw, ip, port, true) as SSLSocket
+            s.soTimeout = 8000; s.startHandshake(); put(s, hello)
+            return s
+        } catch (e: Exception) { runCatching { raw.close() }; throw e }
+    }
+
+    /** 找正亮着码的主机：先看网关（主机开的热点），再在局域网里找。没有就是空的。在后台线程里叫。 */
+    fun scout(): Spot? {
+        val net = wifi()
+        fun ask(ip: String, port: Int) = runCatching { knock(ip, port, net, JSONObject().put("k", "who")).use { s -> JSONObject(line(s.inputStream) ?: return null).let { Spot(ip, port, it.optString("n").take(40), it.optString("b").take(8), net) } } }.getOrNull()
+        return net?.let { gate(it) }?.let { ask(it, PORT) } ?: find("amor-")?.let { ask(it.first, it.second) }
+    }
+
+    /** 输码配对。码不对抛 [WrongPin]。成了就记下主机，没授权的等插线。 */
+    fun join(s: Spot, code: String) {
+        val x = spake(false)
+        try {
+            val mine = x.generateMessage(code.toByteArray())
+            knock(s.ip, s.port, s.net, JSONObject().put("k", "pair").put("n", myName).put("m", b64(mine))).use { c ->
+                val key = x.processMessage(unb64(JSONObject(line(c.inputStream) ?: throw java.io.IOException("主机没有应答")).getString("m"))) ?: throw WrongPin()
+                val fp = finger(c.session.peerCertificates[0] as X509Certificate)
+                put(c, JSONObject().put("c", DuoShell.sign(key, "screen$fp")))
+                val r = JSONObject(line(c.inputStream) ?: throw java.io.IOException("主机没有应答"))
+                if (r.has("bad") || !DuoShell.same(r.optString("c"), DuoShell.sign(key, "host$fp"))) throw WrongPin()
+                val host = parse(r.getString("code"))?.takeIf { it.getString("fp") == fp } ?: throw java.io.IOException("主机回的不对")
+                host.put("ip", (listOf(s.ip) + host.optString("ip").split(',').filter { it.isNotBlank() && it != s.ip }).joinToString(","))
+                put("code", host.toString()); lack(!r.optBoolean("ok"))
+                if (!need) fresh = true
+                link(host.optString("n").ifBlank { s.name })
+            }
+        } finally { x.destroy() }
+    }
+
+    /** 等授权的时候问主机一声好了没有（那边也可能走的无线调试）。 */
+    fun granted(host: JSONObject): Boolean = runCatching { dial(host, JSONObject().put("k", "auth")).use { s -> s.soTimeout = 5000; JSONObject(line(s.inputStream) ?: return false).optBoolean("ok") } }.getOrDefault(false)
 
     fun nsdName(fp: String) = "amor-" + fp.take(16)
 

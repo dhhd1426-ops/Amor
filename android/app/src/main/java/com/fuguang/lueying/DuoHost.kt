@@ -197,17 +197,18 @@ class DuoHost : Service() {
     private fun greet(c: Socket) {
         c.soTimeout = 8000; c.tcpNoDelay = true
         val hi = JSONObject(Duo.line(c.getInputStream()) ?: return c.close())
+        if (hi.optString("k").let { it == "who" || it == "pair" }) return Duo.welcome(c, hi) { ready }
         if (!Duo.tokenOk(hi.optString("t"))) return c.close()
         c.soTimeout = 0
         fun reply(o: JSONObject) { c.getOutputStream().apply { write((o.toString() + "\n").toByteArray()); flush() } }
         when (val k = hi.optString("k")) {
-            "hello" -> { Duo.link(hi.optString("n").take(40).ifBlank { "另一台" }); reply(JSONObject().put("n", Duo.myName)); c.close() }
+            "auth" -> { reply(JSONObject().put("ok", ready)); c.close() }
             "end" -> { c.close(); session?.close("对面断开") }
             "bye" -> { Duo.link(""); c.close() }
             "open" -> {
                 val s = synchronized(gate) {
                     session ?: run {
-                        val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"), hi.optBoolean("hevc") && DuoCodec.hevc(true, hi.optInt("w"), hi.optInt("h")))
+                        val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"), hi.optBoolean("hevc") && DuoCodec.hevc(true, hi.optInt("w"), hi.optInt("h")), hi.optString("bars").takeIf { it.matches(Regex("\\d{1,3},\\d{1,3}")) }.orEmpty())
                         session = n
                         try { n.start(); n } catch (e: Exception) {
                             Duo.note("没开起来：" + why(e))
@@ -232,11 +233,12 @@ class DuoHost : Service() {
     }
 
     /** 一场：从第一次连上到有人点「断开」。结束时 scrcpy-server 跟着退，它自己会把主屏亮度还原。 */
-    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int, private val hevc: Boolean) {
+    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int, private val hevc: Boolean, private val bars: String) {
         val sid = java.lang.Long.toHexString(SecureRandom().nextLong())
         private val scid = SecureRandom().nextInt() and 0x7fffffff
         private var proc: DuoPipe? = null
         @Volatile private var gone = false   // 组件退了
+        @Volatile private var bare = false   // 虚拟屏上没有系统栏，应用会画到四个角
         private var ctl: DuoPipe? = null
         private val relays = HashMap<String, Relay>()
         // 现在连着的对面，没有就是它离开了
@@ -272,7 +274,7 @@ class DuoHost : Service() {
             val jar = "/data/local/tmp/amor-scrcpy-${"%08x".format(scid)}.jar"
             val cp = DuoSh.shell("cp '${src.path}' $jar && echo done")
             if (!cp.endsWith("done")) throw IOException("组件放不进去：" + cp.take(80))
-            val p = DuoSh.open("shell:exec env CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
+            val p = DuoSh.open("shell:exec env ${if (bars.isEmpty()) "" else "AMOR_BARS=$bars "}CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
                 "send_dummy_byte=false send_device_meta=false video_codec=${if (hevc) "h265" else "h264"} video_bit_rate=20000000 video_codec_options=frame-rate:int=120,operating-rate:int=120 max_fps=120 audio_codec=raw " +
                 "new_display=${w}x$h/$dpi vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
             proc = p
@@ -411,7 +413,9 @@ class DuoHost : Service() {
                         if (s.startsWith("ERROR")) lastErr = s.removePrefix("ERROR: ").take(120)
                         Regex("""Display group: (-?\d+)""").find(s)?.let { group = it.groupValues[1].toInt() }
                         Regex("""New display: .*\(id=(\d+)\)""").find(s)?.let { vd = it.groupValues[1].toInt(); gotVd.countDown() }
-                        if (s.startsWith("ERROR") || s.startsWith("WARN") || s.contains("isplay") || s.startsWith("INFO: Retrying")) Duo.note("组件：" + s.take(160))
+                        // 三星不让放系统栏：叫对面把画面往里收
+                        if (s.contains("System bars refused")) { bare = true; cmd?.let { c -> thread(name = "duo-bare") { tell(c, "bare") } } }
+                        if (s.startsWith("ERROR") || s.contains("System bars") || s.startsWith("WARN") || s.contains("isplay") || s.startsWith("INFO: Retrying")) Duo.note("组件：" + s.take(160))
                     }
                 }
             }
@@ -489,6 +493,7 @@ class DuoHost : Service() {
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
             thread(name = "duo-hz") { runCatching { quick(true); Thread.sleep(1500); beat() } }
             c.soTimeout = 40_000
+            if (bare) tell(c, "bare")
             if (!c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
             var spots = ""; var n = 0
             runCatching {
@@ -654,6 +659,8 @@ class DuoHost : Service() {
         /** 总开关关掉：服务、通知、锁都停，开着的应用一起关。授权和配对留着。 */
         fun off(ctx: Context) { Duo.wake(false); stop(ctx) }
         @Volatile private var me: DuoHost? = null
+        /** 开虚拟屏要的授权在不在：常驻小进程连着，或者授权过无线调试。 */
+        val ready: Boolean get() = DuoGate.ready || Duo.granted
         /** 三星上现在开着哪些应用的名字。要跑命令，别在主线程上叫。 */
         fun apps(): List<String> = runCatching { me?.session?.names() }.getOrNull().orEmpty()
         /** App 打开时：总开关开着才把服务带起来，关着什么都不启动。 */

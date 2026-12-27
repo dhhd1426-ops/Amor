@@ -225,7 +225,7 @@ class DuoStay : Service() {
 
         fun start() = run("cmd") {
             val (w, h, dpi) = Duo.get("size").split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 } ?: throw IOException("屏幕尺寸没拿到")
-            val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("hevc", DuoCodec.hevc(false, w, h)).put("sid", Duo.get("sid")))
+            val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("hevc", DuoCodec.hevc(false, w, h)).put("bars", Duo.get("bars")).put("sid", Duo.get("sid")))
             c.soTimeout = 45_000
             val r = JSONObject(Duo.line(c.getInputStream()) ?: throw IOException("主机没有应答"))
             if (r.has("err")) throw IOException(r.getString("err"))
@@ -257,6 +257,7 @@ class DuoStay : Service() {
                     if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 3000) { last = now; o.write("ping\n".toByteArray()); o.flush(); rung = System.nanoTime() }
                 }
             }
+            bare = false
             if (!seen) say("hide")
             up()
             c.soTimeout = 10_000   // 三秒问一声，十秒没动静就当断了，赶紧重接
@@ -264,6 +265,7 @@ class DuoStay : Service() {
                 val t = Duo.line(c.getInputStream()) ?: break
                 if (t == "end") { main.post { if (link === this) end() }; return@run }
                 if (t == "pong") trip = (System.nanoTime() - rung) / 1_000_000
+                if (t == "bare") main.post { bare = true; face?.sync() }
                 if (t.startsWith("diag ")) far?.offer(t.drop(5))
                 if (t.startsWith("apps ")) names?.offer(String(android.util.Base64.decode(t.drop(5), android.util.Base64.NO_WRAP)))
                 if (t.startsWith("at ")) Duo.spot(t.drop(3))
@@ -377,6 +379,9 @@ class DuoStay : Service() {
         private const val ID = 4312
         private val ATTR = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
 
+        /** 主机的虚拟屏上放不了系统栏，应用画到了四个角：全屏时这边把画面往里收。 */
+        @Volatile var bare = false
+            private set
         @Volatile var me: DuoStay? = null
             private set
         /** 主线程上用。 */

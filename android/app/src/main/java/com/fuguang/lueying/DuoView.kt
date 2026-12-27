@@ -152,6 +152,15 @@ class DuoView : Activity() {
         val m = resources.displayMetrics
         val (w, h) = if (Build.VERSION.SDK_INT >= 30) windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() } else m.widthPixels to m.heightPixels
         Duo.put("size", "${min(w, h) and -8},${max(w, h) and -8},${m.densityDpi}")
+        if (Build.VERSION.SDK_INT < 30 || w > h) return
+        // 四个角：告诉主机上下各让多少，应用照平常那样自己避开。圆角比系统栏还深的，按离边 16dp 的字刚好不被切到算
+        val i = windowManager.currentWindowMetrics.windowInsets
+        val bar = i.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        fun deep(at: Int): Int {
+            val r = (if (Build.VERSION.SDK_INT >= 31) i.getRoundedCorner(at)?.radius else null)?.toFloat() ?: return 0
+            val d = r - dp(16f); return if (d <= 0) 0 else (r - kotlin.math.sqrt(r * r - d * d)).roundToInt()
+        }
+        Duo.put("bars", "${max(bar.top, deep(0)).coerceAtMost(400)},${max(bar.bottom, deep(3)).coerceAtMost(400)}")   // 0 左上、3 左下
     }
 
     private var on = false
@@ -233,9 +242,11 @@ class DuoView : Activity() {
         (keys.layoutParams as FrameLayout.LayoutParams).let { if (it.bottomMargin != bottom + dp(8f)) { it.bottomMargin = bottom + dp(8f); keys.requestLayout() } }
         val y0 = top + dp(60f); val y1 = h - bottom - dp(80f)
         val s = min(1f, min((y1 - y0) / bh, (w - dp(28f)) / bw)).coerceAtLeast(.1f)
-        val z = (s + (1 - s) * p) * (1 - pull)
+        // 主机上放不了系统栏时，全屏也往里收，躲开四个角
+        val most = if (DuoStay.bare && h > w) min(1f, (h - top - bottom) / bh) else 1f
+        val z = (s + (most - s) * p) * (1 - pull)
         box.scaleX = z; box.scaleY = z
-        box.translationY = ((y0 + y1) / 2 - h / 2) * (1 - p) - pull * h * .25f
+        box.translationY = ((y0 + y1) / 2 - h / 2) * (1 - p) + (if (most < 1f) (top - bottom) / 2f * p else 0f) - pull * h * .25f
         round = dp(26f) / z * max(1 - p, min(1f, pull * 8)); box.invalidateOutline()
         crisp(p == 0f && pull == 0f && z < .98f)
         head.alpha = 1 - p; keys.alpha = 1 - p
@@ -654,17 +665,6 @@ half4 main(float2 p) {
         private const val MIN = "M10 4.500V10H4.500M14 19.500V14h5.500M10 10L4.500 4.500M14 14l5.500 5.500"
 
         fun open(ctx: Context) = ctx.startActivity(Intent(ctx, DuoView::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
-
-        /** 扫到码：和主机打个招呼，互相记下名字。在后台线程里调，失败会抛。 */
-        fun pair(text: String): String {
-            val host = Duo.parse(text) ?: throw IOException("这不是 Amor 的码")
-            Duo.dial(host, JSONObject().put("k", "hello").put("n", Duo.myName)).use { s ->
-                s.soTimeout = 8000
-                val n = JSONObject(Duo.line(s.inputStream) ?: throw IOException("主机没有应答")).optString("n").ifBlank { host.optString("n") }
-                Duo.put("code", host.toString())
-                return n
-            }
-        }
 
         /** 解除配对时告诉主机一声，连不上就算了。 */
         fun bye() { val host = Duo.parse(Duo.get("code")) ?: return; thread { runCatching { Duo.dial(host, JSONObject().put("k", "bye")).close() } } }
