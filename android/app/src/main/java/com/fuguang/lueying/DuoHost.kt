@@ -35,6 +35,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 
 /** 主机给自己用的无线调试连接（libadb-android，做法同 Shizuku）。都在后台线程里调。 */
 internal object DuoAdb : AbsAdbConnectionManager() {
@@ -269,7 +270,7 @@ class DuoHost : Service() {
             val cp = DuoSh.shell("cp '${src.path}' $jar && echo done")
             if (!cp.endsWith("done")) throw IOException("组件放不进去：" + cp.take(80))
             val p = DuoSh.open("shell:exec env CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
-                "send_dummy_byte=false send_device_meta=false video_codec=${if (hevc) "h265" else "h264"} video_bit_rate=20000000 max_fps=120 audio_codec=raw " +
+                "send_dummy_byte=false send_device_meta=false video_codec=${if (hevc) "h265" else "h264"} video_bit_rate=20000000 video_codec_options=frame-rate:int=120,operating-rate:int=120 max_fps=120 audio_codec=raw " +
                 "new_display=${w}x$h/$dpi vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
             proc = p
             thread(name = "duo-log") { readLog(p) }
@@ -285,7 +286,8 @@ class DuoHost : Service() {
             Duo.live = true; DuoPower.reset(); DuoPower.mark(this@DuoHost)
             DuoDiag.session = { listOf(
                 DuoDiag.Row("连接", if (cmd != null) "连着，已用 ${(System.currentTimeMillis() - began) / 60_000} 分钟" else "对面不在，这边挂着", cmd != null),
-                DuoDiag.Row("虚拟屏", (if (group > 0) "自己的电源" else "和主屏共用电源") + "，现在${name(dm.getDisplay(vd)?.state)}，黑过 $blacks 次", blacks == 0)) }
+                DuoDiag.Row("虚拟屏", (if (group > 0) "自己的电源" else "和主屏共用电源") + "，现在${name(dm.getDisplay(vd)?.state)}，黑过 $blacks 次", blacks == 0),
+                DuoDiag.Row("出帧节拍", hz.ifEmpty { "还没量" }, if (hz.contains("限在")) false else null)) }
             nm.notify(ID, status())
             thread(name = "duo-watch") { runCatching { watch() }.onFailure { if (!closed) Duo.note("看守停了：" + why(it)) } }
         }
@@ -469,6 +471,7 @@ class DuoHost : Service() {
             if (old != null) thread(name = "duo-old") { runCatching { old.close() } } else Duo.note("${Duo.peer} 连上了")
             // 兜里那台要黑着：连上就把主屏面板关掉
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
+            thread(name = "duo-hz") { runCatching { quick(true); Thread.sleep(1500); beat() } }
             c.soTimeout = 40_000
             if (!c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
             var spots = ""; var n = 0
@@ -481,15 +484,16 @@ class DuoHost : Service() {
                     "recents" -> thread(name = "duo-recents") { runCatching { recents() } }
                     "apps" -> thread(name = "duo-names") { tell(c, "apps " + android.util.Base64.encodeToString(runCatching { names() }.getOrDefault(emptyList()).joinToString("\n").toByteArray(), android.util.Base64.NO_WRAP)) }
                     "undo" -> DuoDesk.away()
-                    "hide" -> relays["v"]?.show(false)
-                    "show" -> relays["v"]?.show(true)
+                    "hide" -> { relays["v"]?.show(false); thread(name = "duo-hz") { runCatching { quick(false) } } }
+                    "show" -> { relays["v"]?.show(true); thread(name = "duo-hz") { runCatching { quick(true) } } }
+                    "slow" -> choke()
                     "end" -> { close("对面断开"); return }
                     else -> if (s.startsWith("bat ")) s.drop(4).toIntOrNull()?.let { n -> thread(name = "duo-power") { runCatching { DuoPower.balance(this@DuoHost, n) { cmd === c } } } }
-                        else if (s.startsWith("note ")) Duo.note(s.drop(5).take(220))   // 对面量的流畅度，记在这边方便看
+                        else if (s.startsWith("note ")) { Duo.note(s.drop(5).take(220)); if (s.startsWith("note 流畅度")) thread(name = "duo-beat") { runCatching { beat() } } }   // 对面量的流畅度，记在这边方便看
                 }
             }
             runCatching { c.close() }
-            if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂") }
+            if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂"); runCatching { quick(false) } }
         }
 
         /**
@@ -503,6 +507,33 @@ class DuoHost : Service() {
         private fun tell(c: Socket, s: String) { runCatching { synchronized(c) { c.getOutputStream().apply { write((s + "\n").toByteArray()); flush() } } } }
 
         private fun name(s: Int?) = when (s) { null -> "看不到"; Display.STATE_OFF -> "灭"; Display.STATE_ON -> "亮"; Display.STATE_DOZE, Display.STATE_DOZE_SUSPEND -> "息屏显示"; else -> "$s" }
+
+        // ---- 刷新率 ----
+
+        /** 三星这会儿按多少赫兹叫应用出帧，诊断用。 */
+        @Volatile private var hz = ""
+
+        /** 对面看着的时候，不让三星把刷新率往下降：主屏是黑的，只是出帧的节拍快。原来的值记着，不看了就还回去。 */
+        @Synchronized private fun quick(v: Boolean) {
+            if (v == Duo.get("hz").isNotEmpty()) return
+            if (v) {
+                val top = dm.getDisplay(Display.DEFAULT_DISPLAY)?.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
+                if (top < 90f) return
+                Duo.put("hz", DuoSh.shell("settings get system min_refresh_rate").trim().ifEmpty { "null" })
+                DuoSh.shell("settings put system min_refresh_rate $top")
+            } else calm()
+        }
+
+        /**
+         * 系统实际给的节拍。安卓在主屏关掉以后可能改用固定的 60 赫兹假节拍（SurfaceFlinger 的 synthetic），
+         * 那样应用再快也只有 60 帧，是系统的上限，和传输、画质没关系。
+         */
+        private fun beat() {
+            val fake = Regex("app: state=.*(?:\\n.*)?").findAll(DuoSh.shell("dumpsys SurfaceFlinger --events | grep -A1 'state='")).any { it.value.contains("synthetic") }
+            val r = Regex("renderRate=([\\d.]+)").findAll(DuoSh.shell("dumpsys SurfaceFlinger --scheduler | grep renderRate")).map { it.groupValues[1].toFloat().roundToInt() }.toSet()
+            val s = if (fake) "主屏关着，系统限在 60 赫兹" else if (r.isEmpty()) "没读到" else r.joinToString("、") + " 赫兹"
+            if (s != hz) { hz = s; Duo.note("三星出帧节拍：$s") }
+        }
 
         /** 叫醒系统、熄屏时间调到最长，再把主屏面板关掉：看着是黑的，系统其实醒着。 */
         private fun stayUp() {
@@ -553,6 +584,7 @@ class DuoHost : Service() {
                 Thread.sleep(300)
                 runCatching { proc?.close() }
                 runCatching { Duo.get("timeout").takeIf { it.isNotEmpty() }?.let { DuoSh.shell("settings put system screen_off_timeout $it"); Duo.put("timeout", "") } }
+                runCatching { quick(false) }
                 runCatching { if (cpu.isHeld) cpu.release() }
                 runCatching { if (wifi.isHeld) wifi.release() }
             }
@@ -561,6 +593,11 @@ class DuoHost : Service() {
 
     companion object {
         private const val CH = "duo"
+        /** 把刷新率设置还成原来的。中途被杀掉的，下次起来时还。 */
+        fun calm() {
+            val old = Duo.get("hz").ifEmpty { return }
+            DuoSh.shell(if (old == "null") "settings delete system min_refresh_rate" else "settings put system min_refresh_rate $old"); Duo.put("hz", "")
+        }
         private const val CH_CODE = "duo-code"
         private const val ID = 4310
         private const val ID_CODE = 4311

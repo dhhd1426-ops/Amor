@@ -98,6 +98,7 @@ class DuoView : Activity() {
         }
         root = FrameLayout(this).apply { setBackgroundColor(GROUND) }
         view = TextureView(this).apply {
+            if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH   // 安卓 15 起各个视图自己报要多快
             setOnTouchListener { v, e ->
                 // 手指的位置来了就发，不等下一次屏幕刷新
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) v.requestUnbufferedDispatch(e)
@@ -107,7 +108,7 @@ class DuoView : Activity() {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t); if (on) DuoStay.show(surface) }
                 override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureUpdated(t: SurfaceTexture) = stir(false)
+                override fun onSurfaceTextureUpdated(t: SurfaceTexture) { DuoStay.drawn.incrementAndGet(); stir(false) }
                 override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { DuoStay.show(null); surface?.release(); surface = null; return true }
             }
         }
@@ -292,7 +293,8 @@ class DuoView : Activity() {
     private fun stir(hand: Boolean) {
         last = android.os.SystemClock.uptimeMillis()
         if (!quick) { quick = true; frames = 0; rate(fast); root.removeCallbacks(calm); root.postDelayed(calm, 2500) }
-        if (!hand && ++frames < 90) return
+        if (!hand && ++frames % 30 == 0) DuoStay.panel = view.display?.refreshRate?.roundToInt() ?: 0
+        if (!hand && frames < 90) return
         used = last; window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
@@ -732,11 +734,11 @@ internal class DuoCodec(surface: Surface, w: Int, h: Int, csd: ByteArray, hevc: 
     fun stop() { alive = false; if (Thread.currentThread() !== out) runCatching { out.join(600) } }
 
     companion object {
-        /** 这台能不能用硬件压（[encode]）或解 H.265：同样的流量，字和图比 H.264 清楚一截。两台都行才用。 */
+        /** 这台能不能用硬件压（[encode]）或解 H.265：同样的流量，字和图比 H.264 清楚一截。两台都跑得到 120 帧才用，别为了清楚拖慢滑动。 */
         fun hevc(encode: Boolean, w: Int, h: Int) = runCatching {
             android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { i ->
                 i.isEncoder == encode && i.isHardwareAccelerated && i.supportedTypes.any { it.equals("video/hevc", true) } &&
-                    i.getCapabilitiesForType("video/hevc").videoCapabilities?.areSizeAndRateSupported(w, h, 60.0) == true
+                    i.getCapabilitiesForType("video/hevc").videoCapabilities?.areSizeAndRateSupported(w, h, 120.0) == true
             }
         }.getOrDefault(false)
     }

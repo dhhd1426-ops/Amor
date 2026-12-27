@@ -122,6 +122,7 @@ internal object DuoSh {
         }
         // 上次中途断掉、没来得及还原的熄屏时间
         Duo.get("timeout").takeIf { it.isNotEmpty() }?.let { shell("settings put system screen_off_timeout $it"); Duo.put("timeout", "") }
+        DuoHost.calm()
     }
 
     fun open(what: String): DuoPipe {

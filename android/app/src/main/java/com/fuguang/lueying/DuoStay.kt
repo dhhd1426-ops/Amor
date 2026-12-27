@@ -295,8 +295,11 @@ class DuoStay : Service() {
                 val d = video?.cost() ?: 0
                 val run = steps.sum(); val mid = if (steps.isEmpty()) 0L else steps.sorted()[steps.size / 2]
                 // 比平常隔得久一半以上算掉帧
+                // 路上老是耽搁：让三星先把画质降下来，保顺滑
+                if (late * 10 > n) say("slow")
+                val drew = drawn.getAndSet(0)
                 val hand = if (run < 1_000_000) "" else "滑动时每秒 ${steps.size * 1_000_000L / run} 帧，掉帧 ${steps.count { it > mid * 3 / 2 }} 次，最长停 ${steps.max() / 1000} 毫秒；"
-                smooth = "${hand}全部每秒 ${n * 1_000_000L / busy} 帧，慢过 34 毫秒的 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒，来回 $trip 毫秒"
+                smooth = "${hand}全部每秒 ${n * 1_000_000L / busy} 帧，慢过 34 毫秒的 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒、画出 ${(drew * 100 / n).coerceAtMost(100)}%、屏幕 $panel 赫兹，来回 $trip 毫秒"
                 sharp = "${vw}×$vh，${if (hevc) "H.265" else "H.264"}，动着时每秒 ${bytes * 8 / busy} 兆"
                 for (t in listOf("流畅度：$smooth", "画质：$sharp")) { say("note $t"); Duo.note(t) }
                 n = 0; busy = 0; bytes = 0; thin = 0; late = 0; steps.clear()
@@ -396,6 +399,9 @@ class DuoStay : Service() {
         @Volatile var wired = false
             private set
         /** 最近一次量的流畅度。 */
+        /** 小米真正画到屏幕上的帧，和这会儿屏幕的刷新率。 */
+        val drawn = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var panel = 0
         @Volatile var smooth = ""
             private set
         /** 画面多大、怎么压的、用了多少流量。 */
