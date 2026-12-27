@@ -70,7 +70,7 @@ sha = lambda n: hashlib.sha256(open(A + n, "rb").read()).hexdigest()
 for _ in range(60):
     if sh("getprop sys.boot_completed") == "1" and "package:" in sh("pm path android"): break
     time.sleep(2)
-time.sleep(12); say("安装 901", adb("install", "-r", "-g", A + "901.apk")[-40:], ver())
+sh("wm size 1080x2280; wm density 420"); time.sleep(12); say("安装 901", adb("install", "-r", "-g", A + "901.apk")[-40:], ver())
 
 # ---- 模拟器当三星 ----
 sh(f"am start -n {P}/.MainActivity"); time.sleep(12); sh(f"am force-stop {P}")

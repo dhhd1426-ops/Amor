@@ -69,8 +69,10 @@ internal fun AmorUpPage(onBack: () -> Unit) {
     val name = up.peerName.ifEmpty { "另一台" }
     val me = Duo.brand.ifEmpty { "这台" }
     val needMe = up.fresh
-    Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.widthIn(max = 560.dp).fillMaxSize()) {
         CardPageHead("更新", onBack = onBack)
+        // 说明再长，底下的按钮也看得见
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.padding(top = 28.dp, bottom = 26.dp), verticalAlignment = Alignment.CenterVertically) {
             Phone(me, up.mine, Duo.brand == "三星", up.pm, step == "done" && up.mine >= v && v > 0, step == "mine", step == "bad" && up.who == "m", true)
             if (two) {
@@ -106,6 +108,9 @@ internal fun AmorUpPage(onBack: () -> Unit) {
         if (news.isNotEmpty() && (needMe || up.needPeer || step == "done")) Column(Modifier.padding(top = 14.dp).fillMaxWidth().background(CardBlock, RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             news.forEach { Txt(it, Skin.soft, 15.sp, lineHeight = 22.sp) }
         }
+        if (step == "bad" || up.seek == "bad") DiagBox(up.diag())
+        Spacer(Modifier.height(14.dp))
+        }
         val act = when {
             step == "down" || step == "send" || step == "cut" -> "stop"
             step == "bad" -> "fail"
@@ -117,7 +122,7 @@ internal fun AmorUpPage(onBack: () -> Unit) {
             needMe -> if (two && up.peer <= 0) "first" else "me"
             else -> ""
         }
-        Crossfade(act, Modifier.padding(top = 18.dp).fillMaxWidth().height(64.dp), tween(200), label = "act") { a ->
+        Crossfade(act, Modifier.padding(top = 10.dp).fillMaxWidth().height(64.dp), tween(200), label = "act") { a ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (a) {
                     "stop" -> Big("取消", 2) { up.cancel() }
@@ -130,8 +135,6 @@ internal fun AmorUpPage(onBack: () -> Unit) {
                 }
             }
         }
-        if (step == "bad" || up.seek == "bad") DiagBox(up.diag())
-        Spacer(Modifier.height(24.dp))
     }
 }
 
