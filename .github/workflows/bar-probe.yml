@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  bar:
+  apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -53,16 +53,38 @@ jobs:
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-apk
+          path: /tmp/apk/a.apk
+          retention-days: 1
+
+  bar:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ["36", "37.0"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-apk
+          path: /tmp/apk
       - run: |
           cp android/bar-probe/*.py /tmp/; pip install -q pillow
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: timeout 900 python3 /tmp/pair.py /tmp/apk/a.apk
+          script: |
+            timeout 600 python3 /tmp/probe.py
+            timeout 900 python3 /tmp/pair.py /tmp/apk/a.apk

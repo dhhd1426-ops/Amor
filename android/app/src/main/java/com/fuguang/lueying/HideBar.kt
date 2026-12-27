@@ -79,8 +79,8 @@ internal object HideBar {
     // 时间、系统图标、通知图标三位（StatusBarManager 的 DISABLE_CLOCK、DISABLE_SYSTEM_INFO、DISABLE_NOTIFICATION_ICONS）
     private const val BITS = 0x920000L
 
-    /** 授权过没有：自己配对过，或者以前拉起过授权进程（插线授权的）。 */
-    val granted: Boolean get() = Duo.granted || DuoGate.ready || Duo.get("gate-port").isNotEmpty()
+    /** 授权过没有：自己配对过，或者授权进程正连着（插线授权的）。记着的 gate-port 不算，双机互联开过一次口子就有它，没授权也有。 */
+    val granted: Boolean get() = Duo.granted || DuoGate.ready
 
     fun init(ctx: Context) {
         if (!here || ::app.isInitialized) return
@@ -107,7 +107,13 @@ internal object HideBar {
     /** 把系统那边改成和开关一样。会卡住，在后台线程里调。 */
     @Synchronized fun run() {
         val want = on
-        if (want == wide || !granted) return
+        if (want == wide) return
+        if (!granted) {
+            // 插线授权过的，Amor 重启后那个小进程要一会儿才找回来；没来就是没授权，不当成出错
+            if (Duo.get("gate-port").isEmpty()) return
+            runCatching { DuoGate.start() }
+            if (!DuoGate.await(DuoGate.patience)) return
+        }
         busy = true
         try {
             DuoSh.ensure(app)
@@ -187,19 +193,21 @@ internal object HideBar {
                 DuoHost.read(app, code, spot?.groupValues?.get(1), spot?.groupValues?.get(2)?.toIntOrNull() ?: 0)
                 return
             }
-            if (!tapped && tap(all, "使用配对码配对设备", "Pair device with pairing code")) { tapped = true; log("点了用配对码配对"); return }
-            if (!opened && !tapped && tap(all, "无线调试", "Wireless debugging")) { opened = true; log("点进了无线调试"); return }
+            if (!tapped && tap(all) { PAIR.matches(it) }) { tapped = true; log("点了用配对码配对"); return }
+            if (!opened && !tapped && tap(all) { it == "无线调试" || it == "Wireless debugging" }) { opened = true; log("点进了无线调试"); return }
         }
     }
 
+    // 安卓 16 写「使用配对码配对设备」，17 改成「输入配对码配对设备」，厂商还可能再改：只认里面有这几个词
+    private val PAIR = Regex(".*配对码.*设备|Pair .*with .*pairing code|Enter .*pairing code.*", RegexOption.IGNORE_CASE)
     private val CODE = Regex("\\d{3}[ -]?\\d{3}")
     private val SPOT = Regex("(\\d{1,3}(?:\\.\\d{1,3}){3}):(\\d{2,5})")
     private fun words(n: AccessibilityNodeInfo) = n.text?.toString()?.trim().orEmpty()
     private fun walk(n: AccessibilityNodeInfo, to: ArrayList<AccessibilityNodeInfo>) { if (to.size > 600) return; to += n; for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, to) } }
     /** 找到写着这几个字的那一行，点它能点的那一层。灰着的不点。 */
-    private fun tap(all: List<AccessibilityNodeInfo>, vararg names: String): Boolean {
+    private fun tap(all: List<AccessibilityNodeInfo>, hit: (String) -> Boolean): Boolean {
         for (n in all) {
-            if (words(n) !in names) continue
+            if (!hit(words(n))) continue
             var p: AccessibilityNodeInfo? = n; var up = 0
             while (p != null && !p.isClickable && up++ < 5) p = p.parent
             if (p != null && p.isClickable && p.isEnabled && n.isEnabled) return p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -294,7 +302,7 @@ private fun HideBarSheet(diag: Boolean) {
             !HideBar.on -> ""
             HideBar.wide -> HideBar.after()
             pair && eyes -> "在「无线调试」里把开关打开，别的 Amor 自己点、自己填"
-            pair -> "连着 Wi-Fi，在「无线调试」里点「使用配对码配对设备」，再下拉通知，把那 6 位码填进去"
+            pair -> "连着 Wi-Fi，在「无线调试」里点写着「配对码」的那一行，再下拉通知，把那 6 位码填进去"
             else -> "手机重启过，连上 Wi-Fi 会自己恢复"
         }
         if (say.isNotEmpty()) Txt(say, Page.muted, 14.sp, Modifier.padding(top = 8.dp), align = TextAlign.Center, lineHeight = 22.sp)

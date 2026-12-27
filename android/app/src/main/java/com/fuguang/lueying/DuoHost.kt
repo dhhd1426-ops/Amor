@@ -152,7 +152,7 @@ class DuoHost : Service() {
 
     private fun startPair() {
         runCatching { mdns?.stop() }; pairPort = 0
-        Duo.pairNote = "等你点「使用配对码配对设备」"
+        Duo.pairNote = "等你点写着「配对码」的那一行"
         mdns = AdbMdns(this, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { host, port ->
             if (host != null && port > 0) { pairHost = host.hostAddress.orEmpty(); pairPort = port; askCode("输入配对码") }
         }.also { it.start() }

@@ -15,10 +15,23 @@ def tap(*names):
     say("没找到", names, re.findall(r'text="([^"]+)"', x)[:14]); return None
 def prefs(): return sh(f"run-as {P} cat shared_prefs/duo.xml")
 def flags(): return re.findall(r"mDisabled1=(\S+)", sh("dumpsys statusbar"))[:1]
+# 换成中文：自动点按认的是字，安卓 17 改过这几个字
+subprocess.run(["adb", "root"], capture_output=True); time.sleep(4); subprocess.run(["adb", "wait-for-device"])
+sh("setprop persist.sys.locale zh-CN; setprop sys.boot_completed 0; stop; sleep 2; start")
+for _ in range(60):
+    time.sleep(3)
+    if sh("getprop sys.boot_completed") == "1": break
+time.sleep(15); subprocess.run(["adb", "unroot"], capture_output=True); time.sleep(4); subprocess.run(["adb", "wait-for-device"])
+say("安卓", sh("getprop ro.build.version.release"), sh("getprop persist.sys.locale"))
 say(subprocess.run(["adb", "install", "-r", "-g", sys.argv[1]], capture_output=True, text=True).stdout.strip()[-60:])
 sh("settings put system screen_off_timeout 1800000; settings put global development_settings_enabled 1; svc wifi enable; input keyevent 224; wm dismiss-keyguard; settings put secure immersive_mode_confirmations confirmed")
 sh(f"settings put secure enabled_accessibility_services {P}/{P}.PhoneA11y; settings put secure accessibility_enabled 1"); time.sleep(8)
 say("wifi", sh("dumpsys wifi | grep -m1 'mWifiInfo' | cut -c1-120"))
+# 双机互联开过一次口子的样子：记着端口，但没授权。以前这样就不弹「去授权」
+open("/tmp/duo.xml", "w").write('<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map><string name="gate-port">40123</string></map>\n')
+subprocess.run(["adb", "push", "/tmp/duo.xml", "/data/local/tmp/duo.xml"], capture_output=True)
+sh(f"run-as {P} mkdir -p shared_prefs; cat /data/local/tmp/duo.xml | run-as {P} sh -c 'cat > shared_prefs/duo.xml'")
+say("先放的", prefs())
 sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(14); pic("1-open")
 say("点", tap("去授权")); time.sleep(8); pic("2-settings"); say(prefs()[-500:])
 # 开关和确认框是人点的
