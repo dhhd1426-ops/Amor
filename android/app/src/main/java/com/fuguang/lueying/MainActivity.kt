@@ -156,6 +156,6 @@ class MainActivity : ComponentActivity() {
 
     // 看得见 App 时不发通知
     // 看得见 App 时桌宠藏起来（主页上已经有她），出去了再浮出来
-    override fun onStart() { super.onStart(); Notify.foreground = true; Notify.resumeLive(); DeskPet.front(this, true) }
-    override fun onStop() { Notify.foreground = false; Chats.checkpoint(); ConvStore.Saver.flush(); Reflect.flush(); DeskPet.front(this, false); super.onStop() }
+    override fun onStart() { super.onStart(); AmorUp.seen = true; Notify.foreground = true; Notify.resumeLive(); DeskPet.front(this, true) }
+    override fun onStop() { AmorUp.seen = false; Notify.foreground = false; Chats.checkpoint(); ConvStore.Saver.flush(); Reflect.flush(); DeskPet.front(this, false); super.onStop() }
 }

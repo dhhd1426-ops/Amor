@@ -320,7 +320,7 @@ class DuoView : Activity() {
         lens.setRenderEffect(if (v) runCatching { android.graphics.RenderEffect.createRuntimeShaderEffect(android.graphics.RuntimeShader(CRISP), "img") }.getOrNull() else null)
     }
 
-    /** 全屏时画面外空着的边：把画面最外一圈的颜色抹开接着铺，看着像应用自己画到了头。安卓 13 以下就是黑的。 */
+    /** 全屏时画面外空着的边：接着铺画面边上的底色，看着像应用自己画到了头。安卓 13 以下就是黑的。 */
     private fun edge(l: Float, t: Float, w: Float, h: Float, a: Float) {
         if (Build.VERSION.SDK_INT < 33) return
         edged = true
@@ -902,15 +902,40 @@ half4 main(float2 p) {
     half4 c = img.eval(p), a = img.eval(p + float2(0, -1)), b = img.eval(p + float2(0, 1)), l = img.eval(p + float2(-1, 0)), r = img.eval(p + float2(1, 0));
     return clamp(c * 1.8 - (a + b + l + r) * 0.2, min(c, min(min(a, b), min(l, r))), max(c, max(max(a, b), max(l, r))));
 }"""
+        /**
+         * 空边的底色。先看这条边两头的页边，再在七个点上各找离页边最近的那种颜色，点和点之间平滑过渡：
+         * 字和图标不会被抹出来，壁纸从左到右的深浅还在。贴着画面的 40 个点里再掺一点和底色接近的细节，接缝看不出来。
+         * 不用数组、不套循环：那样写过一版，模拟器一进全屏整个退出。
+         */
         private const val EDGE = """uniform shader img; uniform float4 box; uniform float lit;
+half3 pick(float2 a, float2 at, float2 deep, float i) { return img.eval(a + at + deep * (1.0 + 5.0 * mod(i, 3.0))).rgb; }
+half3 rim(float2 a, float2 way, float2 deep, float at) {
+    return (pick(a, way * abs(at - 0.004), deep, 0.0) + pick(a, way * abs(at - 0.012), deep, 1.0) + pick(a, way * abs(at - 0.020), deep, 2.0)) / 3.0;
+}
+half3 part(float2 a, float2 way, float2 deep, float k, half3 m) {
+    float3 s = float3(0); float t = 0;
+    for (int i = 0; i < 12; i++) {
+        float j = float(i); half3 c = pick(a, way * clamp((k + (j - 5.5) / 10.5) / 6.0, 0.0, 1.0), deep, j);
+        float3 e = c - m; float w = 1.0 / (0.004 + dot(e, e)); w *= w; s += c * w; t += w;
+    }
+    return half3(s / t);
+}
 half4 main(float2 p) {
     float2 lo = box.xy + 1.5, hi = box.zw - 1.5, q = clamp(p, lo, hi);
     float2 off = abs(p - q); float d = off.x + off.y;
     if (d < 0.01) return img.eval(p);
-    float2 way = off.y > off.x ? float2(1, 0) : float2(0, 1);
-    half4 s = half4(0);
-    for (int i = -4; i <= 4; i++) s += img.eval(clamp(q + way * (float(i) * d * 0.35), lo, hi));
-    return s / 9.0 * half(lit);
+    bool v = off.y > off.x;
+    float2 way = v ? float2(1, 0) : float2(0, 1), side = v ? float2(0, sign(q.y - p.y)) : float2(sign(q.x - p.x), 0);
+    float2 a = v ? float2(lo.x, q.y) : float2(q.x, lo.y); float len = v ? hi.x - lo.x : hi.y - lo.y;
+    float u = clamp((v ? q.x - lo.x : q.y - lo.y) / len, 0.0, 1.0) * 6.0, k = min(floor(u), 5.0), f = u - k;
+    half3 g = rim(a, way * len, side, 0.0), h = rim(a, way * len, side, 1.0);
+    half3 b = mix(part(a, way * len, side, k, mix(g, h, half(k / 6.0))), part(a, way * len, side, k + 1.0, mix(g, h, half((k + 1.0) / 6.0))), half(f * f * (3.0 - 2.0 * f)));
+    half3 s = half3(0);
+    for (int i = -2; i <= 2; i++) {
+        half3 e = img.eval(clamp(q + way * (float(i) * (2.0 + d * 0.7)), lo, hi)).rgb - b;
+        s += e * (1.0 - smoothstep(0.02, 0.08, length(e)));
+    }
+    return half4(b + s / 5.0 * half(1.0 - smoothstep(0.0, 40.0, d)), 1) * half(lit);
 }"""
         internal const val BACK = "M14.500 6L8.500 12L14.500 18"
         private const val HOME = "M4.500 11L12 4.500L19.500 11M6.500 9.500V19H17.500V9.500"

@@ -13,6 +13,14 @@ def flags(): return re.findall(r"mDisabled1=(\S+)", sh("dumpsys statusbar"))[:1]
 def locked(): return "mDreamingLockscreen=true" in sh("dumpsys window") or "showing=true" in sh("dumpsys window policy | grep -i -A3 keyguard")
 def lock(): sh("input keyevent 223"); time.sleep(3); sh("input keyevent 224"); time.sleep(3)
 def unlock(): sh("wm dismiss-keyguard"); time.sleep(3)
+def ready():
+    """安卓 17 的镜像报了开好机，系统服务还要一阵才齐。"""
+    for _ in range(60):
+        ok = sh("getprop sys.boot_completed") == "1" and "not found" not in sh("service check input; service check statusbar; service check package; service check window")
+        if ok and subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout[:4] == b"\x89PNG": time.sleep(10); return
+        time.sleep(5)
+    say("等了五分钟还截不了图")
+ready()
 bar = int((re.findall(r"statusBars.*?frame=\[0,0\]\[\d+,(\d+)\]", sh("dumpsys window")) or ["80"])[0])
 sh("settings put system screen_off_timeout 600000; locksettings set-disabled false; input keyevent 224; wm dismiss-keyguard"); time.sleep(3)
 say("安卓", sh("getprop ro.build.version.release"), "状态栏高", bar)
