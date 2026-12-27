@@ -114,7 +114,7 @@ import kotlin.math.sqrt
 
 /*
  * 新版外壳（原型 LnXTF6Swqfzztfc7AKrE5m，条目在 docs/界面.md「新版外壳」）：
- * 顶栏（左边圆形菜单键、中间标题、右边一颗胶囊）→ 上圆角 28dp 的内容卡 → 底部四格标签栏（对话 / 项目 / 沙箱 / 作品）。
+ * 顶栏（左边圆形菜单键、紧挨着的标题或页名、右边一颗胶囊）→ 上圆角 28dp 的内容卡 → 底部四格标签栏（对话 / 项目 / 沙箱 / 作品）。
  * 对话页的内容还在 Chat.kt 里；另外三页盖在卡上（ShellPages），各自的内容分别在 ProjectsUi.kt、SbxUi.kt、WorksShelf.kt。
  * 标签栏：点一下切换；按住横着滑，圆块跟着手指走，松手落在哪格去哪页。数值照原型的 iconPop / pillIn / pillOut / scFrame。
  */
@@ -150,8 +150,6 @@ object Shell {
     var sbxEnv by mutableStateOf(false)
 
     val BarH = 64.dp
-    /** 项目 / 沙箱 / 作品：顶栏下面多一行大标题，卡往下让 44dp。 */
-    val TitleH = 44.dp
     val TabsH = 72.dp
     /** 宽屏（Fold 展开、平板，原型 7hF24DDdD8Mze5Q5kD2mYn 的 E）：标签栏换成左边一列（ShellRail），内容卡四角都圆、右边和底下留边。ChatPage 按屏宽写它。 */
     var wide by mutableStateOf(false)
@@ -192,10 +190,10 @@ private fun Modifier.cardInset(): Modifier =
     if (!Shell.wide) this else padding(end = Shell.CardGap, bottom = Shell.CardGap + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
 private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizontal
 
-/* ---------- 内容卡、大标题 ---------- */
+/* ---------- 内容卡 ---------- */
 
 /**
- * 垫在最底下：内容卡，和另外三页的大标题。
+ * 垫在最底下：内容卡。四页的卡顶都在同一高度，页名写在顶栏里（PageName）。
  * 透明磨砂、渐变主题，对话页还没说话（[hello]）：卡沉在屏幕底下，背景画面整张露着；发出第一条它从底下升上来，
  * 过头一点再落定（k260、阻尼比 .806），新对话时沉回去（k520、不回弹）。原型 EeMHNaKpPbChs9As4Np5jW。
  */
@@ -209,29 +207,15 @@ internal fun ShellCard(hello: Boolean) {
         if (still) rise.snapTo(to)
         else rise.animateTo(to, if (up) spring(dampingRatio = .806f, stiffness = 260f) else spring(dampingRatio = 1f, stiffness = 520f))
     }
-    // Code 页没有大标题：标题写在顶栏里，内容卡不往下让
-    val chat = Shell.tab == Shell.CHAT || Shell.tab == Shell.SBX || Shell.search
-    val titled by animateFloatAsState(if (chat) 0f else 1f, tween(300, easing = Curves.standard), label = "shellTitled")
-    val ta by animateFloatAsState(if (chat) 0f else 1f, tween(180, easing = Curves.standard), label = "shellTitleA")
-    val ty by animateFloatAsState(if (chat) 0f else 1f, tween(240, easing = Curves.standard), label = "shellTitleY")
-    var last by remember { mutableStateOf(Shell.PROJ) }
-    if (Shell.tab != Shell.CHAT && Shell.tab != Shell.SBX) last = Shell.tab
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset()) {
-        // 宽屏的卡底下也是圆角：让位给大标题时只把顶边往下收，不整张往下挪
         Box(
             Modifier.fillMaxSize().padding(top = Shell.BarH)
-                .then(if (Shell.wide) Modifier.padding(top = Shell.TitleH * titled) else Modifier.graphicsLayer { translationY = titled * Shell.TitleH.toPx() })
                 .graphicsLayer { translationY = (1f - rise.value) * (size.height + 64.dp.toPx()) }
                 // 窄屏的卡贴着屏幕底：往下多画 48dp，升过头那一下底边不露缝
                 .then(
                     if (Shell.wide) Modifier.background(Skin.card, CardShape)
                     else Modifier.drawBehind { drawOutline(CardShape.createOutline(Size(size.width, size.height + 48.dp.toPx()), layoutDirection, this), Skin.card) },
                 ),
-        )
-        if (ta > 0f) Txt(
-            Shell.title(last), Page.ink, 26.sp,
-            Modifier.padding(start = 18.dp, top = Shell.BarH + 2.dp).graphicsLayer { alpha = ta; translationY = -(1f - ty) * 6.dp.toPx() },
-            spacing = ls(.5f, 26f), weight = FontWeight.Bold, maxLines = 1,
         )
     }
 }
@@ -263,8 +247,9 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
             }
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BarTitle(chat && !searching, if (empty) null else conv, Projects.get(project))
-                val codeA by animateFloatAsState(if (Shell.tab == Shell.SBX && !searching) 1f else 0f, tween(180, easing = Curves.standard), label = "shellCodeTitle")
-                if (codeA > 0f) Txt("Code", Page.ink, 20.sp, Modifier.graphicsLayer { alpha = codeA; translationY = (1f - codeA) * 4.dp.toPx() }, spacing = ls(.3f, 20f), weight = FontWeight.Bold, maxLines = 1)
+                PageName("项目", Shell.tab == Shell.PROJ && !searching)
+                PageName("Code", Shell.tab == Shell.SBX && !searching)
+                PageName("作品", Shell.tab == Shell.WORK && !searching)
             }
             val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
             // 胶囊里只剩 ⋮（宽屏对话页）时，菜单开着整颗胶囊跟 ⋮ 一起从圆变成圆角方（MoreButton）
@@ -341,6 +326,13 @@ internal fun ShellRound(icon: Ic, label: String, modifier: Modifier = Modifier, 
     }
 }
 
+/** 项目、Code、作品三页的页名：都在菜单键右边同一处。换页时旧的先淡掉、新的再出来，两个名字不叠在一起。 */
+@Composable
+private fun PageName(name: String, on: Boolean) {
+    val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(180, 80, Curves.standard) else tween(90, easing = Curves.accel), label = "shellPageName")
+    if (a > 0f) Txt(name, Page.ink, 20.sp, Modifier.graphicsLayer { alpha = a; translationY = (1f - a) * 4.dp.toPx() }, spacing = ls(.3f, 20f), weight = FontWeight.Bold, maxLines = 1)
+}
+
 @Composable
 private fun BarTitle(chat: Boolean, conv: Conv?, pj: Project?) {
     val show = chat && (conv != null || pj != null)
@@ -393,7 +385,7 @@ private fun ShellPage(t: String, content: @Composable () -> Unit) {
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(TopSides)).cardInset().padding(top = Shell.BarH)
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Box(Modifier.fillMaxSize().padding(top = if (t == Shell.SBX) 0.dp else Shell.TitleH).graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape)) { content() }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = a; translationY = y * 8.dp.toPx() }.clip(CardShape)) { content() }
     }
 }
 
