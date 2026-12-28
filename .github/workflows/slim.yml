@@ -73,7 +73,9 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "../out/amor-${BUILD_NO}-slim.apk"
           mkdir -p /tmp/rep && cp app/build/outputs/mapping/release/*.txt /tmp/rep/ 2>/dev/null || true
 
+      # 提交说明带「只发包」时跳过量上限和模拟器（前一次同样的代码已经跑过），只编两个包、对照、发出来
       - name: Build max (size only)
+        if: "!contains(github.event.head_commit.message, '只发包')"
         continue-on-error: true
         working-directory: android
         run: |
@@ -118,12 +120,14 @@ jobs:
             -t "Amor 瘦身试验（第 ${BUILD_NO} 版）" -n "同一份代码编出的两个包：slim 是瘦身版，original 是原版。试验用，不是正式版本。"
 
       - name: Enable KVM
+        if: "!contains(github.event.head_commit.message, '只发包')"
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Emulator smoke
+        if: "!contains(github.event.head_commit.message, '只发包')"
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -138,7 +142,7 @@ jobs:
           script: bash android/tools/slim-smoke.sh "out/amor-${{ env.BUILD_NO }}-original.apk" "out/amor-${{ env.BUILD_NO }}-slim.apk"
 
       - name: Push smoke
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, '只发包')
         run: |
           mkdir -p /tmp/sr && cd /tmp/sr
           [ -f smoke.md ] || echo "模拟器没跑完" > smoke.md

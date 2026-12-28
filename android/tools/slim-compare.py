@@ -163,9 +163,15 @@ def main():
         by["/".join(p[:2])] += 1
     L += ["| 被裁的包 | 类数 |", "|---|---|"] + [f"| {k.replace('/', '.')} | {v} |" for k, v in by.most_common(25)]
     L += ["", f"编译器合成的类（不是源码里的类，两边生成方式不同，不逐个对）：原版 {syn_b} 个，瘦身版 {syn_s} 个。"]
-    if added:
-        L += ["", f"瘦身版里多出 {len(added)} 个原版没有的类：" + "、".join(sorted(added)[:8])]
-        bad.append(f"瘦身版多出 {len(added)} 个原版没有的类")
+    # R8 给「比最低支持的安卓 10 更新的系统类」垫的空占位（android/…）：系统里有这个类时用系统的，占位不会被加载；
+    # 只在旧系统上让用到新接口的代码能通过校验。别的包里多出类才算问题
+    stubs = sorted(c for c in added if c.startswith("android/"))
+    extra = sorted(c for c in added if not c.startswith("android/"))
+    if stubs:
+        L += ["", f"R8 垫的系统类占位 {len(stubs)} 个（手机系统里有同名类时不会用到）：" + "、".join(c.replace("/", ".") for c in stubs)]
+    if extra:
+        L += ["", f"瘦身版里多出 {len(extra)} 个原版没有的类：" + "、".join(extra[:40])]
+        bad.append(f"瘦身版多出 {len(extra)} 个原版没有的类")
 
     # 整包保留的：一个类都不能少
     L += ["", "## 四、说好整包留着的：一个类都不能少", "", "| 包 | 原版 | 瘦身版 | |", "|---|---|---|---|"]
