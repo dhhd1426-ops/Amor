@@ -221,6 +221,24 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
             android:theme="@style/Theme.Fuguang" />
 
+        <!-- 无线调试（Adb.kt）：和另一台的长连接（AdbStay）、虚拟定位（AdbSpot）、通知上的按钮（AdbTap） -->
+        <service
+            android:name=".AdbStay"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="无线调试：用户允许自己的另一台手机操作本机、或两台剪贴板互通时，保持两台之间的连接" />
+        </service>
+        <service
+            android:name=".AdbSpot"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="虚拟定位：用户打开后每秒向系统报告选定的位置，直到用户停下" />
+        </service>
+        <receiver android:name=".AdbTap" android:exported="false" />
         <!-- 双机互联：放兜里这台等对面连（DuoHost）、虚拟屏上的桌面（DuoDesk，只有 shell 打得开）、拿手上这台的画面（DuoView） -->
         <service
             android:name=".DuoHost"

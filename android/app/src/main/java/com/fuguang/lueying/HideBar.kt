@@ -201,7 +201,8 @@ internal object HideBar {
     private var tapped = false
     private var tried = ""
     private var lookAt = 0L
-    fun begin() { asking = true; note = ""; opened = false; tapped = false; tried = "" }
+    /** [bar] 为假是无线调试借这一套去配对（Adb）。 */
+    fun begin(bar: Boolean = true) { asking = bar; note = ""; opened = false; tapped = false; tried = "" }
 
     /**
      * 人点了「去授权」、又开着 Amor 的无障碍：在系统设置里替他点进「无线调试」、点「使用配对码配对设备」，把弹窗上的码和端口读出来直接配。
@@ -222,7 +223,7 @@ internal object HideBar {
                 val key = code + (spot?.value ?: "")
                 if (key == tried || spot == null && !DuoHost.heard) return
                 tried = key; log("读到配对码${if (spot != null) "和端口" else "，没读到端口"}")
-                DuoHost.read(app, code, spot?.groupValues?.get(1), spot?.groupValues?.get(2)?.toIntOrNull() ?: 0)
+                DuoHost.read(s, code, spot?.groupValues?.get(1), spot?.groupValues?.get(2)?.toIntOrNull() ?: 0)
                 return
             }
             if (!tapped && tap(all) { PAIR.matches(it) }) { tapped = true; log("点了用配对码配对"); return }

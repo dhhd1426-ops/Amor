@@ -26,7 +26,7 @@ object Phone {
         prefs()?.putString("phone-on", if (v) "1" else "0")
         note(if (v) "开关打开" else "开关关上")
         // 关掉开关：把系统里的无障碍服务一起退掉，再开要重新去系统里打开
-        if (!v) { PhoneTools.halt("开关关了"); runCatching { PhoneA11y.live?.disableSelf() } }
+        if (!v) { Adb.byHand(); PhoneTools.halt("开关关了"); runCatching { PhoneA11y.live?.disableSelf() } }
     }
 
     var mode: String
@@ -61,7 +61,7 @@ object Phone {
         Way("a11y", "点按输入", false) { on() && PhoneA11y.live != null },
         Way("intent", "系统意图", false) { on() },
         Way("appfn", "App 功能", false) { false },
-        Way("shell", "Shell", false) { false },
+        Way("shell", "Shell", false) { Adb.on && Adb.state == "ok" },
     )
 
     private val notes = ArrayDeque<String>()

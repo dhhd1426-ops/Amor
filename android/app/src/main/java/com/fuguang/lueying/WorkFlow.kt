@@ -115,6 +115,10 @@ private fun WorkSlot(id: String?, draft: WorkDraft?, onWork: (String) -> Unit, c
         Box(Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }) { WbCard(id) }
         return
     }
+    if (id != null && id.startsWith(AdbJob.PREFIX)) {
+        Box(Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }) { AdbCard(id) }
+        return
+    }
     if (id != null && SentFiles.isRef(id)) {
         Box(Modifier.graphicsLayer { alpha = rise.value; translationY = (1f - rise.value) * 8.dp.toPx() }) { SentFileCard(id) }
         return

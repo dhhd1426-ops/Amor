@@ -35,6 +35,10 @@ public final class DuoShell {
             bar();
             return;
         }
+        if (args[0].equals("clip")) {
+            clip();
+            return;
+        }
         int port = Integer.parseInt(args[0]);
         byte[] key = System.getenv("AMOR_K").getBytes(StandardCharsets.UTF_8);
         long lost = System.currentTimeMillis();
@@ -74,6 +78,125 @@ public final class DuoShell {
         do {
             Thread.sleep(3600_000L);
         } while (installed());
+    }
+
+    /**
+     * 剪贴板互通（AdbClip）：以 shell 身份看着剪贴板，有新的就往外说一行。单独一个进程，Amor 那头一断就退。
+     * 「ok」是接上了；「T 」后面是文字，「I 」后面是图片的类型（图先拷到 /data/local/tmp）；标成敏感的前面加「!」。
+     * 没有界面的进程里怎么拿到系统服务，做法照 scrcpy 5.1 的 Workarounds、FakeContext（Apache-2.0）。
+     */
+    private static void clip() throws Exception {
+        android.os.Looper.prepareMainLooper();
+        try {
+            android.content.ClipboardManager m = clipboard();
+            android.content.ClipboardManager.OnPrimaryClipChangedListener l = () -> {
+                try {
+                    tell(m);
+                } catch (Exception e) {
+                    say("没读到：" + e);
+                }
+            };
+            m.addPrimaryClipChangedListener(l);
+            // 真读一次才知道系统让不让读；现在有的那句不往外传
+            m.getPrimaryClip();
+            say("ok");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            say("系统不让读剪贴板：" + e.getCause());
+            return;
+        } catch (Exception e) {
+            say("系统不让读剪贴板：" + e);
+            return;
+        }
+        android.os.Looper.loop();
+    }
+
+    private static void say(String s) {
+        System.out.println(s.replace('\n', ' '));
+        // 那头断了，没人听了
+        if (System.out.checkError()) {
+            System.exit(0);
+        }
+    }
+
+    private static void tell(android.content.ClipboardManager m) throws Exception {
+        android.content.ClipData c = m.getPrimaryClip();
+        if (c == null || c.getItemCount() == 0) {
+            return;
+        }
+        android.os.PersistableBundle x = c.getDescription().getExtras();
+        String key = x != null && x.getBoolean("android.content.extra.IS_SENSITIVE") ? "!" : "";
+        android.content.ClipData.Item i = c.getItemAt(0);
+        if (i.getText() != null) {
+            say(key + "T " + Base64.encodeToString(i.getText().toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+            return;
+        }
+        String type = c.getDescription().getMimeTypeCount() > 0 ? c.getDescription().getMimeType(0) : "";
+        if (i.getUri() == null || !type.startsWith("image/")) {
+            return;
+        }
+        // 复制的人只把这张图交给了 shell，所以由 shell 来读
+        java.io.File f = new java.io.File("/data/local/tmp/amor_clip.img");
+        Process p = new ProcessBuilder("content", "read", "--uri", i.getUri().toString()).redirectOutput(f).start();
+        p.waitFor();
+        if (f.length() > 0) {
+            say(key + "I " + type);
+        } else {
+            say("图没读出来");
+        }
+    }
+
+    private static android.content.ClipboardManager clipboard() throws Exception {
+        Class<?> at = Class.forName("android.app.ActivityThread");
+        java.lang.reflect.Constructor<?> make = at.getDeclaredConstructor();
+        make.setAccessible(true);
+        Object me = make.newInstance();
+        put(at, "sCurrentActivityThread", me, me);
+        put(at, "mSystemThread", me, true);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                java.lang.reflect.Constructor<?> cc = Class.forName("android.app.ConfigurationController").getDeclaredConstructor(Class.forName("android.app.ActivityThreadInternal"));
+                cc.setAccessible(true);
+                put(at, "mConfigurationController", me, cc.newInstance(me));
+            } catch (Exception ignored) {
+                // 有的系统没有这个，不影响
+            }
+        }
+        android.content.Context sys = (android.content.Context) at.getDeclaredMethod("getSystemContext").invoke(me);
+        android.content.Context as = new android.content.ContextWrapper(sys) {
+            @Override
+            public String getPackageName() {
+                return "com.android.shell";
+            }
+
+            @Override
+            public String getOpPackageName() {
+                return "com.android.shell";
+            }
+
+            @Override
+            public android.content.AttributionSource getAttributionSource() {
+                return new android.content.AttributionSource.Builder(android.os.Process.SHELL_UID).setPackageName("com.android.shell").build();
+            }
+
+            @Override
+            public int getDeviceId() {
+                return 0;
+            }
+
+            @Override
+            public android.content.Context getApplicationContext() {
+                return this;
+            }
+        };
+        Object m = sys.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        put(m.getClass(), "mContext", m, as);
+        return (android.content.ClipboardManager) m;
+    }
+
+    private static void put(Class<?> c, String name, Object on, Object v) throws Exception {
+        java.lang.reflect.Field f = c.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(on, v);
     }
 
     /** 听吩咐。返回 true 是叫它退出。 */

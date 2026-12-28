@@ -210,7 +210,7 @@ object Duo {
      * 同一条连接要开四个口，通了的地址排到最前，后面几个不用再把死地址等一遍。
      */
     fun dial(host: JSONObject, hello: JSONObject): Socket {
-        val pick = hello.optString("k").let { it == "open" || it == "auth" }
+        val pick = hello.optString("k").let { it == "open" || it == "auth" || it == "ab" || it == "back" || it == "bk" }
         // 一场里的几个口走同一条路，走哪条由打头的 open 定
         if (DuoFar.via && !pick && DuoUsb.port == 0) return DuoFar.open(host, hello)
         return try { near(host, hello).also { if (hello.optString("k") == "open") DuoFar.via = false } } catch (e: Exception) {

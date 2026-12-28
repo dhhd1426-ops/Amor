@@ -53,8 +53,10 @@ class PhoneA11y : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e != null) changedAt = android.os.SystemClock.uptimeMillis()
-        if (e != null && HideBar.asking && e.packageName == "com.android.settings") HideBar.look(this)
-        if (HideBar.asking) BarPad.follow(this)
+        if (e != null && e.packageName == "com.android.settings") Adb.inSettings = System.currentTimeMillis()
+        val pairing = HideBar.asking || Adb.asking
+        if (e != null && pairing && e.packageName == "com.android.settings") HideBar.look(this)
+        if (pairing) BarPad.follow(this)
         if (e != null && HideBar.wide && e.packageName == "com.android.systemui") HideBar.peek(this)
     }
 

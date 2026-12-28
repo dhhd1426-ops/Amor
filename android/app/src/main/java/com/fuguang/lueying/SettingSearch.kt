@@ -78,6 +78,7 @@ internal object SettingIndex {
         SettingSpot("booksource", "书源", "我的 › 功能", "书源 小说 找书 下载 阅读 legado 导入 书", "features"),
         SettingSpot("phone", "手机操控", "我的 › 功能", "手机操控 操作手机 无障碍 点屏幕 读屏 自动 点击 phone", "features"),
         SettingSpot("duo", "双机互联", "我的 › 功能", "双机互联 投屏 另一台手机 熄屏 放兜里 虚拟屏 dex scrcpy 无线调试", "features"),
+        SettingSpot("adb", "无线调试", "我的 › 功能", "无线调试 adb 命令 调手机 虚拟定位 剪贴板 互通 传文件 改过哪些 恢复 后台 广告 shell", "features"),
         SettingSpot("gpt", "GPT 控制台", "我的 › 功能", "gpt chatgpt openai 账号 套餐 登录 控制台 额度", "features"),
         SettingSpot("usage", "用量", "我的 › 用量", "用量 余额 限额 额度 token 费用 速率", "usage"),
         SettingSpot("mcp", "MCP 服务", "我的 › 连接器", "mcp 服务 高德 地图 车票 连接", "mcp"),

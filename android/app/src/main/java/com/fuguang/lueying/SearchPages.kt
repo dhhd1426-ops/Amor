@@ -50,7 +50,7 @@ private val play = Ic("M8 5.5v13l10.5-6.5Z")
 
 /** 「我的 → 功能」：她会的本事。现在只有联网搜索，以后新加的也放这一页。 */
 @Composable
-internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: () -> Unit, onSkills: () -> Unit, onGpt: () -> Unit, onSandbox: () -> Unit, onPhone: () -> Unit, onDuo: () -> Unit) {
+internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: () -> Unit, onSkills: () -> Unit, onGpt: () -> Unit, onSandbox: () -> Unit, onPhone: () -> Unit, onDuo: () -> Unit, onAdb: () -> Unit) {
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
         CardPageHead("功能", onBack = onBack)
         val src = WebSearch.source(WebSearch.use)
@@ -113,10 +113,20 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
         }
         }
         Spacer(Modifier.height(6.dp))
+        // 无线调试（Adb.kt）：她自己写命令看手机、调手机
+        Column(Modifier.spot("adb")) {
+        MineRow(6, 1f, "无线调试", if (AdbMock.place.isNotEmpty()) "虚拟定位在${AdbMock.place}" else "", onAdb, glyph = { SvgIcon(adbIc, warm, 19.dp, stroke = 1.6f) }) {
+            if (Adb.on && Adb.state == "ok") { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
+            Txt(Adb.word(), Page.muted, 13.sp)
+            Spacer(Modifier.width(4.dp))
+            SvgIcon(chevron, Page.muted.copy(alpha = .6f), 15.dp, stroke = 1.8f)
+        }
+        }
+        Spacer(Modifier.height(6.dp))
         // 书源（BookUi.kt）：找书下书用的 Legado 书源；点开那层里「＋」贴网上别人整理的合集链接或 JSON，「仓库」是自带的几份
         val srcOn = BookStore.onCount()
         Column(Modifier.spot("booksource")) {
-        MineRow(6, 1f, "书源", if (BookStore.count() == 0) "还没有 · 贴链接导入" else "$srcOn 个在用", { BookUi.openSources() }, glyph = { SvgIcon(KI.book, warm, 19.dp, stroke = 1.6f) }) {
+        MineRow(7, 1f, "书源", if (BookStore.count() == 0) "还没有 · 贴链接导入" else "$srcOn 个在用", { BookUi.openSources() }, glyph = { SvgIcon(KI.book, warm, 19.dp, stroke = 1.6f) }) {
             if (srcOn > 0) { Box(Modifier.size(6.dp).background(warm, CircleShape)); Spacer(Modifier.width(7.dp)) }
             Txt(if (BookStore.count() == 0) "未添加" else "${BookStore.count()} 个", Page.muted, 13.sp)
             Spacer(Modifier.width(4.dp))
@@ -127,7 +137,7 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
         if (HideBar.here) {
             Spacer(Modifier.height(6.dp))
             Column(Modifier.spot("hidebar")) {
-                MineRow(7, 1f, "隐藏状态栏", if (HideBar.busy) "正在生效" else if (!HideBar.on) (if (HideBar.wide) "还没放出来，点开再试" else "") else if (HideBar.wide) "桌面、锁屏、抖音都藏着" else "只藏了 Amor，还差授权", { HideBar.open() }, glyph = { SvgIcon(barIc, warm, 19.dp, stroke = 1.6f) }) {
+                MineRow(8, 1f, "隐藏状态栏", if (HideBar.busy) "正在生效" else if (!HideBar.on) (if (HideBar.wide) "还没放出来，点开再试" else "") else if (HideBar.wide) "桌面、锁屏、抖音都藏着" else "只藏了 Amor，还差授权", { HideBar.open() }, glyph = { SvgIcon(barIc, warm, 19.dp, stroke = 1.6f) }) {
                     if (HideBar.on && !HideBar.wide && !HideBar.busy) { Txt("去授权", warm, 13.sp); Spacer(Modifier.width(10.dp)) }
                     CardSwitch(HideBar.on, "隐藏状态栏") { v -> HideBar.set(v); if (v && !HideBar.granted) HideBar.open(false) }
                 }

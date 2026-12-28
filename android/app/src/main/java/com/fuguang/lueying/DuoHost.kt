@@ -106,9 +106,9 @@ class DuoHost : Service() {
         val ok = runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(ID, status(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, status())
         }.isSuccess
-        // 隐藏状态栏（HideBar）也借这里授权：那台不当主机，只配对，不等对面
+        // 隐藏状态栏（HideBar）、无线调试（Adb）也借这里授权：那台不当主机，只配对，不等对面
         val host = Duo.role == "host" && Duo.awake
-        val lend = HideBar.asking && (i?.action == "pair" || i?.action == "code")
+        val lend = (HideBar.asking || Adb.asking) && (i?.action == "pair" || i?.action == "code")
         if (!ok || !host && !lend) { stopSelf(); return START_NOT_STICKY }
         when (i?.action) {
             "pair" -> startPair()
@@ -116,7 +116,7 @@ class DuoHost : Service() {
             "off" -> { off(this); return START_NOT_STICKY }
         }
         if (!host) {
-            android.os.Handler(mainLooper).postDelayed({ if (HideBar.asking && !(Duo.role == "host" && Duo.awake)) { HideBar.asking = false; BarPad.drop(); stopSelf() } }, 600_000)
+            android.os.Handler(mainLooper).postDelayed({ if ((HideBar.asking || Adb.asking) && !(Duo.role == "host" && Duo.awake)) { HideBar.asking = false; Adb.asking = false; BarPad.drop(); stopSelf() } }, 600_000)
             return START_NOT_STICKY
         }
         me = this
@@ -143,7 +143,7 @@ class DuoHost : Service() {
     private fun pi(action: String, mutable: Boolean = false) = PendingIntent.getService(this, action.hashCode(), Intent(this, DuoHost::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or if (mutable && Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else if (mutable) 0 else PendingIntent.FLAG_IMMUTABLE)
 
     private fun status(): Notification = Notification.Builder(this, CH).setSmallIcon(R.drawable.ic_notify)
-        .setContentTitle(if (HideBar.asking) "隐藏状态栏" else if (Duo.live) "正在 ${Duo.peer.ifEmpty { "另一台" }} 上使用" else "双机互联")
+        .setContentTitle(if (HideBar.asking) "隐藏状态栏" else if (Adb.asking) "无线调试" else if (Duo.live) "正在 ${Duo.peer.ifEmpty { "另一台" }} 上使用" else "双机互联")
         .setOngoing(true).setShowWhen(false).setVisibility(Notification.VISIBILITY_PUBLIC)
         .setContentIntent(PendingIntent.getActivity(this, ID, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
         .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_notify), "关闭", pi("off")).build())
@@ -161,7 +161,7 @@ class DuoHost : Service() {
     }
 
     /** 隐藏状态栏那边有小窗可以填，不用通知。 */
-    private fun pad() = HideBar.asking && BarPad.can
+    private fun pad() = (HideBar.asking || Adb.asking) && BarPad.can
 
     private fun askCode(title: String) {
         Duo.pairNote = "在通知里填配对码"
@@ -185,8 +185,8 @@ class DuoHost : Service() {
             Duo.grant(true); Duo.pairNote = ""
             say("已授权")
             runCatching { DuoAdb.settle(this) }.onFailure { Duo.note("授权后试连：" + why(it)) }
-            if (HideBar.asking) {
-                say(HideBar.paired())
+            if (HideBar.asking || Adb.asking) {
+                say(if (HideBar.asking) HideBar.paired() else Adb.paired())
                 Thread.sleep(3000)
                 if (Duo.role != "host" || !Duo.awake) stopSelf()
             }
@@ -231,6 +231,10 @@ class DuoHost : Service() {
                 runCatching { AmorUp.receive(this, c, hi) { reply(it) } }.onFailure { e -> Duo.note("收安装包停了：" + raw(e)); if (e !is IOException) runCatching { reply(JSONObject().put("err", why(e))) } }
                 c.close()
             }
+            // 无线调试（AdbLink.kt）：替对面跑一句；对面挂的长连接，这台要办事时从它回来
+            "ab" -> AdbLink.serve(this, c, hi)
+            "back" -> { Adb.init(this); AdbLink.init(this); AdbLink.hold(c) }
+            "bk" -> AdbLink.meet(hi.optString("id"), c)
             "auth" -> { reply(JSONObject().put("ok", ready)); c.close() }
             "end" -> { c.close(); session?.close("对面断开") }
             // 对面把服务器地址和密钥交过来（出门也能连）

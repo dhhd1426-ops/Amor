@@ -433,7 +433,9 @@ class ChatState(val history: ConvStore) {
                     (if (novels.isNotEmpty()) listOf(Novel.spec) else emptyList()) + (if (recall) listOf(Recall.spec, Recall.openSpec) else emptyList()) + (if (folded != null) listOf(Fold.spec) else emptyList()) + mcp +
                     LocalTools.specs(ax) + (if (on(SbxTools.GROUP)) SbxTools.specs else emptyList()) +
                     // 手机操控（PhoneTools.kt）：「我的 › 功能 › 手机操控」开着才带
-                    (if (Phone.on() && on(PhoneTools.GROUP)) PhoneTools.specs else emptyList())
+                    (if (Phone.on() && on(PhoneTools.GROUP)) PhoneTools.specs else emptyList()) +
+                    // 无线调试（AdbTools.kt）：没打开也带着，用到时在卡里打开
+                    (if (on(AdbTools.GROUP)) AdbTools.specs else emptyList())
                 val convTitle0 = store0.get(cur)?.title ?: firstSentence(question, 18)
                 // 对方发来的照片，最近的在前：send_image / send_file 里 photo:1 就是最近那张
                 fun photos(): List<java.io.File> = history.filter { it.role == "user" }.flatMap { it.files }.filter { Attach.isImage(it) }.reversed().map { Attach.file(it) }
@@ -447,6 +449,7 @@ class ChatState(val history: ConvStore) {
                     if (on("pic")) append("\n").append(SentPics.system(Memory.userCall))
                     if (on(SbxTools.GROUP)) append("\n").append(SbxTools.system(on("pic"), on("file")))
                     if (Phone.on() && on(PhoneTools.GROUP)) append("\n").append(PhoneTools.system(Memory.userCall))
+                    if (on(AdbTools.GROUP)) append("\n").append(AdbTools.system(Memory.userCall))
                     if (on("pact")) append("\n").append(Pacts.system(who, Memory.userCall))
                     if (on("material")) append("\n").append(Materials.system())
                     if (on("video")) append("\n").append(VideoParse.system(Memory.userCall))
@@ -566,6 +569,7 @@ class ChatState(val history: ConvStore) {
                             else if (n == Works.MAKE || n == Works.READ || n == Works.EDIT) Works.run(n, a, who.id) { id -> made = true; if (id !in pendingWorks) { pendingWorks.add(id); pendingWorkAt.add(workDraft?.at ?: partial.length) } }
                             else if (n in WebHand.names) WebHand.run(n, a)
                             else if (n in LocalTools.names) LocalTools.run(n, a) { ref -> pendingClips.removeAll(Wx::isRef); pendingClips.add(ref) }
+                            else if (n in AdbTools.names) AdbTools.run(n, a) { ref -> pendingWorks.add(ref); pendingWorkAt.add(partial.length) }
                             else if (n in PhoneTools.names) PhoneTools.run(n, a, Attach.vision(p.id, model0))
                             else if (n in SbxTools.names) SbxTools.run(n, a, cur, history.filter { it.role == "user" }.flatMap { it.files }, Attach.vision(p.id, model0)) { d ->
                                 if (idx < liveSteps.size) liveSteps[idx] = liveSteps[idx].copy(detail = d)
