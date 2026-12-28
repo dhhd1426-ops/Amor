@@ -40,7 +40,7 @@ class AdbProbe : BroadcastReceiver() {
                     for (s in listOf("settings put global window_animation_scale 0.5\nsettings put global transition_animation_scale 0.5", "settings put global amor_none 7", "cmd appops set com.android.camera2 RUN_ANY_IN_BACKGROUND ignore", "cmd appops set com.android.camera2 CAMERA ignore",
                         "pm suspend com.android.camera2", "pm disable-user com.android.camera2", "pm uninstall com.android.camera2", "pm revoke com.android.camera2 android.permission.CAMERA", "cmd deviceidle whitelist +com.android.camera2", "am set-standby-bucket com.android.camera2 rare",
                         "cmd uimode night yes", "wm density 380", "cmd notification set_dnd alarms", "cmd connectivity set-chain3-enabled true\ncmd connectivity set-package-networking-enabled false com.android.camera2", "cmd package compile -m speed -f com.android.camera2",
-                        "pm clear --cache-only com.android.camera2", "pm trim-caches 1G", "svc wifi disable", "cmd power set-mode 1", "cmd location set-location-enabled false", "settings put system screen_brightness 5", "cmd appops set com.android.camera2 10008 allow", "pm suspend com.not.there")) {
+                        "pm trim-caches 1G", "svc wifi disable", "cmd power set-mode 1", "cmd location set-location-enabled false", "settings put system screen_brightness 5", "cmd appops set com.android.camera2 10008 allow", "pm suspend com.not.there")) {
                         fun now() = AdbRules.changes(s).joinToString("｜") { p -> if (p.read.isEmpty()) "-" else runCatching { Adb.sh(p.read).out.replace('\n', ' ').take(70) }.getOrElse { it.toString() } }
                         test(s.lines().last().take(60)) {
                             val a = now(); val j = AdbJob.make("do", "好", "恢复", listOf(0), listOf(AdbItem("样", "", "", "改好", "原样", s, "", true)))
@@ -91,6 +91,8 @@ class AdbProbe : BroadcastReceiver() {
                         test("$w：断了接着传") {
                             val s = AdbSend.local("/sdcard/Download/b.bin"); val cut = AdbSend.Src(s.name, s.len, s.at) { at -> val i = s.from(at); object : java.io.FilterInputStream(i) { var n = 0L; override fun read(b: ByteArray, o: Int, l: Int): Int { if (n > 9_000_000) throw java.io.IOException("故意断"); Thread.sleep(3); return super.read(b, o, l).also { n += it } } } }
                             val e = runCatching { AdbSend.put(cut) {} }.exceptionOrNull()?.message; Thread.sleep(800); var first = -1f
+                            val odd = AdbSend.Src("独一份$back.bin", s.len, s.at) { at -> val i = s.from(at); object : java.io.FilterInputStream(i) { var n = 0L; override fun read(b: ByteArray, o: Int, l: Int): Int { if (n > 9_000_000) throw java.io.IOException("故意断"); Thread.sleep(3); return super.read(b, o, l).also { n += it } } } }
+                            runCatching { AdbSend.put(odd) {} }
                             val half = Duo.get("adb-part-" + s.id) + " " + Adb.sh("ls -lA /sdcard/Download/双机互联 | grep b.bin | cut -c20-").out.replace('\n', ' ')
                             AdbSend.put(s) { if (first < 0) first = it }; "$e；第二次从 ${"%.2f".format(first)} 往后；半截 $half"
                         }

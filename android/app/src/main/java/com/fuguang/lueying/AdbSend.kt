@@ -110,7 +110,7 @@ internal object AdbSend {
             }
             val at = size(u) ?: 0
             say(s, JSONObject().put("at", at)); tick(if (len == 0L) 1f else at.toFloat() / len)
-            (r.openFileDescriptor(u, "rw") ?: throw IOException("「下载」里存不进去")).use { f -> FileOutputStream(f.fileDescriptor).use { o -> o.channel.position(at); flow(s.getInputStream(), o, at, len, tick) } }
+            (r.openFileDescriptor(u, "rw") ?: throw IOException("「下载」里存不进去")).use { f -> FileOutputStream(f.fileDescriptor).use { o -> o.channel.position(at); runCatching { flow(s.getInputStream(), o, at, len, tick) }.onFailure { Adb.log("收「$name」从 $at 接，停在 ${runCatching { o.channel.position() }.getOrDefault(-1)}，共 $len：${DuoHost.raw(it)}"); throw it } } }
             s.soTimeout = 180_000
             val want = hear(s).getString("sha")
             Duo.put(key, "")

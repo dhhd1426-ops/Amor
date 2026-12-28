@@ -17,13 +17,13 @@ class AdbRulesTest {
 
     @Test fun changesAskFirst() {
         for (s in listOf("settings put global window_animation_scale 0.5\nsettings put global transition_animation_scale 0.5", "cmd appops set com.tencent.mm RUN_ANY_IN_BACKGROUND ignore", "cmd appops set com.tencent.mm 10008 allow",
-            "pm suspend --user 0 com.miui.systemAdSolution", "pm uninstall -k --user 0 com.miui.video", "pm revoke com.sankuai.meituan android.permission.ACCESS_BACKGROUND_LOCATION", "pm clear --cache-only com.example.a",
-            "am force-stop com.xiaomi.market", "cmd uimode night yes", "cmd notification set_dnd alarms", "cmd connectivity set-package-networking-enabled false com.example.a", "cmd deviceidle whitelist +com.tencent.mm", "wm density 420", "am start -W com.example.a/.MainActivity"))
+            "pm suspend --user 0 com.miui.systemAdSolution", "pm uninstall -k --user 0 com.miui.video", "pm revoke com.sankuai.meituan android.permission.ACCESS_BACKGROUND_LOCATION", "pm trim-caches 999G",
+            "am force-stop com.xiaomi.market", "cmd uimode night yes", "cmd notification set_dnd alarms", "cmd connectivity set-package-networking-enabled false com.example.a", "cmd deviceidle whitelist +com.tencent.mm", "wm density 420", "am start -W com.example.a/.MainActivity", "am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:com.example.a"))
             assertEquals(s + " " + AdbRules.check(s).why, AdbRules.CHANGE, kind(s))
     }
 
     @Test fun dangerousNeverRuns() {
-        for (s in listOf("rm -rf /sdcard/DCIM", "pm clear com.tencent.mm", "reboot", "am broadcast -a android.intent.action.MASTER_CLEAR", "wipe data", "pm uninstall com.android.systemui", "pm disable-user com.miui.securitycenter",
+        for (s in listOf("rm -rf /sdcard/DCIM", "pm clear com.tencent.mm", "pm clear --cache-only com.example.a", "reboot", "am broadcast -a android.intent.action.MASTER_CLEAR", "wipe data", "pm uninstall com.android.systemui", "pm disable-user com.miui.securitycenter",
             "settings put secure enabled_accessibility_services x", "settings put global adb_enabled 0", "echo hi > /sdcard/a", "echo $(id)", "echo `id`", "ls; rm /sdcard/a", "ls | sh", "sh -c ls", "find /sdcard -delete", "find /sdcard -exec rm {} +",
             "cat /proc/123/environ", "cat /proc/*/environ", "grep -r AMOR_K /proc", "input tap 1 1", "am start -a android.intent.action.CALL -d tel:10000", "dumpsys clipboard", "dumpsys account", "content query --uri content://sms", "pm uninstall --user 10 com.a.b",
             "pm uninstall com.fuguang.lueying", "logcat", "top", "ping 1.1.1.1", "dumpsys battery set level 1", "sed -i s/a/b/ /sdcard/a", "ls &", "ls & rm a", "mkdir -p /sdcard/../data", "settings put global a 1; rm a", ""))

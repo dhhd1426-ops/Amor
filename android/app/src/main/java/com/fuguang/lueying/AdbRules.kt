@@ -276,8 +276,8 @@ object AdbRules {
                 inverse("perm $pkg $perm", "dumpsys package $pkg | grep -m1 '$perm: granted='", v == "grant", { it.contains("granted=true") }, "pm grant $pkg $perm", "pm revoke $pkg $perm")
             }
             "compile" -> if (x.isNotEmpty() && isPkg(x.last()) && !flags.contains("-a")) Plan("compile ${x.last()}", back = { "cmd package compile --reset ${x.last()}" }) else null
-            "trim-caches" -> if (x.size in 1..2) Plan("cache", gone = "清掉的回不来") else null
-            "clear" -> if (flags == listOf("--cache-only") && x.size == 1 && isPkg(pkg)) Plan("cache $pkg", gone = "清掉的回不来", cmd = "pm clear --user 0 --cache-only $pkg") else null
+            // 数写小了，手机本来就空着那么多，等于没清，所以一律往大了写。单清一个 App 的 clear --cache-only 不收：shell 没那个权限，系统不理也不回话，会一直挂着
+            "trim-caches" -> if (x.size in 1..2) Plan("cache", gone = "清掉的回不来", cmd = "pm trim-caches 999G") else null
             else -> null
         }
     }
