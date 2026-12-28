@@ -1,0 +1,46 @@
+name: Publish check APK 656
+
+on:
+  push:
+    branches: [release/check-apk-656]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18010180363/zip" > artifact.zip
+          echo "96c19b64155cb6972b765ad4413c8b631fae9559018d0bf8d2610b2e305bc91b  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-656.apk > amor-656.apk
+          test -s amor-656.apk
+          unzip -tq amor-656.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-656.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-656.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          # 确认出门操控要的两样在包里
+          unzip -l amor-656.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 「项目」「Code」「作品」切换时，标题整个词上下滚动，和底部水滴同时停
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52192645391
+          E
+          gh release create app-build-656 amor-656.apk \
+            --target f9f577fc72e4b8c922d33d1a20d2bdf24cf03bd3 --prerelease \
+            --title "Amor 第 656 版" \
+            --notes-file notes.md
