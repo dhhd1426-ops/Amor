@@ -34,6 +34,20 @@ class AdbProbe : BroadcastReceiver() {
         thread {
             Adb.sync(app)
             when (op) {
+                // 没响应的那次：流沙主题、思考过程里看了手机两处、后面一张等着打开的卡
+                "seed" -> {
+                    Stall.limit = i.getLongExtra("limit", 700); Stall.wipe()
+                    val st = ConvStore(Prefs(app)); val at = System.currentTimeMillis()
+                    val j = AdbJob.make("do", "好", "恢复", listOf(0), listOf(AdbItem("系统动画", "调快一倍", "1×", "0.5×", "1×", "settings put global window_animation_scale 0.5", "", true)))
+                    val think = "啊，他问的是安卓手机的无线调试（adb）——能不能用，先看看这台现在是什么样。".repeat(3)
+                    val a = ChatMsg("assistant", "无线调试在这台是开着的。".repeat(12), think + "\n\n无线调试在这台（他正拿着的手机）是开着的（adb_wifi_enabled=1），可以直接用。", at = at, works = listOf(AdbJob.PREFIX + j.id), workAt = listOf(12), thinkMs = 14400,
+                        steps = listOf(ToolStep(think.length, AdbTools.LOOK, "看了手机 2 处", "settings get global adb_wifi_enabled ; getprop ro.product.model")))
+                    say("对话 " + st.save(null, listOf(ChatMsg("user", "可以无限调试吗", at = at - 60000), ChatMsg("assistant", "你说的是哪种？", at = at - 50000), ChatMsg("user", "是无线调试", at = at - 20000), a)))
+                }
+                "limit" -> { Stall.limit = i.getLongExtra("limit", 700); Stall.wipe(); say("好") }
+                "ask" -> { Adb.begin(); BarPad.show(); Thread.sleep(500); say("无障碍 ${PhoneA11y.live != null}，在等授权 ${Adb.asking}") }
+                "eye" -> say(Adb.eye(true) + "|" + Adb.seeing)
+                "stall" -> { say("流沙 " + SandLook.bad.replace('\n', ' ').take(200)); say(Stall.diag(app)) }
                 "cmd" -> {
                     test("连上") { if (Adb.ensure()) Adb.word() else "!" + Adb.note + Adb.diag() }
                     test("退出码") { Adb.sh("ls /nope").let { "${it.code} ${it.out}" } + " / " + Adb.sh("true").code + " / 超时 " + Adb.sh("sleep 5", 1).cut }

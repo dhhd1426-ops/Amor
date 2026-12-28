@@ -87,23 +87,19 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           disable-animations: false
-          script: timeout 1500 python3 /tmp/adb-probe/probe.py /tmp/apk/a.apk
+          script: timeout 1500 python3 /tmp/adb-probe/$(cat /tmp/adb-probe/RUN) /tmp/apk/a.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: adb-probe
           path: /tmp/tr
           retention-days: 3
-      - name: Report
+      - name: Report 1
         if: always()
-        run: |
-          echo "::notice title=images::$("$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-3[67][^ ]*x86_64' | sort -u | tr '\n' ' ')"
-          python3 - <<'P'
-          import os
-          t = open("/tmp/tr/report.txt").read() if os.path.exists("/tmp/tr/report.txt") else "模拟器没跑起来"
-          for i in range(0, min(len(t), 11600), 1300):
-              print("::notice title=adb %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
-          P
+        run: python3 android/adb-probe/report.py 0
+      - name: Report 2
+        if: always()
+        run: python3 android/adb-probe/report.py 1
       # 制品在开发那边下不下来，截图拼成一张塞进注解。一条注解最多 4096 字，一步最多 10 条，所以分四步
       - name: Pictures 1
         if: always()
