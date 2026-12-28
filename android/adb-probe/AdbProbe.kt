@@ -44,7 +44,8 @@ class AdbProbe : BroadcastReceiver() {
                         steps = listOf(ToolStep(think.length, AdbTools.LOOK, "看了手机 2 处", "settings get global adb_wifi_enabled ; getprop ro.product.model")))
                     say("对话 " + st.save(null, listOf(ChatMsg("user", "可以无限调试吗", at = at - 60000), ChatMsg("assistant", "你说的是哪种？", at = at - 50000), ChatMsg("user", "是无线调试", at = at - 20000), a)))
                 }
-                "limit" -> { Stall.limit = i.getLongExtra("limit", 700); Stall.wipe(); say("好") }
+                "limit" -> { Stall.limit = i.getLongExtra("limit", 700); say("好") }
+                "wipe" -> { Stall.wipe(); say("好") }
                 "ask" -> { Adb.begin(); BarPad.show(); Thread.sleep(500); say("无障碍 ${PhoneA11y.live != null}，在等授权 ${Adb.asking}") }
                 "eye" -> say(Adb.eye(true) + "|" + Adb.seeing)
                 "stall" -> { say("流沙 " + SandLook.bad.replace('\n', ' ').take(200)); say(Stall.diag(app)) }

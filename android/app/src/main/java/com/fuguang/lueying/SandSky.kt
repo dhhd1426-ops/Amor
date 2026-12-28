@@ -171,7 +171,7 @@ private class SandThread(
             var time = 40.0; var wind = if (calm) .45f else 1f; var fade = if (calm) 1f else 0f
             var last = 0L; var first = true; var hot: Int; var warm = 0; var hotAt = 0L
             var level = Level.kept; var dust = Level.dust(level).toFloat(); var asked = 0
-            var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
+            var cap = Level.dust(4); var easy = 0; var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
             while (!quit) {
                 val now = System.nanoTime()
                 if (now - hotAt > 3_000_000_000L) { warm = heat(pm); hotAt = now }
@@ -188,7 +188,8 @@ private class SandThread(
                 fade += ((if (calm) 1f else 0f) - fade) * e
                 wind += ((if (calm) .45f else 1f) * (if (still) .6f else 1f) - wind) * e
                 if (live) time += dt * wind
-                val goal = min(Level.dust(level), intArrayOf(SandGl.FULL, 520_000, 380_000, 380_000)[hot]).toFloat()
+                // 刚打开时界面也最忙：先放两成多的沙，连着十帧画得轻松再慢慢加满
+                val goal = min(min(Level.dust(level), cap), intArrayOf(SandGl.FULL, 520_000, 380_000, 380_000)[hot]).toFloat()
                 dust = if (first || kotlin.math.abs(goal - dust) < 1500f) goal else dust + (goal - dust) * .05f // 沙是一点点少下去的
 
                 // 降清晰度：画小一点，系统拉回整屏。表面大小变过要重新说一遍
@@ -211,6 +212,7 @@ private class SandThread(
                     check(level < Level.LAST) { "这台手机画流沙太吃力（一帧 ${cost / 1_000_000}ms）" }
                     level = min(level + (if (cost > 400_000_000L) 5 else 2), Level.LAST); Level.kept = level; drag = 0; seen = 0; count = 0; spent = 0; skip = 60; dust = Level.dust(level).toFloat()
                 }
+                if (cap < SandGl.FULL) { easy = if (cost < 12_000_000L) easy + 1 else 0; if (easy >= 10) cap = SandGl.FULL else if (seen > 90) cap = SandGl.FULL }
                 if (skip > 0) skip-- else { spent += cost; count++ }
                 if (count == 45) {
                     val avg = spent / count; count = 0; spent = 0

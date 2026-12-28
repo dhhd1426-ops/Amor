@@ -30,7 +30,7 @@ def anr(): return sh("logcat -d -b events | grep am_anr | grep fuguang | cut -c1
 
 
 def tell(n):
-    say(f"==== {n}\n无响应：{anr()}\n" + op("stall")[:2600] + "\n崩溃 " + (sh("logcat -d -b crash | grep -E 'FATAL|Exception|Error|fuguang' | cut -c1-260 | head -8") or "没有")); sh("logcat -c -b crash"); sh("logcat -c -b events"); op("limit")
+    say(f"==== {n}\n无响应：{anr()}\n" + op("stall")[:2600] + "\n崩溃 " + (sh("logcat -d -b crash | grep -E 'FATAL|Exception|Error|fuguang' | cut -c1-260 | head -8") or "没有")); sh("logcat -c -b crash"); sh("logcat -c -b events"); op("wipe")
 
 
 def task(): 
