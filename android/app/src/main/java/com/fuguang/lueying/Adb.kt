@@ -125,9 +125,9 @@ internal object Adb {
             out.contains("WRITE_SECURE_SETTINGS") || out.contains("INJECT_EVENTS") || mi && out.contains("SecurityException") -> SAFE
             out.contains("SecurityException") || out.contains("ermission denied") -> "系统不让改"
             out.contains("DELETE_FAILED_USER_RESTRICTED") || out.contains("DELETE_FAILED_INTERNAL") -> "系统不让卸"
-            out.contains("Unknown package") || out.contains("not installed for") || out.contains("No such package") -> "没装这个 App"
+            out.contains("Unknown package") || out.contains("Unknown target package") || out.contains("not installed for") || out.contains("No such package") -> "没装这个 App"
             s.isEmpty() -> "系统没收"
-            else -> "系统没收：" + s.removePrefix("Error: ").take(60)
+            else -> "系统没收：" + s.removePrefix("Error: ").replace(Regex("^([\\w.]+(Exception|Error): )+"), "").take(60)
         }
     }
     const val SAFE = "差「USB 调试（安全设置）」，在开发者选项里打开"

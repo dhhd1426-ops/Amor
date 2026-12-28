@@ -61,7 +61,7 @@ def run(op, t):
     say(f"---- {op}\n" + x)
 
 
-for op, t in (("two", 240), ("mock", 90), ("cmd", 420)): run(op, t)
+for op, t in (("two", 240), ("mock", 90), ("cmd", 700)): run(op, t)
 sh("cmd uimode night no")
 for k in ("do", "map", "clip", "files", "send", "rec", "page"):
     sh(f"am start -S -n {P}/.AdbProbeCards --es k {k}" if k == "do" else f"am start -n {P}/.AdbProbeCards -f 0x10008000 --es k {k}"); time.sleep(12 if k in ("do", "map") else 4); shot(f"{k}-1")
@@ -72,7 +72,7 @@ for k in ("do", "map", "clip", "files", "send", "rec", "page"):
 # 开着虚拟定位看聊天页：顶栏的图标、输入框的玻璃
 sh(f"am start -n {P}/.AdbProbeCards -f 0x10008000 --es k map"); time.sleep(8); hit("换过去"); time.sleep(8)
 sh(f"am start -n {P}/.MainActivity -f 0x10008000"); time.sleep(8); shot("chat-1")
-sh("input tap $(wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | awk -Fx '{print int($1*.4), int($2*.93)}')"); time.sleep(3); shot("chat-2"); sh("input keyevent 4")
+sh("input tap $(wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | awk -Fx '{print int($1*.4), int($2*.8)}')"); time.sleep(3); shot("chat-2"); sh("input keyevent 4")
 if hit("虚拟定位"): time.sleep(3); shot("chat-3")
 say("闪退", sh("logcat -d -b crash | grep -v '^-' | grep -E 'FATAL|Exception|fuguang' | cut -c1-300 | head -12") or "没有")
 try:

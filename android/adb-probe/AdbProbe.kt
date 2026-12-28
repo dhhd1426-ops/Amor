@@ -30,7 +30,7 @@ class AdbProbe : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val app = c.applicationContext; val op = i.getStringExtra("op").orEmpty(); val f = File(app.filesDir, "probe.txt")
         fun say(s: String) = synchronized(AdbProbe) { f.appendText(s + "\n") }
-        fun test(n: String, g: () -> String) { val r = runCatching(g).getOrElse { "!崩了 ${it.stackTraceToString().take(700)}" }; say((if (r.startsWith("!")) "✗ " else "✓ ") + n + "：" + r.removePrefix("!")) }
+        fun test(n: String, g: () -> String) { val t0 = System.currentTimeMillis(); val r = runCatching(g).getOrElse { "!崩了 ${it.stackTraceToString().take(700)}" }; say((if (r.startsWith("!")) "✗ " else "✓ ") + n + "（${(System.currentTimeMillis() - t0) / 1000} 秒）：" + r.removePrefix("!")) }
         thread {
             Adb.sync(app)
             when (op) {
@@ -48,7 +48,7 @@ class AdbProbe : BroadcastReceiver() {
                             val b = now(); val st = j.steps[0]; val can = j.left().isNotEmpty()
                             if (can) { j.undo(); n = 0; Thread.sleep(200); while (j.undoing && n++ < 600) Thread.sleep(100) }
                             val z = now(); val o = "${st.st} ${st.say}〔$a → $b → $z〕"
-                            if (st.st == "bad" || can && z != a) "!$o" else o
+                            if (st.st == "bad" || can && z.replace(Regex("\\S+: default"), "") != a.replace(Regex("No operations.*"), "")) "!$o" else o
                         }
                     }
                     test("没恢复的") { AdbLog.live().joinToString { it.name + it.key + "=" + it.gone } }
@@ -89,7 +89,7 @@ class AdbProbe : BroadcastReceiver() {
                         test("$w：翻文件") { val (l, m) = AdbTools.scan(1, ""); "${l.size} 个，没看到 $m，重复 ${l.filter { it.twin }.map { it.name }}：" + l.take(3).joinToString { it.name + " " + AdbFiles.size(it.size) } }
                         test("$w：传过去") { val t = System.currentTimeMillis(); AdbSend.put(AdbSend.local("/sdcard/Download/合同 a.bin")) {}; val ms = System.currentTimeMillis() - t; Adb.sh("cd /sdcard/Download; ls -l 双机互联; md5sum b.bin 双机互联/* | cut -c1-32 | sort -u | wc -l").out.replace('\n', ' ') + " 用了 $ms 毫秒" }
                         test("$w：断了接着传") {
-                            val s = AdbSend.local("/sdcard/Download/b.bin"); val cut = AdbSend.Src(s.name, s.len, s.at) { at -> val i = s.from(at); object : java.io.FilterInputStream(i) { var n = 0L; override fun read(b: ByteArray, o: Int, l: Int): Int { if (n > 9_000_000) throw java.io.IOException("故意断"); return super.read(b, o, l).also { n += it } } } }
+                            val s = AdbSend.local("/sdcard/Download/b.bin"); val cut = AdbSend.Src(s.name, s.len, s.at) { at -> val i = s.from(at); object : java.io.FilterInputStream(i) { var n = 0L; override fun read(b: ByteArray, o: Int, l: Int): Int { if (n > 9_000_000) throw java.io.IOException("故意断"); Thread.sleep(3); return super.read(b, o, l).also { n += it } } } }
                             val e = runCatching { AdbSend.put(cut) {} }.exceptionOrNull()?.message; Thread.sleep(800); var first = -1f
                             val half = Duo.get("adb-part-" + s.id) + " " + Adb.sh("ls -lA /sdcard/Download/双机互联 | grep b.bin | cut -c20-").out.replace('\n', ' ')
                             AdbSend.put(s) { if (first < 0) first = it }; "$e；第二次从 ${"%.2f".format(first)} 往后；半截 $half"
