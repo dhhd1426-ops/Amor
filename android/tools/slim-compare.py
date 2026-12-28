@@ -118,7 +118,7 @@ def main():
         us[group(k)] += v[0]
     for g in sorted(set(gb) | set(gs), key=lambda g: -gb[g]):
         if gb[g] > 3e5 or gb[g] != gs[g]:
-            L.append(f"| {g} | {mb(gb[g])} MB | {mb(gs[g])} MB | {'一样' if gb[g] == gs[g] else '−' + mb(gb[g] - gs[g]) + ' MB'} |")
+            L.append(f"| {g} | {mb(gb[g])} MB | {mb(gs[g])} MB | {'一样' if gb[g] == gs[g] else f'{(gs[g] - gb[g]) / 1e6:+.1f} MB'} |")
     L.append(f"| 装到手机后大约占用（解压后合计） | {mb(sum(ub.values()))} MB | {mb(sum(us.values()))} MB | −{mb(sum(ub.values()) - sum(us.values()))} MB |")
     if max_apk and os.path.exists(max_apk):
         msz = os.path.getsize(max_apk)
@@ -149,22 +149,28 @@ def main():
     # 代码：哪些类被裁了
     bc, bcode = dex_classes(base_apk)
     sc, scode = dex_classes(slim_apk)
-    removed = set(bc) - set(sc)
-    added = set(sc) - set(bc)
+    # 编译器替 lambda 和新语法垫的合成类（名字带 $$ExternalSynthetic / $$Lambda）不是源码里的类：
+    # 原版由 D8 生成，瘦身版由 R8 重新生成，编号和合并方式不同，所以单独数，不按名字一一对
+    syn = lambda c: "$$ExternalSynthetic" in c or "$$Lambda" in c
+    syn_b, syn_s = sum(map(syn, bc)), sum(map(syn, sc))
+    removed = {c for c in set(bc) - set(sc) if not syn(c)}
+    added = {c for c in set(sc) - set(bc) if not syn(c)}
     L += ["", "## 三、代码：裁掉了什么", "",
-          f"原版 {len(bc)} 个类，瘦身版 {len(sc)} 个，裁掉 {len(removed)} 个（dex 从 {mb(bcode)} MB 到 {mb(scode)} MB）。", ""]
+          f"原版 {len(bc)} 个类，瘦身版 {len(sc)} 个，裁掉源码里的类 {len(removed)} 个（dex 从 {mb(bcode)} MB 到 {mb(scode)} MB）。", ""]
     by = collections.Counter()
     for c in removed:
         p = c.split("/")
         by["/".join(p[:2])] += 1
     L += ["| 被裁的包 | 类数 |", "|---|---|"] + [f"| {k.replace('/', '.')} | {v} |" for k, v in by.most_common(25)]
+    L += ["", f"编译器合成的类（不是源码里的类，两边生成方式不同，不逐个对）：原版 {syn_b} 个，瘦身版 {syn_s} 个。"]
     if added:
-        L += ["", f"瘦身版里多出 {len(added)} 个原版没有的类（R8 合成的）：" + "、".join(sorted(added)[:8])]
+        L += ["", f"瘦身版里多出 {len(added)} 个原版没有的类：" + "、".join(sorted(added)[:8])]
+        bad.append(f"瘦身版多出 {len(added)} 个原版没有的类")
 
     # 整包保留的：一个类都不能少
     L += ["", "## 四、说好整包留着的：一个类都不能少", "", "| 包 | 原版 | 瘦身版 | |", "|---|---|---|---|"]
     for pre in KEPT:
-        nb = sum(1 for c in bc if c.startswith(pre))
+        nb = sum(1 for c in bc if c.startswith(pre) and not syn(c))
         gone = [c for c in removed if c.startswith(pre)]
         if nb == 0:
             continue

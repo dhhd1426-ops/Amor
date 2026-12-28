@@ -9,6 +9,8 @@ adb wait-for-device
 BAD='FATAL EXCEPTION|ClassNotFoundException|NoClassDefFoundError|NoSuchMethodError|NoSuchFieldError|UnsatisfiedLinkError|AbstractMethodError|IncompatibleClassChangeError|VerifyError'
 { echo "# 模拟器对照"; echo; echo "模拟器：安卓 $(adb shell getprop ro.build.version.release)，$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')"; } > $OUT/smoke.md
 
+pss() { adb shell dumpsys meminfo $PKG | tr -d '\r' | grep -oE "TOTAL PSS: +[0-9,]+|TOTAL: +[0-9,]+" | head -1 | grep -oE "[0-9,]+$"; }
+
 one() {
   tag=$1; apk=$2
   adb uninstall $PKG > /dev/null 2>&1
@@ -22,11 +24,16 @@ one() {
   done
   sleep 15
   adb exec-out screencap -p > $OUT/$tag-launch.png
-  mem1=$(adb shell dumpsys meminfo $PKG | tr -d '\r' | awk '/TOTAL PSS|TOTAL:/{print $2; exit}')
-  adb shell monkey -p $PKG -s 20261228 --throttle 150 --pct-syskeys 0 --pct-appswitch 0 --ignore-security-exceptions -v 2500 > $OUT/$tag-monkey.txt 2>&1
-  sleep 3
+  mem1=$(pss)
+  # 三颗种子各 1500 下；不按系统键和导航键（模拟器自己的系统界面会被它们点崩，和 Amor 无关），别的进程崩了不停
+  : > $OUT/$tag-monkey.txt
+  for seed in 20261228 7 4242; do
+    adb shell monkey -p $PKG -s $seed --throttle 120 --pct-syskeys 0 --pct-nav 0 --pct-majornav 0 --pct-appswitch 0 --ignore-crashes --ignore-timeouts --ignore-security-exceptions -v 1500 2>&1 | grep -E "Events injected|^// CRASH|^// NOT RESPONDING|aborted" >> $OUT/$tag-monkey.txt
+    adb shell am start -n $PKG/.MainActivity > /dev/null; sleep 4
+  done
   adb exec-out screencap -p > $OUT/$tag-after.png
-  mem2=$(adb shell dumpsys meminfo $PKG | tr -d '\r' | awk '/TOTAL PSS|TOTAL:/{print $2; exit}')
+  mem2=$(pss)
+  alive=$(adb shell pidof $PKG | tr -d '\r')
   adb logcat -d > $OUT/$tag-logcat-full.txt
   grep -E "$BAD" $OUT/$tag-logcat-full.txt > $OUT/$tag-crash.txt
   grep -B2 -A25 "FATAL EXCEPTION" $OUT/$tag-logcat-full.txt | head -200 > $OUT/$tag-fatal.txt
@@ -36,8 +43,10 @@ one() {
     echo "- 安装：$inst"
     echo "- 冷启动（毫秒，第一次是装完头一回）：$times"
     echo "- 内存（KB）：启动后 $mem1，点按后 $mem2"
-    echo "- 随机点按：$(grep -E 'Events injected' $OUT/$tag-monkey.txt | tail -1)；$(grep -cE '^// CRASH|^// NOT RESPONDING' $OUT/$tag-monkey.txt) 次崩溃或无响应"
-    echo "- 崩溃类日志：$(wc -l < $OUT/$tag-crash.txt) 行"
+    echo "- 随机点按（三轮）：$(grep -E 'Events injected' $OUT/$tag-monkey.txt | tr '\n' ' ')"
+    echo "- Amor 自己崩溃或无响应：$(grep -cE "^// (CRASH|NOT RESPONDING): $PKG" $OUT/$tag-monkey.txt) 次；别的进程：$(grep -E '^// (CRASH|NOT RESPONDING)' $OUT/$tag-monkey.txt | grep -vc "$PKG") 次"
+    echo "- 点完后 Amor 进程还在：$([ -n "$alive" ] && echo 是 || echo 否)"
+    echo "- 崩溃类日志：$(wc -l < $OUT/$tag-crash.txt) 行，其中 Amor 进程的 $(grep -c "Process: $PKG" $OUT/$tag-fatal.txt) 处"
     head -12 $OUT/$tag-crash.txt | cut -c1-220 | sed 's/^/    /'
   } >> $OUT/smoke.md
 }
