@@ -80,6 +80,10 @@ android {
     }
 }
 
+// 瘦身试验：开 R8 时 Compose 插件会把所有库扫一遍、给崩溃记录加一张对照表，扫到 bouncycastle 里给新版 Java 准备的类就挂
+// （Unsupported class file major version 68，Kotlin 2.3.0 的已知毛病）。这张表不进安装包，关掉
+composeCompiler { includeComposeMappingFile.set(false) }
+
 val torrentNative: Configuration by configurations.creating
 
 // 本地听写引擎 sherpa-onnx（k2-fsa，Apache-2.0）：官方 Releases 的 AAR（含 Kotlin 接口 + onnxruntime），第一次构建时下到 libs/，不进仓库
