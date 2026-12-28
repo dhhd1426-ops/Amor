@@ -66,7 +66,8 @@ jobs:
       - name: Unit test
         if: steps.apk.outputs.cache-hit != 'true'
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest -PmotionProbe=true --tests "com.fuguang.lueying.AdbRulesTest" --console=plain > test.log 2>&1 || { grep -E "FAILED|Error|^e: " test.log | head -10 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+        run: |
+          ./gradlew :app:testDebugUnitTest -PmotionProbe=true --tests "com.fuguang.lueying.AdbRulesTest" --console=plain > test.log 2>&1 || { grep -E "FAILED|Error|^e: " test.log | head -10 | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
       - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
       - run: pip install --quiet pillow; sudo apt-get update -q > /dev/null; sudo apt-get install -y -q ffmpeg > /dev/null
       - name: Enable KVM
@@ -102,4 +103,14 @@ jobs:
           t = open("/tmp/tr/report.txt").read() if os.path.exists("/tmp/tr/report.txt") else "模拟器没跑起来"
           for i in range(0, min(len(t), 11600), 1300):
               print("::notice title=adb %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          P
+      # 制品在开发那边下不下来，截图拼成一张塞进注解
+      - name: Pictures
+        if: always()
+        run: |
+          python3 - <<'P'
+          import base64, os
+          b = base64.b64encode(open("/tmp/tr/all.jpg", "rb").read()).decode() if os.path.exists("/tmp/tr/all.jpg") else ""
+          for i in range(0, min(len(b), 600000), 60000):
+              print("::notice title=pic %02d::" % (i // 60000) + b[i:i + 60000])
           P
