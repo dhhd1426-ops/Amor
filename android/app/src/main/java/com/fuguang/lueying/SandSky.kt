@@ -57,10 +57,12 @@ internal fun SandSky(playing: Boolean, calm: Boolean) {
         if (low || SandLook.bad.isNotEmpty()) return@Box
         val still = Toy.still()
         val den = LocalDensity.current.density
+        // 小窗、分屏：旁边还有别的应用在用显卡，少画一些
+        val small = remember(androidx.compose.ui.platform.LocalConfiguration.current) { generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.isInMultiWindowMode == true }
         var ready by remember { mutableStateOf(false) }
         val a by animateFloatAsState(if (ready) 1f else 0f, tween(460, easing = Curves.standard), label = "sandIn")
         val host = remember { SandHost(ctx.applicationContext, calm) { ready = true } }
-        SideEffect { host.set(playing, calm, still, den) }
+        SideEffect { host.set(playing, calm, still, den, small) }
         LaunchedEffect(host) { snapshotFlow { Skin.pal }.collect { host.dye(Grad.labs(it)) } }
         DisposableEffect(host) { onDispose { host.stop() } }
         AndroidView(factory = { c -> TextureView(c).also { it.surfaceTextureListener = host } }, modifier = Modifier.fillMaxSize().alpha(a))
@@ -71,14 +73,16 @@ internal fun SandSky(playing: Boolean, calm: Boolean) {
 private class SandHost(private val app: Context, calm0: Boolean, private val onReady: () -> Unit) : TextureView.SurfaceTextureListener {
     private val main = Handler(Looper.getMainLooper())
     private var thread: SandThread? = null
-    private var playing = true; private var calm = calm0; private var still = false; private var den = 3f
+    /** 正用着现在这块表面的那条，停了也记着，表面要等它放。 */
+    private var last: SandThread? = null
+    private var playing = true; private var calm = calm0; private var still = false; private var den = 3f; private var small = false
     private var lab = Grad.labs(Skin.pal)
 
-    fun set(playing: Boolean, calm: Boolean, still: Boolean, den: Float) {
-        this.playing = playing; this.calm = calm; this.still = still; this.den = den; push()
+    fun set(playing: Boolean, calm: Boolean, still: Boolean, den: Float, small: Boolean) {
+        this.small = small; this.playing = playing; this.calm = calm; this.still = still; this.den = den; push()
     }
     fun dye(v: FloatArray) { lab = v; thread?.let { it.lab = v; it.redraw() } }
-    private fun push() { thread?.let { it.playing = playing; it.calm = calm; it.still = still; if (it.den != den) { it.den = den; it.redraw() }; it.wake() } }
+    private fun push() { thread?.let { it.playing = playing; it.calm = calm; it.still = still; it.small = small; if (it.den != den) { it.den = den; it.redraw() }; it.wake() } }
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
         stop()
@@ -86,20 +90,30 @@ private class SandHost(private val app: Context, calm0: Boolean, private val onR
         val t = SandThread(app, st, w, h, lab, den, calm,
             onFirst = { main.post { if (thread === me) onReady() } },
             onFail = { why -> main.post { if (thread === me) SandLook.bad = why } })
-        me = t; thread = t; push(); t.start()
+        me = t; thread = t; last = t; push(); t.start()
     }
     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) { thread?.let { it.w = w; it.h = h; it.redraw() } }
-    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean { stop(); return true }
+    /** 表面交给画的那条线程，它画完手上这一帧自己放掉。返回 false 就是「我来放」。 */
+    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+        stop()
+        val t = last ?: return true; last = null
+        if (t.leave()) return true
+        // 它要是卡在驱动里出不来：三秒后替它放，放了它就醒
+        main.postDelayed({ t.force() }, 3000)
+        return false
+    }
     override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
 
-    /** 收尾限时 1.5 秒，不让界面线程干等。 */
-    fun stop() { thread?.let { it.finish(); runCatching { it.join(1500) } }; thread = null }
+    /** 叫它停，不等它：省电、显卡忙的时候一帧能拖很久，界面线程等着就卡住了。 */
+    fun stop() { thread?.finish(); thread = null }
 }
 
 /**
  * 画流沙的线程。每帧画完等显卡真的画完，量出这一帧花了多久：
  * 跟不上（45 帧平均超过 14ms）就先减沙，再降清晰度，再改成一秒 30 帧；到底了还是慢，就退回静态渐变。
- * 手机发热、开了省电也主动减：微热 30 帧、沙少四成，发烫沙减到一半以下，很烫就停住不动，凉下来接着走。
+ * 画面线程和它抢同一块显卡，它占满了整个界面都动不了（657 版小窗里没响应）：所以排在界面后面画，一帧没画完不交下一帧，
+ * 连着三帧超过 80ms 当场减两档，不等凑够 45 帧。
+ * 手机发热、开了省电、开着小窗也主动减：微热 30 帧、沙少四成，发烫沙减到一半以下，很烫就停住不动，凉下来接着走。
  */
 private class SandThread(
     private val app: Context, private val surface: SurfaceTexture,
@@ -108,6 +122,7 @@ private class SandThread(
 ) : Thread("sand-gl") {
     @Volatile var playing = true
     @Volatile var still = false
+    @Volatile var small = false
     @Volatile private var dirty = true
     @Volatile private var quit = false
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") private val lock = Object()
@@ -115,6 +130,10 @@ private class SandThread(
     fun wake() = synchronized(lock) { lock.notifyAll() }
     fun redraw() { dirty = true; wake() }
     fun finish() { quit = true; wake() }
+    private var done = false; private var left = false; private var freed = false
+    /** 界面不要这块表面了。已经收完尾返回 true，由系统放；没收完就归这条线程放。 */
+    fun leave(): Boolean = synchronized(lock) { left = true; done }
+    fun force() = synchronized(lock) { if (!freed) { freed = true; runCatching { surface.release() } } }
     private fun rest(ns: Long) { if (ns > 500_000) synchronized(lock) { if (!quit) lock.wait(ns / 1_000_000, (ns % 1_000_000).toInt()) } }
 
     /** 0 正常，1 微热或省电，2 发烫，3 很烫。 */
@@ -136,7 +155,9 @@ private class SandThread(
             val cfgs = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
             val want = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT, EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_DEPTH_SIZE, 16, EGL14.EGL_NONE)
             check(EGL14.eglChooseConfig(dpy, want, 0, cfgs, 0, 1, n, 0) && n[0] > 0) { "这台手机不支持 OpenGL ES 3" }
-            egl = EGL14.eglCreateContext(dpy, cfgs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+            // 能排队的显卡上排在界面后面（EGL_CONTEXT_PRIORITY_LOW_IMG），界面要画时先让
+            val low = if (EGL14.eglQueryString(dpy, EGL14.EGL_EXTENSIONS).orEmpty().contains("EGL_IMG_context_priority")) intArrayOf(0x3100, 0x3103) else intArrayOf()
+            egl = EGL14.eglCreateContext(dpy, cfgs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3) + low + intArrayOf(EGL14.EGL_NONE), 0)
             check(egl != EGL14.EGL_NO_CONTEXT) { "这台手机不支持 OpenGL ES 3" }
             surf = EGL14.eglCreateWindowSurface(dpy, cfgs[0], surface, intArrayOf(EGL14.EGL_NONE), 0)
             check(surf != EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(dpy, surf, surf, egl)) { "画面建不起来" }
@@ -148,12 +169,13 @@ private class SandThread(
             val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val size = IntArray(2)
             var time = 40.0; var wind = if (calm) .45f else 1f; var fade = if (calm) 1f else 0f
-            var last = 0L; var first = true; var hot = 0; var hotAt = 0L
+            var last = 0L; var first = true; var hot: Int; var warm = 0; var hotAt = 0L
             var level = Level.kept; var dust = Level.dust(level).toFloat(); var asked = 0
-            var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
+            var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
             while (!quit) {
                 val now = System.nanoTime()
-                if (now - hotAt > 3_000_000_000L) { hot = heat(pm); hotAt = now }
+                if (now - hotAt > 3_000_000_000L) { warm = heat(pm); hotAt = now }
+                hot = if (small) max(warm, 1) else warm
                 val live = playing && hot < 3
                 if (!live && !dirty) {
                     // 停久了再回来从头走：秒数太大，沙的位置会算不细
@@ -177,10 +199,18 @@ private class SandThread(
                 gl.draw(pw, ph, den * pw / max(2, w), time, lab, fade, dust.toInt())
                 val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
                 if (!EGL14.eglSwapBuffers(dpy, surf)) { check(quit) { "画面断了（${EGL14.eglGetError()}）" }; break }
-                GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 200_000_000L); GLES30.glDeleteSync(fence)
+                // 没画完就一直等：接着交下一帧只会越堆越多
+                while (!quit && GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 200_000_000L) == GLES30.GL_TIMEOUT_EXPIRED) Unit
+                GLES30.glDeleteSync(fence)
                 if (first) { first = false; val err = GLES30.glGetError(); check(err == 0) { "画第一帧出错（$err）" }; onFirst() }
 
                 val cost = System.nanoTime() - now; val slow30 = calm || hot > 0 || level >= Level.HALF
+                // 头两帧在编着色器，不算
+                if (++seen > 2) drag = if (cost > 80_000_000L) drag + (if (cost > 400_000_000L) 3 else 1) else 0
+                if (drag >= 3) {
+                    check(level < Level.LAST) { "这台手机画流沙太吃力（一帧 ${cost / 1_000_000}ms）" }
+                    level = min(level + (if (cost > 400_000_000L) 5 else 2), Level.LAST); Level.kept = level; drag = 0; seen = 0; count = 0; spent = 0; skip = 60; dust = Level.dust(level).toFloat()
+                }
                 if (skip > 0) skip-- else { spent += cost; count++ }
                 if (count == 45) {
                     val avg = spent / count; count = 0; spent = 0
@@ -202,6 +232,7 @@ private class SandThread(
                     EGL14.eglReleaseThread()
                 }
             }
+            if (synchronized(lock) { done = true; left }) force()
         }
     }
 

@@ -35,7 +35,7 @@ internal object BarPad {
     private val standard = PathInterpolator(.2f, 0f, 0f, 1f)
 
     private var wm: WindowManager? = null
-    private var box: FrameLayout? = null
+    @Volatile private var box: FrameLayout? = null
     private var title: TextView? = null
     private var row: LinearLayout? = null
     private var code = ""
@@ -136,7 +136,7 @@ internal object BarPad {
     }
 
     private var saw = 0L
-    /** 只在系统设置上面露着；回了桌面、锁了屏就藏起来，再回设置还在。 */
+    /** 在 PhoneA11y.aside 那条线程上看。只在系统设置上面露着；回了桌面、锁了屏就藏起来，再回设置还在。 */
     fun follow(s: PhoneA11y) {
         val b = box ?: return
         val now = android.os.SystemClock.uptimeMillis()
@@ -145,7 +145,7 @@ internal object BarPad {
         val here = runCatching { s.windows.any { it.root?.packageName == "com.android.settings" } }.getOrDefault(true)
         ui { b.visibility = if (here) View.VISIBLE else View.INVISIBLE }
     }
-    private val again = Runnable { PhoneA11y.live?.let { follow(it) } }
+    private val again = Runnable { PhoneA11y.live?.aside() }
 
     fun drop() = ui { val b = box; box = null; row = null; title = null; if (b != null) runCatching { wm?.removeViewImmediate(b) }; wm = null }
 

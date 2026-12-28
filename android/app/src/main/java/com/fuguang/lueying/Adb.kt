@@ -206,6 +206,7 @@ internal object Adb {
         append("无障碍：").append(if (seeing) "连着" else "没连").append(if (keep) "，盯着" else "").append("；").append(AdbLink.diag()).append("；").append(AdbMock.diag()).append('\n')
         append("还没恢复的改动：").append(AdbLog.live().size).append(" 笔\n")
         append(Duo.get("adb-log").trim())
+        Stall.diag(app).let { if (it.isNotEmpty()) append("\n").append(it) }
     }
 
     /** 几样现成的本事，两台都能叫：a11y 开无障碍、keep 自动再开。返回空的是成了。 */

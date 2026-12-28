@@ -260,7 +260,9 @@ internal object HideBar {
     fun after(): String = if (self()) "" else "这台重启后要再授权一次。想让它自己恢复，在开发者选项里打开「USB 调试（安全设置）」，再重新授权"
 
     private val clock = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
-    @Synchronized fun log(s: String) = Duo.put("bar-log", (Duo.get("bar-log") + clock.format(Date()) + "  " + s + "\n").takeLast(3000))
+    // 单独一把锁：[run] 占着 HideBar 自己那把跑命令，能跑十几秒，界面线程来记一笔就会等在外面
+    private val noting = Any()
+    fun log(s: String) = synchronized(noting) { Duo.put("bar-log", (Duo.get("bar-log") + clock.format(Date()) + "  " + s + "\n").takeLast(3000)) }
     fun diag(): String = "机型：${Build.MANUFACTURER} ${Build.MODEL} · 安卓 ${Build.VERSION.RELEASE} · ${Build.DISPLAY}\n" +
         "开关：${if (on) "开" else "关"}，全局：${if (wide) "生效" else "没生效"}，授权进程：${if (DuoGate.ready) "连着" else "没连着"}，配对过：${if (Duo.granted) "是" else "否"}，重启自动恢复：${if (self()) "可以" else "不行"}\n" + Duo.get("bar-log").trim()
 

@@ -33,7 +33,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal val adbIc = Ic("M4 6h16v12H4zM7.500 10l2.500 2-2.500 2M12.500 14.500h4")
 
@@ -57,9 +58,10 @@ internal val adbIc = Ic("M4 6h16v12H4zM7.500 10l2.500 2-2.500 2M12.500 14.500h4"
 internal fun AdbPage(onBack: () -> Unit) {
     val into = expandVertically(tween(360, easing = Curves.decel), expandFrom = Alignment.Top) + fadeIn(tween(260, 60))
     val out = shrinkVertically(tween(240, easing = Curves.standard), shrinkTowards = Alignment.Top) + fadeOut(tween(130))
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { if (Adb.on) Adb.connect(); while (true) { delay(1000); tick += 1 } }
-    val diag = remember(tick, Adb.on, Adb.state) { Adb.diag() }
+    var diag by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { if (Adb.on) Adb.connect() }
+    // 要读文件、翻系统的退出记录，不在界面线程上算
+    LaunchedEffect(Adb.on, Adb.state) { while (true) { diag = withContext(Dispatchers.IO) { Adb.diag() }; delay(1000) } }
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState())) {
         CardPageHead("无线调试", onBack = onBack)
         Block {

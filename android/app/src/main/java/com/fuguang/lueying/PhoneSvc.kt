@@ -54,10 +54,29 @@ class PhoneA11y : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e != null) changedAt = android.os.SystemClock.uptimeMillis()
         if (e != null && e.packageName == "com.android.settings") Adb.inSettings = System.currentTimeMillis()
-        val pairing = HideBar.asking || Adb.asking
-        if (e != null && pairing && e.packageName == "com.android.settings") HideBar.look(this)
-        if (pairing) BarPad.follow(this)
-        if (e != null && HideBar.wide && e.packageName == "com.android.systemui") HideBar.peek(this)
+        if (e?.packageName == "com.android.settings") set = true
+        if (HideBar.asking || Adb.asking || HideBar.wide && e?.packageName == "com.android.systemui") aside()
+    }
+
+    private val side = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "a11y-look").apply { isDaemon = true } }
+    private val busy = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var more = false
+    @Volatile private var set = false
+    /**
+     * 看别的窗口要问那个应用，它停着不动时每个窗口最多等 5 秒，所以不在界面线程上看（小窗里没响应那次查出来的）。
+     * 正看着又来了新的就记一笔，看完再看一遍，不排长队。
+     */
+    fun aside() {
+        more = true
+        if (!busy.compareAndSet(false, true)) return
+        runCatching { side.execute {
+            try { while (more) {
+                more = false
+                val s = set; set = false
+                if (HideBar.asking || Adb.asking) { if (s) runCatching { HideBar.look(this) }; runCatching { BarPad.follow(this) } }
+                if (HideBar.wide) runCatching { HideBar.peek(this) }
+            } } finally { busy.set(false); if (more && live === this) aside() }
+        } }.onFailure { busy.set(false) }
     }
 
     override fun onInterrupt() {}
@@ -108,6 +127,7 @@ class PhoneA11y : AccessibilityService() {
         runCatching { unregisterReceiver(screenOff) }
         PhoneTools.halt("无障碍服务断开了")
         PhoneOverlay.drop()
+        side.shutdown()
         live = null
         Phone.note("无障碍服务断开了")
     }

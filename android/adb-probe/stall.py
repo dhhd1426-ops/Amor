@@ -21,7 +21,7 @@ def anr(): return sh("logcat -d -b events | grep am_anr | grep fuguang | cut -c1
 
 
 def tell(n):
-    say(f"==== {n}\n无响应：{anr()}\n" + op("stall")[:3500]); sh("logcat -c -b events"); op("limit")
+    say(f"==== {n}\n无响应：{anr()}\n" + op("stall")[:2600] + "\n崩溃 " + (sh("logcat -d -b crash | grep -E 'FATAL|Exception|Error|fuguang' | cut -c1-260 | head -8") or "没有")); sh("logcat -c -b crash"); sh("logcat -c -b events"); op("limit")
 
 
 def task(): 
@@ -40,11 +40,11 @@ adb("root"); time.sleep(3); adb("wait-for-device")
 x = sh(f"cat {D}/shared_prefs/fuguang.xml"); x = re.sub(r'\s*<string name="skin">[^<]*</string>', "", x).replace("<map>", '<map><string name="skin">grad</string>')
 open("/tmp/f.xml", "w").write(x); adb("push", "/tmp/f.xml", "/data/local/tmp/f.xml"); sh(f"cat /data/local/tmp/f.xml > {D}/shared_prefs/fuguang.xml")
 
-sh("logcat -c -b events"); sh(f"am start -n {MAIN} --es conv {conv}"); time.sleep(3); op("limit"); time.sleep(12); shot("full"); tell("整屏流沙")
-hit("查看思考过程"); time.sleep(3); shot("full-think"); time.sleep(5); tell("整屏，拉开思考过程")
+sh('logcat -c -b events'); sh(f'am start -n {MAIN} --es conv {conv}'); time.sleep(3); op('limit'); time.sleep(25); hit('Allow'); time.sleep(2); shot("full"); tell("整屏流沙")
+hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("full-think"); time.sleep(5); tell("整屏，拉开思考过程")
 sh("input keyevent 3"); time.sleep(2); sh("am start -a android.settings.SETTINGS"); time.sleep(3)
 say(sh(f"am start --windowingMode 5 -n {MAIN} --es conv {conv}")[-200:]); time.sleep(4); say("小窗", task(), size(20, 80, w - 20, int(h * .72))); time.sleep(6); shot("small"); tell("小窗")
-hit("查看思考过程"); time.sleep(3); shot("small-think"); time.sleep(5); tell("小窗，拉开思考过程")
+hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("small-think"); time.sleep(5); tell("小窗，拉开思考过程")
 for i in range(8): size(20 + i * 6, 80 + i * 10, w - 20 - i * 8, int(h * (.72 - .04 * (i % 4)))); time.sleep(.7)
 shot("small-size"); tell("小窗来回改大小")
 for _ in range(3): sh("input keyevent 3"); time.sleep(1.5); sh(f"am start -n {MAIN}"); time.sleep(2.5)
