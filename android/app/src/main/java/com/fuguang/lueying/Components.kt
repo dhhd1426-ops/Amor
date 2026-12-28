@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -167,37 +168,16 @@ fun Modifier.glass(shape: Shape, blur: Dp, fill: Color = Page.glassFill, border:
 }
 
 /**
- * 聊天框凹槽（[groove]）底下垫的一层：把身后的画面磨糊，再压上和四周一模一样的那几层（聊天页的暗、内容卡），
- * 这样凹槽和四周只差凹槽自己那一档，不跟壁纸深浅变。以前只压一层自己的颜色，暗壁纸上算出来和四周几乎同色，框看不见。
- * 不能省掉只画凹槽：对话会滚到胶囊身后，字会透上来。[card] 是内容卡升起来了多少。
- */
-@Composable
-fun Modifier.grooveBed(blur: Dp, card: Float): Modifier {
-    val haze = LocalHaze.current
-    if (haze == null || blur <= 0.dp) return this
-    val sheet = Skin.card
-    return this.hazeEffect(
-        haze,
-        HazeStyle(
-            backgroundColor = Page.ground,
-            tints = listOf(HazeTint(Skin.shade(.38f)), HazeTint(sheet.copy(alpha = sheet.alpha * card.coerceIn(0f, 1f)))),
-            blurRadius = blur,
-            noiseFactor = 0f,
-            // 系统磨不了时什么都不垫，凹槽直接压在页面上，颜色一样对
-            fallbackTint = HazeTint(Color.Transparent),
-        ),
-    )
-}
-
-/**
  * 挂在 [glass] 前面：[held] 为真时不再重新取背景，画最后一次平放时录下的那一张，跟着卡片一起转。
  * haze 取背景用的是「转过之后的左上角 + 没转的宽高」，再按屏幕裁掉：整页在 graphicsLayer 里转着时，伸出去的那一截什么都不画，磨砂被一刀切平。库里没有开关。
+ * [effect] 加在录下来的这一张上（聊天框的补亮，InputGlass.kt）。不能另套一层 graphicsLayer：那一层会自己重画，就停不住了。
  */
 @Composable
-fun Modifier.holdWhile(held: () -> Boolean): Modifier {
+fun Modifier.holdWhile(held: () -> Boolean, effect: (() -> RenderEffect?)? = null): Modifier {
     val layer = rememberGraphicsLayer()
     val drawn = remember(layer) { booleanArrayOf(false) }
     return drawWithContent {
+        if (effect != null) layer.renderEffect = effect()
         if (!held() || !drawn[0]) {
             layer.record { this@drawWithContent.drawContent() }
             drawn[0] = !held()

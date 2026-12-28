@@ -100,6 +100,11 @@ object Skin {
     /** 卡片里的玻璃块。 */
     fun tint(a: Float): Color = when (id) { DARK -> Color(0xFF212121).copy(alpha = (a + .5f).coerceAtMost(1f)); LIGHT -> Color(0xFFECEAE5).copy(alpha = (a + .5f).coerceAtMost(1f)); GRAD -> Color.White.copy(alpha = (a + .45f).coerceAtMost(1f)); else -> rgba(30, 34, 42, a) }
     /**
+     * 聊天框的玻璃（原型 FYRULy5wyR3Hqd9QHPnvGL 的「原版补亮」）。磨砂这一层碰上暗壁纸会和四周同色，由 InputGlass.kt 逐点补亮。
+     * 渐变：四周是白卡片，没法比它更亮，少盖白、让沙的颜色透出来；新对话时没有卡片（[card] = 0），还是白玻璃。
+     */
+    fun input(card: Float): Color = when (id) { DARK -> Color(0xFF282828); GRAD -> Color.White.copy(alpha = .87f - .67f * card.coerceIn(0f, 1f)); else -> tint(.42f) }
+    /**
      * 弹层下面的遮罩（第 331 版）：深色主题压黑；白色压一层淡黑；渐变压一层带那套色调的深字色，不发脏发灰。
      * [a] 照原来深色时的不透明度给。
      */

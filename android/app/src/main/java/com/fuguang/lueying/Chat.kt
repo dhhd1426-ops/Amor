@@ -1746,10 +1746,10 @@ private fun ChatInput(
     val pillH = 54.dp
     val pillPx = with(density) { pillH.roundToPx() }
     val bottomGap = if (compact) 22.dp else 30.dp
-    // 聊天框是和侧栏搜索框同一种浅凹槽（原型 FYRULy5wyR3Hqd9QHPnvGL）。身后有没有内容卡：新对话时卡片沉下去，垫底也跟着去掉卡片那一层
+    // 身后有没有内容卡（新对话时卡片沉下去）：四周的颜色不一样，聊天框要跟着算（InputGlass.kt）
     val cardK by androidx.compose.animation.core.animateFloatAsState(
         if (Shell.cardDown(chat.messages.isEmpty() && !chat.busy)) 0f else 1f,
-        tween(200, easing = Curves.standard), label = "inputBed",
+        tween(200, easing = Curves.standard), label = "inputGlass",
     )
     Box(modifier.padding(top = 10.dp)
         // 贴着键盘：真的往下伸进页面底边留白（报给上面的高度少掉这一截），上面的对话跟着往下多露出来。
@@ -1769,7 +1769,7 @@ private fun ChatInput(
             scaleY = 1f + .22f * fold.over.coerceAtLeast(0f)
         }) {
       // 磨砂单独一层垫在字下面：侧栏拉开、整页在转时沿用没转之前那一张，胶囊右端才不会被切平（holdWhile）
-      Box(Modifier.matchParentSize().padding(end = sep * t.coerceAtLeast(0f)).clip(shapeNow).holdWhile(tilted).grooveBed(blur, cardK).groove(shapeNow))
+      Box(Modifier.matchParentSize().padding(end = sep * t.coerceAtLeast(0f)).clip(shapeNow).inputGlass(tilted, blur, cardK))
       Box(
         Modifier
             .fillMaxWidth()
