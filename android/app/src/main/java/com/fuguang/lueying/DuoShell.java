@@ -65,19 +65,122 @@ public final class DuoShell {
     }
 
     /**
-     * 隐藏状态栏（HideBar）的第二个开关 DISABLE2_SYSTEM_ICONS：cmd statusbar 没有给它留名字，只能自己调系统服务。
-     * 系统把它记在这个进程名下，进程一退就还原，所以一直挂着。单独一个进程，不和上面那个混。
+     * 隐藏状态栏（HideBar）常驻的那个，做两件事：
+     * 一、第二个开关 DISABLE2_SYSTEM_ICONS，cmd statusbar 没有给它留名字，只能自己调系统服务。系统把它记在这个进程名下，进程一退就还原。
+     * 二、澎湃收起控制中心时会把右边的信号、Wi-Fi、电量自己放出来，不看有没有禁用；这里盯着窗口焦点，它一收就重新藏一遍（[again]）。
+     * 单独一个进程，不和上面那个混。
      */
     private static void bar() throws Exception {
         android.os.IBinder mine = new android.os.Binder();
         Object raw = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "statusbar");
         Object bar = Class.forName("com.android.internal.statusbar.IStatusBarService$Stub").getMethod("asInterface", android.os.IBinder.class).invoke(null, raw);
-        Class.forName("com.android.internal.statusbar.IStatusBarService").getMethod("disable2ForUser", int.class, android.os.IBinder.class, String.class, int.class)
-                .invoke(bar, 1 << 1, mine, "com.android.shell", 0);
+        java.lang.reflect.Method two = Class.forName("com.android.internal.statusbar.IStatusBarService").getMethod("disable2ForUser", int.class, android.os.IBinder.class, String.class, int.class);
+        two.invoke(bar, 1 << 1, mine, "com.android.shell", 0);
         System.out.println("ok");
-        do {
-            Thread.sleep(3600_000L);
-        } while (installed());
+        java.util.concurrent.ScheduledExecutorService hand = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        Runnable again = () -> {
+            try {
+                two.invoke(bar, 0, mine, "com.android.shell", 0);
+                run("cmd statusbar send-disable-flag clock notification-icons");
+                Thread.sleep(60);
+                run("cmd statusbar send-disable-flag system-icons clock notification-icons");
+                two.invoke(bar, 1 << 1, mine, "com.android.shell", 0);
+                note("重新藏了一遍");
+            } catch (Exception e) {
+                note("没能重新藏：" + e);
+            }
+        };
+        hand.scheduleWithFixedDelay(() -> {
+            if (!installed()) {
+                System.exit(0);
+            }
+        }, 1, 1, java.util.concurrent.TimeUnit.HOURS);
+        Thread door = new Thread(() -> knock(hand, again));
+        door.setDaemon(true);
+        door.start();
+        while (true) {
+            watch(hand, again);
+            Thread.sleep(5000);
+        }
+    }
+
+    /** Amor 的无障碍看到图标还在，就来敲一下。只认 shell 自己（经 DuoShell 转来的就是）。 */
+    private static void knock(java.util.concurrent.ScheduledExecutorService hand, Runnable again) {
+        try (android.net.LocalServerSocket s = new android.net.LocalServerSocket("amor_bar")) {
+            while (true) {
+                try (LocalSocket c = s.accept()) {
+                    int uid = c.getPeerCredentials().getUid();
+                    if (uid == 0 || uid == android.os.Process.SHELL_UID) {
+                        hand.execute(again);
+                    }
+                }
+            }
+        } catch (IOException e) {
+            note("口子没开成：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 焦点每换一次窗口，系统往 events 日志里记一行 input_focus。等着读，不轮询。
+     * 控制中心单独一个窗口就只管它；没见过这个窗口的机器上，控制中心可能画在通知栏那个窗口里，就通知栏收起也重藏。
+     */
+    private static void watch(java.util.concurrent.ScheduledExecutorService hand, Runnable again) throws IOException {
+        Process p = new ProcessBuilder("logcat", "-b", "events", "-v", "raw", "-T", "1", "-s", "input_focus").redirectErrorStream(true).start();
+        java.util.concurrent.ScheduledFuture<?> next = null;
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        boolean center = false;
+        String was = "";
+        try (InputStream in = p.getInputStream()) {
+            for (String l; (l = line(in)) != null;) {
+                int at = l.indexOf("Focus entering ");
+                if (at < 0) {
+                    continue;
+                }
+                // 「Focus entering 3f2a1 窗口名 (server),reason=…」
+                String name = l.substring(at + 15).replaceFirst("^\\S+ ", "").replaceFirst("( \\(server\\))?,reason=.*$", "").trim();
+                // 应用的窗口名带斜杠，不记
+                if (!name.contains("/") && seen.size() < 20 && seen.add(name)) {
+                    note("窗口：" + name);
+                }
+                boolean mid = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[ _-]", "").contains("controlcenter");
+                boolean shade = name.contains("NotificationShade");
+                center |= mid;
+                if (mid || shade) {
+                    // 又拉开了，或者从控制中心换到通知栏，等它真收起
+                    if (next != null) {
+                        next.cancel(false);
+                    }
+                } else if (was.equals("mid") || was.equals("shade") && !center) {
+                    next = hand.schedule(again, 600, java.util.concurrent.TimeUnit.MILLISECONDS);
+                } else if (was.equals("shade")) {
+                    // 通知栏收起、解锁：标记要是被清了就补上，没变的话系统不往下传，不会闪
+                    hand.execute(() -> {
+                        try {
+                            run("cmd statusbar send-disable-flag system-icons clock notification-icons");
+                        } catch (Exception e) {
+                            note("没能补标记：" + e);
+                        }
+                    });
+                }
+                was = mid ? "mid" : shade ? "shade" : "";
+            }
+        } finally {
+            p.destroy();
+        }
+    }
+
+    private static void run(String cmd) throws Exception {
+        Process p = new ProcessBuilder("sh", "-c", cmd + " >/dev/null 2>&1").start();
+        p.waitFor();
+    }
+
+    private static int notes;
+
+    /** 写进 amor-bar.log，诊断里看得到。写够就不写了。 */
+    private static synchronized void note(String s) {
+        if (++notes <= 400) {
+            System.out.println(new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date()) + "  " + s);
+        }
     }
 
     /**

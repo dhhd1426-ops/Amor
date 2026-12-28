@@ -45,6 +45,7 @@ class PhoneA11y : AccessibilityService() {
         Phone.init(this)
         live = this
         Phone.note("无障碍服务连上了")
+        HideBar.sync(this)   // 开机后系统会先拉起无障碍，趁这时等 Wi-Fi 补发
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
             else registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
@@ -57,7 +58,7 @@ class PhoneA11y : AccessibilityService() {
         val pairing = HideBar.asking || Adb.asking
         if (e != null && pairing && e.packageName == "com.android.settings") HideBar.look(this)
         if (pairing) BarPad.follow(this)
-        if (e != null && HideBar.wide && e.packageName == "com.android.systemui") HideBar.peek(this)
+        if (e != null && HideBar.wide && e.packageName == "com.android.systemui") { HideBar.peek(this); HideBar.stir() }
     }
 
     override fun onInterrupt() {}

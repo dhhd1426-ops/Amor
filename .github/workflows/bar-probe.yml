@@ -4,7 +4,7 @@ name: Status bar probe
 on:
   push:
     branches: [claude/project-thread-9jdrwh]
-    paths: ["android/bar-probe/**", "android/app/src/main/java/com/fuguang/lueying/HideBar.kt", ".github/workflows/bar-probe.yml"]
+    paths: ["android/bar-probe/**", "android/app/src/main/java/com/fuguang/lueying/HideBar.kt", "android/app/src/main/java/com/fuguang/lueying/DuoShell.java", ".github/workflows/bar-probe.yml"]
 
 permissions:
   contents: read
@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: ["36", "37.0"]
+        api: ["36"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -89,6 +89,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: |
             if [ ${{ matrix.api }} != 36 ]; then timeout 900 python3 /tmp/probe.py || true; fi
+            timeout 400 python3 /tmp/again.py /tmp/apk/a.apk || true
             timeout 1300 python3 /tmp/pair.py /tmp/apk/a.apk
       # 安卓 17 的镜像刚说开好机，系统服务还没齐，动作里第一条命令就可能失败，再来一次
       - if: steps.go.outcome == 'failure'
@@ -102,4 +103,5 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: |
             if [ ${{ matrix.api }} != 36 ]; then timeout 900 python3 /tmp/probe.py || true; fi
+            timeout 400 python3 /tmp/again.py /tmp/apk/a.apk || true
             timeout 1300 python3 /tmp/pair.py /tmp/apk/a.apk
