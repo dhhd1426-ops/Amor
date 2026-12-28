@@ -1,0 +1,54 @@
+name: Publish check APK 657
+
+on:
+  push:
+    branches: [release/check-apk-657]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18032729950/zip" > artifact.zip
+          echo "35c5a4f0063950993d9929c3400767854bf016a5eacb4698178e37e7abbae95f  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-657.apk > amor-657.apk
+          test -s amor-657.apk
+          unzip -tq amor-657.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-657.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-657.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          # 确认出门操控要的两样在包里
+          unzip -l amor-657.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 新增无线调试（我的 › 功能）：直接跟她说，她自己写命令，出卡你点了才改，都能恢复
+          - 虚拟定位，开着时顶栏有图标
+          - 两台手机互相调，剪贴板互通，文件互传、断了接着传
+          - Amor 后台不被杀；无障碍一键打开，被系统关掉自动再开
+          - 翻收到的文件；「动过哪些地方」按天列，能回到那天
+          - 聊天框在暗壁纸上也看得清了，亮的地方还是原来的玻璃
+          - 双机互联被系统拦住时会直接说明，诊断能看出有没有放行
+          - 两台相关的功能，两台都要装这一版
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52257552979
+          E
+          gh release delete app-build-657 --yes || true
+          gh release create app-build-657 amor-657.apk \
+            --target ddaedefc557c595363b4a6ddf3cac09967a1a469 --prerelease \
+            --title "Amor 第 657 版" \
+            --notes-file notes.md
