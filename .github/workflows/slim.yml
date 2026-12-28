@@ -1,0 +1,148 @@
+name: Slim test
+
+# 瘦身试验：同一个提交编出原版和瘦身版两个安装包，逐项对照，报告放到 slim-report 分支。
+# 只在这个试验分支上跑，不碰 check 的正常编译
+on:
+  push:
+    branches: [claude/slim-test]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  slim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # 版本号跟最近一次正常编译的一样：能盖在手机上现有的版本上装，以后的正常版本也能再盖回来
+      - name: Build number
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/android.yml/runs?per_page=1" --jq '.workflow_runs[0].run_number')
+          echo "BUILD_NO=$((526 + n))" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      # EasyTier 的安卓库编一次十几分钟，脚本没变就用存着的
+      - uses: actions/cache@v4
+        with:
+          path: android/app/build/duo-far
+          key: duo-far-arm64-v8a-${{ hashFiles('android/duo-far/build.sh') }}
+
+      - name: Fetch fonts
+        run: |
+          # 聊天页问候字体：Cormorant Garamond（OFL 开源可商用），取 Light 300 斜体生成静态字体
+          set -e
+          pip install --quiet fonttools
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o cg.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
+          mkdir -p android/app/src/main/res/font
+          fonttools varLib.instancer cg.ttf wght=300 -o android/app/src/main/res/font/cormorant_light_italic.ttf
+          # 深度思考 max 字样：Bodoni Moda 斜体 600（OFL），光学尺寸取 28
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o bm.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
+          fonttools varLib.instancer bm.ttf wght=600 opsz=28 -o android/app/src/main/res/font/bodoni_moda_semibold_italic.ttf
+          # 全局界面字体（照 Claude App 的无衬线）：DM Sans（OFL），取 400 / 500 / 600 三个静态字重；中文缺字自动落到系统黑体
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o dm.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
+          for w in 400:regular 500:medium 600:semibold; do
+            fonttools varLib.instancer dm.ttf wght=${w%%:*} opsz=14 -o android/app/src/main/res/font/dm_sans_${w##*:}.ttf
+          done
+          ls -la android/app/src/main/res/font
+
+      - name: Build original
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew :app:assembleRelease --console=plain 2>&1 | tee build.log
+          mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk "../out/amor-${BUILD_NO}-original.apk"
+
+      - name: Build slim
+        working-directory: android
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease -Pslim=safe --console=plain 2>&1 | tee build.log
+          cp app/build/outputs/apk/release/app-release.apk "../out/amor-${BUILD_NO}-slim.apk"
+          mkdir -p /tmp/rep && cp app/build/outputs/mapping/release/*.txt /tmp/rep/ 2>/dev/null || true
+
+      - name: Build max (size only)
+        continue-on-error: true
+        working-directory: android
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease -Pslim=max --console=plain 2>&1 | tee build.log
+          cp app/build/outputs/apk/release/app-release.apk /tmp/amor-max.apk
+
+      - name: Report build errors
+        if: failure()
+        working-directory: android
+        run: |
+          { grep -E "^e: |^ERROR|R8: " build.log | head -n 30; grep -A 30 "What went wrong" build.log | grep -v "^\s*$" | head -n 30; } | head -n 48 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
+
+      - name: Compare
+        id: compare
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/rep
+          python3 android/tools/slim-compare.py "out/amor-${BUILD_NO}-original.apk" "out/amor-${BUILD_NO}-slim.apk" /tmp/rep/report.md /tmp/amor-max.apk
+
+      - name: Push report
+        if: always()
+        run: |
+          set -e
+          mkdir -p /tmp/rep && cd /tmp/rep
+          echo "build ${BUILD_NO} commit ${{ github.sha }} compare=${{ steps.compare.outcome }}" > info.txt
+          [ -f usage.txt ] && gzip -9 usage.txt || true
+          rm -f mapping.txt seeds.txt
+          git init -q && git checkout -q -b slim-report
+          git -c user.name=Claude -c user.email=noreply@anthropic.com add -A
+          git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m "slim report ${{ github.sha }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" slim-report
+
+      # 对照全过才把两个包发出来；原版一起放着，随时能装回去
+      - name: Publish test packages
+        if: steps.compare.outcome == 'success'
+        run: |
+          gh release delete "slim-test-${BUILD_NO}" --yes -R "${{ github.repository }}" || true
+          gh release create "slim-test-${BUILD_NO}" out/*.apk -R "${{ github.repository }}" --target "${{ github.sha }}" --prerelease \
+            -t "Amor 瘦身试验（第 ${BUILD_NO} 版）" -n "同一份代码编出的两个包：slim 是瘦身版，original 是原版。试验用，不是正式版本。"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator smoke
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          disable-animations: false
+          script: bash android/tools/slim-smoke.sh "out/amor-${{ env.BUILD_NO }}-original.apk" "out/amor-${{ env.BUILD_NO }}-slim.apk"
+
+      - name: Push smoke
+        if: always()
+        run: |
+          mkdir -p /tmp/sr && cd /tmp/sr
+          [ -f smoke.md ] || echo "模拟器没跑完" > smoke.md
+          git init -q && git checkout -q -b slim-smoke
+          git -c user.name=Claude -c user.email=noreply@anthropic.com add -A
+          git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m "slim smoke ${{ github.sha }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" slim-smoke

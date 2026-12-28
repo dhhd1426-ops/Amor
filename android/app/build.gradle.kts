@@ -37,7 +37,14 @@ android {
             signingConfig = signingConfigs.getByName("fuguang")
         }
         getByName("release") {
-            isMinifyEnabled = false
+            // 瘦身试验（.github/workflows/slim.yml）：不带 -Pslim 就和原来一模一样。
+            // -Pslim=safe 只裁掉没用到的库代码，不改名、不改写；-Pslim=max 再加优化和改名，只用来量能小到多少
+            val slim = project.findProperty("slim") as String?
+            isMinifyEnabled = slim != null
+            if (slim != null) proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-keep.pro",
+                if (slim == "max") "proguard-max.pro" else "proguard-safe.pro",
+            )
             signingConfig = signingConfigs.getByName("fuguang")
         }
     }
