@@ -66,25 +66,32 @@ def dress(id):
     open("/tmp/f.xml", "w").write(x); adb("push", "/tmp/f.xml", "/data/local/tmp/f.xml"); sh(f"cat /data/local/tmp/f.xml > {D}/shared_prefs/fuguang.xml"); say(f"######## 主题 {id}，设备 {adb('devices')[-20:]}")
 
 
+def end():
+    say("闪退", sh("logcat -d -b crash | grep -E 'FATAL|Exception|fuguang' | cut -c1-300 | head -12", 15) or "没有")
+    exec(compile(src[src.index("try:\n    from PIL"):], "probe.py", "exec"), globals()); sys.exit()
+
+
+def live():
+    if "emulator" not in adb("devices"): say("!! 模拟器自己断了，后面不跑"); end()
+
+
 def walk():
-    sh("input keyevent 3"); time.sleep(2); sh("am start -a android.settings.SETTINGS"); time.sleep(3)
-    say(sh(f"am start --windowingMode 5 -n {MAIN} --es conv {conv}")[-200:]); time.sleep(4); say("小窗", task(), size(20, 80, w - 20, int(h * .72))); time.sleep(6); shot("small"); tell("小窗")
-    hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("small-think"); time.sleep(5); tell("小窗，拉开思考过程")
-    T = task(); alive("改大小前"); shake(T); alive("Amor 改大小后"); shot("small-size"); stacks(); tell("小窗来回改大小")
-    sh("am start --windowingMode 5 -a android.settings.SETTINGS -f 0x18000000", 15); time.sleep(4); q = re.search(r"#(\d+)[^\n]*settings", sh("dumpsys activity activities | grep 'Task{'", 15)); alive("对照：设置"); shake(q[1] if q else "0"); alive("设置改大小后")
-    for _ in range(3): sh("input keyevent 3", 15); time.sleep(1.5); sh(f"am start -n {MAIN}", 15); time.sleep(2.5)
-    alive("收起再打开后"); shot("again"); tell("小窗收起再打开")
-    say(op("ask")); time.sleep(2)
-    # 底下那个应用停住不动（后台被冻住时就是这样），上面 Amor 照常点
-    sp = sh("pidof com.android.settings").split(); adb("root"); time.sleep(2); adb("wait-for-device"); [sh(f"kill -STOP {q}", 15) for q in sp]
-    for i in range(6): sh(f"input tap {w // 2} {int(h * (.3 + .03 * i))}"); time.sleep(1.5)
-    shot("ask"); [sh(f"kill -CONT {q}") for q in sp]; time.sleep(6); tell(f"等授权，底下的应用停着 {sp}")
+    """整屏上拉开思考过程、来回改屏幕大小、收起再打开、等授权时底下的应用停着。"""
+    hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("think"); time.sleep(5); tell("拉开思考过程"); live()
+    for i in range(8): sh(f"wm size {w - 8 * (i % 4)}x{h - 40 * (i % 4)}", 15); time.sleep(.9)
+    sh("wm size reset"); time.sleep(3); shot("size"); alive("改大小后"); tell("来回改大小"); live()
+    for _ in range(4): sh("input keyevent 3", 15); time.sleep(1.2); sh(f"am start -n {MAIN}", 15); time.sleep(2)
+    shot("again"); tell("收起再打开四次"); live()
 
 
-dress("light"); sh(f"am start -n {MAIN} --es conv {conv}"); time.sleep(12); hit("Allow"); op("limit"); walk()
-dress("grad")
-sh('logcat -c -b events'); sh(f'am start -n {MAIN} --es conv {conv}'); time.sleep(3); op('limit'); time.sleep(25); hit('Allow'); time.sleep(2); shot("sand-full"); tell("整屏流沙")
-hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("full-think"); time.sleep(5); tell("整屏，拉开思考过程")
-walk()
-say("闪退", sh("logcat -d -b crash | grep -E 'FATAL|Exception|fuguang' | cut -c1-300 | head -12") or "没有")
-exec(compile(src[src.index("try:\n    from PIL"):], "probe.py", "exec"))
+def ask():
+    # 上下分屏的办法模拟器也不稳：让系统设置在前面停住不动，Amor 的无障碍照样要看它
+    sh("am start -a android.settings.SETTINGS"); time.sleep(4); say(op("ask")); time.sleep(3); shot("ask")
+    sp = sh("pidof com.android.settings").split(); adb("root"); time.sleep(2); adb("wait-for-device")
+    [sh(f"kill -STOP {q}", 15) for q in sp]; sh(f"am start -n {MAIN}", 15); time.sleep(12); [sh(f"kill -CONT {q}", 15) for q in sp]; time.sleep(4); tell(f"等授权，系统设置停着 {sp}"); live()
+
+
+dress("light"); sh(f"am start -n {MAIN} --es conv {conv}"); time.sleep(12); op("limit"); walk(); ask()
+dress("grad"); sh('logcat -c -b events'); sh(f'am start -n {MAIN} --es conv {conv}'); time.sleep(3); op('limit'); time.sleep(3); shot("first"); time.sleep(22); shot("full"); tell("流沙刚打开"); live(); walk()
+sh("input keyevent 3"); time.sleep(2); say(sh(f"am start --windowingMode 5 -n {MAIN} --es conv {conv}")[-200:]); time.sleep(8); shot("small"); tell("小窗")
+end()
