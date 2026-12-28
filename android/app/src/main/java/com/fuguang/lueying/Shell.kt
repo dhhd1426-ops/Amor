@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -193,7 +194,7 @@ private val TopSides get() = WindowInsetsSides.Top + WindowInsetsSides.Horizonta
 /* ---------- 内容卡 ---------- */
 
 /**
- * 垫在最底下：内容卡。四页的卡顶都在同一高度，页名写在顶栏里（PageName）。
+ * 垫在最底下：内容卡。四页的卡顶都在同一高度，页名写在顶栏里（PageNames）。
  * 透明磨砂、渐变主题，对话页还没说话（[hello]）：卡沉在屏幕底下，背景画面整张露着；发出第一条它从底下升上来，
  * 过头一点再落定（k260、阻尼比 .806），新对话时沉回去（k520、不回弹）。原型 EeMHNaKpPbChs9As4Np5jW。
  */
@@ -247,9 +248,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
             }
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BarTitle(chat && !searching, if (empty) null else conv, Projects.get(project))
-                PageName("项目", Shell.tab == Shell.PROJ && !searching)
-                PageName("Code", Shell.tab == Shell.SBX && !searching)
-                PageName("作品", Shell.tab == Shell.WORK && !searching)
+                PageNames(searching)
             }
             val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
             // 胶囊里只剩 ⋮（宽屏对话页）时，菜单开着整颗胶囊跟 ⋮ 一起从圆变成圆角方（MoreButton）
@@ -326,17 +325,53 @@ internal fun ShellRound(icon: Ic, label: String, modifier: Modifier = Modifier, 
     }
 }
 
-/** 项目、Code、作品三页的页名：都在菜单键右边同一处。换页时旧的先淡掉、新的再出来，两个名字不叠在一起。 */
+/**
+ * 项目、Code、作品三页的页名：都在菜单键右边同一处，换页时整个词在一行高的窗口里上下滚（原型 W3A6Q2WgcEhZ9FCH1RsPfp 的「平滚」）。
+ * 往右切往上滚，往左切往下滚。临界阻尼，和导航的水同时停，不回弹。
+ */
 @Composable
-private fun PageName(name: String, on: Boolean) {
-    val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(180, 80, Curves.standard) else tween(90, easing = Curves.accel), label = "shellPageName")
-    if (a > 0f) Txt(name, Page.ink, 20.sp, Modifier.graphicsLayer { alpha = a; translationY = (1f - a) * 4.dp.toPx() }, spacing = ls(.3f, 20f), weight = FontWeight.Bold, maxLines = 1)
+private fun PageNames(searching: Boolean) {
+    val a by animateFloatAsState(if (searching) 0f else 1f, tween(if (searching) 90 else 180, easing = Curves.standard), label = "shellPageNames")
+    val line = with(LocalDensity.current) { 30.sp.toDp() }
+    Box(
+        Modifier.fillMaxWidth().height(line)
+            .graphicsLayer { alpha = a; compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                // 上下两头淡掉，字不被一刀切
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, .17f to Color.Black, .83f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val sel = Shell.order.indexOf(Shell.tab)
+        RollName("项目", (Shell.order.indexOf(Shell.PROJ) - sel).coerceIn(-1, 1))
+        RollName("Code", (Shell.order.indexOf(Shell.SBX) - sel).coerceIn(-1, 1))
+        RollName("作品", (Shell.order.indexOf(Shell.WORK) - sel).coerceIn(-1, 1))
+    }
+}
+
+/** 一个页名：[side] 是它该在哪，0 正中、-1 窗口上面、1 窗口下面。看不见时直接挪过去，隔着跳的时候中间那个才不会闪过。 */
+@Composable
+private fun RollName(name: String, side: Int) {
+    val still = Toy.still()
+    val y = remember { Animatable(side.toFloat(), .001f) }
+    LaunchedEffect(side) {
+        // 连着点：从当前位置、带着当前速度接着走
+        if (still || (side != 0 && abs(y.value) >= .97f)) y.snapTo(side.toFloat())
+        else y.animateTo(side.toFloat(), spring(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = .001f))
+    }
+    val seen by remember { derivedStateOf { abs(y.value) < 1f } }
+    if (seen) Txt(
+        name, Page.ink, 20.sp,
+        Modifier.graphicsLayer { translationY = y.value * 30.sp.toPx(); alpha = (1f - y.value * y.value).coerceIn(0f, 1f) },
+        spacing = ls(.3f, 20f), weight = FontWeight.Bold, maxLines = 1,
+    )
 }
 
 @Composable
 private fun BarTitle(chat: Boolean, conv: Conv?, pj: Project?) {
     val show = chat && (conv != null || pj != null)
-    val a by animateFloatAsState(if (show) 1f else 0f, tween(180, easing = Curves.standard), label = "shellBarTitle")
+    val a by animateFloatAsState(if (show) 1f else 0f, if (show) tween(180, 100, Curves.standard) else tween(90, easing = Curves.accel), label = "shellBarTitle")
     if (a <= 0f) return
     Row(Modifier.graphicsLayer { alpha = a; translationY = (1f - a) * 4.dp.toPx() }, verticalAlignment = Alignment.CenterVertically) {
         if (pj != null) {
