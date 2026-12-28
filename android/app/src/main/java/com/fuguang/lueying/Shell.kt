@@ -235,7 +235,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
     val talking = chat && !empty
     // 宽屏：搜索、新对话在左边一列，胶囊里只剩 ⋮ 和排序；一颗都没有时整颗胶囊不画
     val wide = Shell.wide
-    val duoEmpty = wide && !talking && Shell.tab != Shell.PROJ && Shell.tab != Shell.SBX
+    val duoEmpty = wide && !talking && !(chat && AdbMock.place.isNotEmpty()) && Shell.tab != Shell.PROJ && Shell.tab != Shell.SBX
     val density = LocalDensity.current
     var duoW by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp)) {
@@ -252,7 +252,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
             }
             val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
             // 胶囊里只剩 ⋮（宽屏对话页）时，菜单开着整颗胶囊跟 ⋮ 一起从圆变成圆角方（MoreButton）
-            val moreAlone = wide && talking
+            val moreAlone = wide && talking && AdbMock.place.isEmpty()
             val moreOpen = moreAlone && ConvMenu.conv != null && !ConvMenu.side
             val duoSquare by animateFloatAsState(if (moreOpen) 1f else 0f, if (moreOpen) tween(180, easing = Curves.decel) else tween(200, easing = Curves.standard), label = "shellDuoSquare")
             Row(
@@ -260,6 +260,12 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
                     .height(44.dp).background(ShellBlock, RoundedCornerShape((22f - 9f * duoSquare).dp)).padding(horizontal = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 虚拟定位开着：一直看得见，点开就能停
+                DuoSlot(chat && AdbMock.place.isNotEmpty()) {
+                    Pressable({ ChatTools.go?.invoke("adb") }, Modifier.requiredSize(40.dp), label = "虚拟定位") { p ->
+                        SvgIcon(PIN, Skin.accent.copy(alpha = if (p) .6f else 1f), 21.dp, stroke = 1.6f)
+                    }
+                }
                 DuoSlot(!talking && !wide) {
                     Pressable({ Shell.search = true }, Modifier.requiredSize(40.dp), label = "搜索") { p ->
                         SvgIcon(SideIcons.search, Page.ink.copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)

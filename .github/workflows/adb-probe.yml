@@ -104,13 +104,16 @@ jobs:
           for i in range(0, min(len(t), 11600), 1300):
               print("::notice title=adb %02d::" % (i // 1300) + t[i:i + 1300].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
           P
-      # 制品在开发那边下不下来，截图拼成一张塞进注解
-      - name: Pictures
+      # 制品在开发那边下不下来，截图拼成一张塞进注解。一条注解最多 4096 字，一步最多 10 条，所以分四步
+      - name: Pictures 1
         if: always()
-        run: |
-          python3 - <<'P'
-          import base64, os
-          b = base64.b64encode(open("/tmp/tr/all.jpg", "rb").read()).decode() if os.path.exists("/tmp/tr/all.jpg") else ""
-          for i in range(0, min(len(b), 600000), 60000):
-              print("::notice title=pic %02d::" % (i // 60000) + b[i:i + 60000])
-          P
+        run: python3 android/adb-probe/pic.py 0
+      - name: Pictures 2
+        if: always()
+        run: python3 android/adb-probe/pic.py 1
+      - name: Pictures 3
+        if: always()
+        run: python3 android/adb-probe/pic.py 2
+      - name: Pictures 4
+        if: always()
+        run: python3 android/adb-probe/pic.py 3

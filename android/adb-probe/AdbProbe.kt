@@ -91,7 +91,8 @@ class AdbProbe : BroadcastReceiver() {
                         test("$w：断了接着传") {
                             val s = AdbSend.local("/sdcard/Download/b.bin"); val cut = AdbSend.Src(s.name, s.len, s.at) { at -> val i = s.from(at); object : java.io.FilterInputStream(i) { var n = 0L; override fun read(b: ByteArray, o: Int, l: Int): Int { if (n > 9_000_000) throw java.io.IOException("故意断"); return super.read(b, o, l).also { n += it } } } }
                             val e = runCatching { AdbSend.put(cut) {} }.exceptionOrNull()?.message; Thread.sleep(800); var first = -1f
-                            AdbSend.put(s) { if (first < 0) first = it }; "$e；第二次从 ${"%.2f".format(first)} 往后" 
+                            val half = Duo.get("adb-part-" + s.id) + " " + Adb.sh("ls -lA /sdcard/Download/双机互联 | grep b.bin | cut -c20-").out.replace('\n', ' ')
+                            AdbSend.put(s) { if (first < 0) first = it }; "$e；第二次从 ${"%.2f".format(first)} 往后；半截 $half"
                         }
                         test("$w：拿过来") { AdbSend.get("/sdcard/Download/it's.txt") {}; Adb.sh("cat /sdcard/Download/双机互联/it*").out }
                         test("$w：开关别的") { AdbLink.call(JSONObject().put("op", "kit").put("name", "keep").put("on", false)).toString() }
@@ -128,6 +129,6 @@ class AdbProbeCards : ComponentActivity() {
             "files", "send" -> AdbJob.make("files", "", "", listOf(0), AdbTools.items(listOf(AdbFiles.F("/sdcard/Download/报价单.xlsx", "微信", 86_000, at / 1000, false), AdbFiles.F("/sdcard/Download/b.bin", "下载", 30_000_000, at / 1000 - 90000, true), AdbFiles.F("/sdcard/Download/演示视频.mp4", "下载", 1_200_000_000, at / 1000 - 400000, false)), emptySet()), JSONObject().put("send", k == "send").put("miss", JSONArray(listOf("微信", "QQ"))))
             else -> AdbJob.make("rec", "恢复", "", listOf(0), listOf(Triple("系统动画", 0L, ""), Triple("无障碍", 0L, ""), Triple("小米视频", 2L, ""), Triple("App 缓存", 2L, "清掉的回不来")).map { (n, d, no) -> AdbItem(n, "0.5×", "", "", "1×", "", "rec", false, JSONObject().put("d", 0).put("at", at - d * 86400_000).put("q", JSONArray()).put("no", no)) })
         }
-        setContent { Column(Modifier.fillMaxSize().background(if (Skin.light) Color(0xFFF4F2ED) else Color(0xFF1C1E23)).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 48.dp)) { if (k == "page") AdbPage { } else AdbCard(AdbJob.PREFIX + j.id) } }
+        setContent { Column(Modifier.fillMaxSize().background(if (Skin.light) Color(0xFFF4F2ED) else Color(0xFF1C1E23)).then(if (k == "page") Modifier else Modifier.verticalScroll(rememberScrollState())).padding(horizontal = 16.dp, vertical = 48.dp)) { if (k == "page") AdbPage { } else AdbCard(AdbJob.PREFIX + j.id) } }
     }
 }

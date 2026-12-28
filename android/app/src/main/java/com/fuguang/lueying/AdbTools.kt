@@ -32,7 +32,7 @@ internal object AdbTools {
         ToolSpec(LOOK, "在手机上跑只看不改的安卓 shell 命令（dumpsys、pm list、settings get、logcat -d、ls、df 等），直接返回输出。可以接 | grep、| head；不能用变量、反引号、写文件。输出很长，自己先用 grep、head 收窄。",
             obj("runs" to list("最多 8 条", obj("why" to str("看什么，十个字以内"), "cmd" to str("命令"), req = listOf("why", "cmd"))), "device" to which, req = listOf("runs"))),
         ToolSpec(DO, "改手机。把要改的列成一张卡给他勾，他点了才跑；原来的值、恢复、核对成没成都由 App 做，你不用写恢复命令。每样一行，一样里可以有几条命令（换行隔开），有一条不成这一样就整个还原。" +
-            "认得的改法：settings put/delete、cmd appops set、pm suspend/unsuspend/disable-user/enable/uninstall/install-existing/grant/revoke/clear --cache-only/trim-caches/compile、am force-stop/kill/set-standby-bucket/start、cmd uimode night、cmd notification set_dnd、cmd deviceidle whitelist、cmd connectivity set-chain3-enabled/set-package-networking-enabled、wm size/density、svc、ime set、cmd overlay、cmd power set-mode。清数据、删文件、重启、恢复出厂、改无障碍和开发者设置一律不跑。",
+            "认得的改法：settings put/delete、cmd appops set、pm suspend/unsuspend/disable-user/enable/uninstall/install-existing/grant/revoke/clear --cache-only/trim-caches/compile、am force-stop/kill/set-standby-bucket/start、cmd uimode night、cmd notification set_dnd、cmd deviceidle whitelist、cmd connectivity set-chain3-enabled/set-package-networking-enabled、wm size/density、svc、ime set、cmd overlay、cmd power set-mode。不让用相机、麦克风、定位要用 pm revoke，appops 管不住。清数据、删文件、重启、恢复出厂、改无障碍和开发者设置一律不跑。",
             obj("items" to list("要改的，最多 12 样", obj(
                 "name" to str("名字，十个字以内"), "note" to str("为什么、关了会少什么，二十字以内，没有就不写"), "value" to str("查到的数，如 26 次、1× → 0.5×，可不写"), "cmd" to str("命令，一行一条"),
                 "was" to str("现在的样子，给人看，如 1×、开着"), "done" to str("改完的样子，给人看，如 0.5×、已限制"), "on" to bool("默认勾不勾，默认勾"), req = listOf("name", "cmd", "done"))),

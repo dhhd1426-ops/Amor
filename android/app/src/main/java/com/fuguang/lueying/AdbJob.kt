@@ -148,7 +148,8 @@ internal class AdbJob(val id: String, val kind: String, val yes: String, val bac
         }
 
         /** 虚拟定位停了（通知上点的、开关关了）：扫描还回去。 */
-        fun mockOff() { val s = AdbLog.live().filter { it.key.startsWith("mock ") && it.back.isNotEmpty() }.map { it.seq }.toSet(); if (s.isNotEmpty()) AdbRun.restore(s) }
+        fun mockOff() { val s = AdbLog.live().filter { it.key.startsWith("mock ") && it.back.isNotEmpty() }.map { it.seq }.toSet(); if (s.isNotEmpty()) AdbRun.restore(s)
+            AdbLog.off(AdbLog.live().filter { it.key == "kit mock" }.map { it.seq }.toSet()) }
     }
 }
 
@@ -209,7 +210,7 @@ internal object AdbRun {
             if (!good) {
                 if (q > 0) AdbLog.drop(q)
                 val undone = did.isEmpty() || restore(did.toSet()).isEmpty()
-                return "!" + (if (r.cut) "太久没做完" else if (bad) Adb.why(r.out) else "系统没收") + if (did.isEmpty()) "，保持原样" else if (undone) "，前面改的也还回去了" else "，前面改的还在"
+                return "!" + (if (r.cut) "太久没做完" else if (bad) Adb.why(r.out) else if (p.cmd.startsWith("cmd power")) "系统没收，充着电时开不了省电" else "系统没收") + if (did.isEmpty()) "，保持原样" else if (undone) "，前面改的也还回去了" else "，前面改的还在"
             }
             if (q > 0) did += q
         }

@@ -69,12 +69,21 @@ for k in ("do", "map", "clip", "files", "send", "rec", "page"):
     if k == "map": hit("走路"); time.sleep(1); hit("换过去"); time.sleep(9); shot("map-2"); hit("回真实位置"); time.sleep(4); shot("map-3")
     if k == "rec": hit("回到这天"); time.sleep(1); shot("rec-2")
     if k == "files": hit("大的"); time.sleep(1); shot("files-2")
-say("闪退", sh("logcat -d -b crash | grep -v '^-' | head -40") or "没有")
+# 开着虚拟定位看聊天页：顶栏的图标、输入框的玻璃
+sh(f"am start -n {P}/.AdbProbeCards -f 0x10008000 --es k map"); time.sleep(8); hit("换过去"); time.sleep(8)
+sh(f"am start -n {P}/.MainActivity -f 0x10008000"); time.sleep(8); shot("chat-1")
+sh("input tap $(wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | awk -Fx '{print int($1*.4), int($2*.93)}')"); time.sleep(3); shot("chat-2"); sh("input keyevent 4")
+if hit("虚拟定位"): time.sleep(3); shot("chat-3")
+say("闪退", sh("logcat -d -b crash | grep -v '^-' | grep -E 'FATAL|Exception|fuguang' | cut -c1-300 | head -12") or "没有")
 try:
     from PIL import Image
     import glob
-    fs = sorted(glob.glob(OUT + "/*.png")); ims = [Image.open(f).convert("RGB").resize((270, 600)) for f in fs]; say("图", [os.path.basename(f)[:-4] for f in fs])
-    w = Image.new("RGB", (270 * 6, 600 * ((len(ims) + 5) // 6)))
-    for i, m in enumerate(ims): w.paste(m, (i % 6 * 270, i // 6 * 600))
-    w.save(OUT + "/all.jpg", quality=60)
+    fs = sorted(glob.glob(OUT + "/*.png")); ims = [Image.open(f).convert("RGB").resize((300, 666)) for f in fs]; say("图", [os.path.basename(f)[:-4] for f in fs])
+    w = Image.new("RGB", (300 * 7, 666 * ((len(ims) + 6) // 7)))
+    for i, m in enumerate(ims): w.paste(m, (i % 7 * 300, i // 7 * 666))
+    q = 70
+    while True:
+        w.save(OUT + "/all.webp", quality=q, method=6)
+        if os.path.getsize(OUT + "/all.webp") < 118_000 or q <= 10: break
+        q -= 8
 except Exception as e: say("拼图没成", e)

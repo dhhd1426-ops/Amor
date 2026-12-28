@@ -85,7 +85,7 @@ private fun wy(lat: Double, z: Int) = (lat * PI / 180).let { (1 - ln(tan(it) + 1
 private fun lng(x: Double, z: Int) = x / 2.0.pow(z) * 360 - 180
 private fun lat(y: Double, z: Int) = atan(sinh(PI * (1 - 2 * y / 2.0.pow(z)))) * 180 / PI
 
-private val PIN = Ic("M12 22s7.500-7 7.500-12.500a7.500 7.500 0 0 0-15 0C4.500 15 12 22 12 22z", circles = listOf(floatArrayOf(12f, 9.5f, 2.6f)))
+internal val PIN = Ic("M12 22s7.500-7 7.500-12.500a7.500 7.500 0 0 0-15 0C4.500 15 12 22 12 22z", circles = listOf(floatArrayOf(12f, 9.5f, 2.6f)))
 
 /** 点一下换地方，拖着看别处，右边加减放大缩小。[lock] 换过去以后只看不改。 */
 @Composable

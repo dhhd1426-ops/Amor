@@ -172,7 +172,7 @@ object AdbRules {
     private fun num(s: String) = s.trim().toDoubleOrNull()
     private fun same(a: String, b: String) = a == b || num(a).let { it != null && it == num(b) }
 
-    private val BUCKET = mapOf("5" to "active", "10" to "active", "20" to "working_set", "30" to "frequent", "40" to "rare", "45" to "restricted")
+    private val BUCKET = mapOf("5" to "active", "10" to "active", "20" to "working_set", "30" to "frequent", "40" to "rare", "45" to "restricted", "50" to "never")
     private val DND = mapOf("0" to "off", "1" to "priority", "2" to "none", "3" to "alarms")
 
     private fun setting(ns: String, key: String, back: ((String) -> String)? = null, good: (String) -> Boolean) = Plan(
