@@ -45,13 +45,27 @@ hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("full-think")
 sh("input keyevent 3"); time.sleep(2); sh("am start -a android.settings.SETTINGS"); time.sleep(3)
 say(sh(f"am start --windowingMode 5 -n {MAIN} --es conv {conv}")[-200:]); time.sleep(4); say("小窗", task(), size(20, 80, w - 20, int(h * .72))); time.sleep(6); shot("small"); tell("小窗")
 hit("查看思考过程") or hit("思考了"); time.sleep(3); shot("small-think"); time.sleep(5); tell("小窗，拉开思考过程")
-for i in range(8): size(20 + i * 6, 80 + i * 10, w - 20 - i * 8, int(h * (.72 - .04 * (i % 4)))); time.sleep(.7)
-shot("small-size"); tell("小窗来回改大小")
-for _ in range(3): sh("input keyevent 3"); time.sleep(1.5); sh(f"am start -n {MAIN}"); time.sleep(2.5)
-tell("小窗收起再打开")
+def alive(n):
+    t = time.time(); x = sh("uptime; pidof system_server fuguang com.fuguang.lueying; dumpsys activity activities | grep -m3 -E 'topResumed|mBounds' | cut -c1-160; top -b -n 1 -m 6 -o PID,%CPU,ARGS | tail -7 | cut -c1-90", 20); say(f"-- {n}（{time.time() - t:.1f} 秒）\n{x}")
+
+
+def stacks():
+    q = sh("pidof " + P, 15); adb("root"); time.sleep(2); sh(f"kill -3 {q}", 15); time.sleep(6)
+    x = sh("ls -t /data/anr | head -1", 15); y = sh(f"cat /data/anr/{x}", 20); m = re.search(r'"main".*?(?=\n\n)', y, re.S); r = re.search(r'"RenderThread".*?(?=\n\n)', y, re.S)
+    say("主线程", (m[0] if m else y[-600:])[:2500]); say("画面线程", (r[0] if r else "")[:900])
+
+
+def shake(tid):
+    for i in range(8): sh(f"cmd activity task resize {tid} {20 + i * 6} {80 + i * 10} {w - 20 - i * 8} {int(h * (.72 - .04 * (i % 4)))}", 15); time.sleep(.7)
+
+
+T = task(); alive("改大小前"); shake(T); alive("Amor 改大小后"); shot("small-size"); stacks(); tell("小窗来回改大小")
+sh("am start --windowingMode 5 -a android.settings.SETTINGS -f 0x18000000", 15); time.sleep(4); q = re.search(r"#(\d+)[^\n]*settings", sh("dumpsys activity activities | grep 'Task{'", 15)); alive("对照：设置"); shake(q[1] if q else "0"); alive("设置改大小后")
+for _ in range(3): sh("input keyevent 3", 15); time.sleep(1.5); sh(f"am start -n {MAIN}", 15); time.sleep(2.5)
+alive("收起再打开后"); shot("again"); tell("小窗收起再打开")
 say(op("ask")); time.sleep(2)
 # 底下那个应用停住不动（后台被冻住时就是这样），上面 Amor 照常点
-sp = sh("pidof com.android.settings").split(); adb("root"); time.sleep(2); adb("wait-for-device"); [sh(f"kill -STOP {q}") for q in sp]
+sp = sh("pidof com.android.settings").split(); adb("root"); time.sleep(2); adb("wait-for-device"); [sh(f"kill -STOP {q}", 15) for q in sp]
 for i in range(6): sh(f"input tap {w // 2} {int(h * (.3 + .03 * i))}"); time.sleep(1.5)
 shot("ask"); [sh(f"kill -CONT {q}") for q in sp]; time.sleep(6); tell(f"等授权，底下的应用停着 {sp}")
 say("闪退", sh("logcat -d -b crash | grep -E 'FATAL|Exception|fuguang' | cut -c1-300 | head -12") or "没有")
