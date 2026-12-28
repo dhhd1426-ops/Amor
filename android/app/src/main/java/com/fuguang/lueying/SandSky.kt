@@ -150,6 +150,10 @@ private class SandThread(
     override fun run() {
         var dpy: EGLDisplay = EGL14.EGL_NO_DISPLAY; var egl: EGLContext = EGL14.EGL_NO_CONTEXT; var surf: EGLSurface = EGL14.EGL_NO_SURFACE; var gpu = "显卡未知"
         try {
+            // 界面自己的头几帧最重（也在编着色器），等它画稳了再开始，这会儿底下垫着静态渐变
+            val from = System.nanoTime() + 700_000_000L
+            while (!quit) { val left = from - System.nanoTime(); if (left <= 500_000) break; rest(left) }
+            if (quit) return
             dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY); val ver = IntArray(2)
             check(dpy != EGL14.EGL_NO_DISPLAY && EGL14.eglInitialize(dpy, ver, 0, ver, 1)) { "显卡初始化失败" }
             val cfgs = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
@@ -171,13 +175,13 @@ private class SandThread(
             var time = 40.0; var wind = if (calm) .45f else 1f; var fade = if (calm) 1f else 0f
             var last = 0L; var first = true; var hot: Int; var warm = 0; var hotAt = 0L
             var level = Level.kept; var dust = Level.dust(level).toFloat(); var asked = 0
-            var cap = Level.dust(4); var easy = 0; var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
+            var cap = 12_000; var easy = 0; var tries = 0; var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
             while (!quit) {
                 val now = System.nanoTime()
                 if (now - hotAt > 3_000_000_000L) { warm = heat(pm); hotAt = now }
                 hot = if (small) max(warm, 1) else warm
                 val live = playing && hot < 3
-                if (!live && !dirty) {
+                if (!live && !dirty && cap >= SandGl.FULL) {
                     // 停久了再回来从头走：秒数太大，沙的位置会算不细
                     if (time > 3600) time = 40.0
                     last = 0L; rest(if (playing) 1_000_000_000L else 60_000_000_000L); continue
@@ -188,9 +192,9 @@ private class SandThread(
                 fade += ((if (calm) 1f else 0f) - fade) * e
                 wind += ((if (calm) .45f else 1f) * (if (still) .6f else 1f) - wind) * e
                 if (live) time += dt * wind
-                // 刚打开时界面也最忙：先放两成多的沙，连着十帧画得轻松再慢慢加满
+                // 先放一点点沙探探路，连着三帧画得轻松就翻一倍，约半秒加满，加满才露出来
                 val goal = min(min(Level.dust(level), cap), intArrayOf(SandGl.FULL, 520_000, 380_000, 380_000)[hot]).toFloat()
-                dust = if (first || kotlin.math.abs(goal - dust) < 1500f) goal else dust + (goal - dust) * .05f // 沙是一点点少下去的
+                dust = if (first || cap < SandGl.FULL || kotlin.math.abs(goal - dust) < 1500f) goal else dust + (goal - dust) * .05f // 沙是一点点少下去的
 
                 // 降清晰度：画小一点，系统拉回整屏。表面大小变过要重新说一遍
                 val sc = Level.scale(level); val ww = max(2, (w * sc).toInt()); val hh = max(2, (h * sc).toInt()); val key = ww * 16384 + hh
@@ -203,7 +207,7 @@ private class SandThread(
                 // 没画完就一直等：接着交下一帧只会越堆越多
                 while (!quit && GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 200_000_000L) == GLES30.GL_TIMEOUT_EXPIRED) Unit
                 GLES30.glDeleteSync(fence)
-                if (first) { first = false; val err = GLES30.glGetError(); check(err == 0) { "画第一帧出错（$err）" }; onFirst() }
+                if (first) { first = false; val err = GLES30.glGetError(); check(err == 0) { "画第一帧出错（$err）" } }
 
                 val cost = System.nanoTime() - now; val slow30 = calm || hot > 0 || level >= Level.HALF
                 // 头两帧在编着色器，不算
@@ -212,7 +216,10 @@ private class SandThread(
                     check(level < Level.LAST) { "这台手机画流沙太吃力（一帧 ${cost / 1_000_000}ms）" }
                     level = min(level + (if (cost > 400_000_000L) 5 else 2), Level.LAST); Level.kept = level; drag = 0; seen = 0; count = 0; spent = 0; skip = 60; dust = Level.dust(level).toFloat()
                 }
-                if (cap < SandGl.FULL) { easy = if (cost < 12_000_000L) easy + 1 else 0; if (easy >= 10) cap = SandGl.FULL else if (seen > 90) cap = SandGl.FULL }
+                if (cap < SandGl.FULL) {
+                    tries++; easy = if (cost < 12_000_000L) easy + 1 else 0
+                    if (easy >= 3 || tries >= 20) { cap = min(cap * 2, SandGl.FULL); easy = 0; tries = 0; if (cap == SandGl.FULL) onFirst() }
+                }
                 if (skip > 0) skip-- else { spent += cost; count++ }
                 if (count == 45) {
                     val avg = spent / count; count = 0; spent = 0
