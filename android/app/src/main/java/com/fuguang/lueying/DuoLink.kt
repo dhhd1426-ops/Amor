@@ -231,7 +231,7 @@ object Duo {
         val net = wifi()
         val near = net?.let { gate(it) }?.takeIf { g -> spots.none { it.first == g } }?.let { listOf(it to host.getInt("port")) }.orEmpty()
         for ((ip, p) in spots + near) try {
-            return open(ip, p, fp, host, hello, net).also { host.put("ip", (listOf(ip) + host.optString("ip").split(',').filter { it.isNotBlank() && it != ip }).joinToString(",")) }
+            return open(ip, p, fp, host, hello, net).also { lastHow = ""; host.put("ip", (listOf(ip) + host.optString("ip").split(',').filter { it.isNotBlank() && it != ip }).joinToString(",")) }
         } catch (e: Exception) { err = e }
         if (DuoFar.set && net == null && myIps().isEmpty()) throw (err ?: java.io.IOException("找不到主机"))
         val found = find(nsdName(fp), if (DuoFar.set) 2 else 5) ?: throw (err ?: java.io.IOException("找不到主机"))
@@ -244,13 +244,27 @@ object Duo {
 
     /** 先认准 Wi-Fi 走：开着 VPN、或者热点不能上网系统改走流量时，不指定就到不了旁边那台。走不了再按系统的路走。 */
     private fun reach(ip: String, port: Int, net: Network?): Socket {
+        var first: Exception? = null
         if (net != null) {
             val s = Socket()
-            try { net.bindSocket(s); s.connect(InetSocketAddress(ip, port), 2500); return s } catch (e: Exception) { runCatching { s.close() } }
+            try { net.bindSocket(s); s.connect(InetSocketAddress(ip, port), 2500); return s } catch (e: Exception) { runCatching { s.close() }; first = e }
         }
         val s = Socket()
-        try { s.connect(InetSocketAddress(ip, port), if (net == null) 2500 else 1200); return s } catch (e: Exception) { runCatching { s.close() }; throw e }
+        try { s.connect(InetSocketAddress(ip, port), if (net == null) 2500 else 1200); return s } catch (e: Exception) {
+            runCatching { s.close() }
+            // 两条路各是怎么断的都要留：一条等不到回应、一条被拒，和两条都被拒，不是一回事
+            val how = if (first == null) kind(e) else "认准 Wi-Fi ${kind(first)}，按系统的路 ${kind(e)}"
+            if (how != lastHow) { lastHow = how; note("没够着另一台：$how") }
+            // 认准 Wi-Fi 那次能发出去只是没人应，就按没人应报，别说成本机拒绝
+            throw if (first != null && refused(e) && !refused(first)) first else e
+        }
     }
+    @Volatile private var lastHow = ""
+
+    private fun errno(e: Throwable?) = generateSequence(e) { it.cause }.take(6).filterIsInstance<android.system.ErrnoException>().firstOrNull()?.errno
+    /** 这台手机自己的系统不让连，包没发出去。对面没开、不在，不会是这两个码。 */
+    fun refused(e: Throwable?) = errno(e).let { it == android.system.OsConstants.EACCES || it == android.system.OsConstants.EPERM }
+    private fun kind(e: Exception) = errno(e)?.let { android.system.OsConstants.errnoName(it) } ?: if (e is java.net.SocketTimeoutException) "没回应" else e.javaClass.simpleName
 
     internal fun open(ip: String, port: Int, fp: String, host: JSONObject, hello: JSONObject, net: Network? = null): SSLSocket {
         val raw = reach(ip, port, net)

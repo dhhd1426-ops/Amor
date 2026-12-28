@@ -734,6 +734,7 @@ class DuoHost : Service() {
             val all = generateSequence(e) { it.cause }.take(6).toList(); val s = raw(e)
             return when {
                 s.any { it in '一'..'鿿' } -> s
+                Duo.refused(e) -> "这台手机的系统拦住了 Amor，没让它连旁边的手机"
                 all.any { it is java.net.SocketTimeoutException } -> "另一台没有回应"
                 all.any { it is javax.net.ssl.SSLException && it.message.orEmpty().contains("ert") } -> "配对对不上，解除配对再连一次"
                 all.any { it is java.net.ConnectException || it is java.net.NoRouteToHostException || it is java.net.UnknownHostException } -> "找不到另一台，看看它的双机互联开没开，线插没插"
@@ -741,7 +742,9 @@ class DuoHost : Service() {
                 else -> "出错了：$s"
             }
         }
-        fun raw(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
+        // 系统的报错里带两头的地址：诊断说好不收地址，留着还会把后面的错误码挤掉
+        private val ADDR = Regex(" (to|from) [^ ]*/[^ ]* \\(port \\d+\\)")
+        fun raw(e: Throwable?): String = generateSequence(e) { it.cause }.mapNotNull { it.message?.takeIf { m -> m.isNotBlank() } }.firstOrNull()?.replace(ADDR, "")?.take(120) ?: e?.javaClass?.simpleName ?: "不知道"
 
         fun read(ctx: Context, code: String, host: String?, port: Int) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction("code").putExtra("read", code).putExtra("host", host).putExtra("port", port)) } }
         fun go(ctx: Context, action: String? = null) { runCatching { ctx.startForegroundService(Intent(ctx, DuoHost::class.java).setAction(action)) } }

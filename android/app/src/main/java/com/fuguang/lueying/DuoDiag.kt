@@ -61,7 +61,14 @@ internal object DuoDiag {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
             val c = cm.getNetworkCapabilities(cm.activeNetwork)
             when { c == null -> "没有"; c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"; c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "流量，没连 Wi-Fi"; else -> "其他" } +
-                if (c?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) "，开着 VPN" else ""
+                if (c?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) "，开着 VPN" else if (@Suppress("DEPRECATION") cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }) "，手机开着 VPN，Amor 没走它" else ""
+        }
+        // 安卓 17 起连旁边的手机要「附近设备」；升级后有的小米界面上写着允许、底下记的是不许，两处都看
+        if (Build.VERSION.SDK_INT >= 37) runCatching {
+            val on = ctx.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val op = runCatching { ctx.getSystemService(android.app.AppOpsManager::class.java).unsafeCheckOpNoThrow("android:access_local_network", android.os.Process.myUid(), ctx.packageName) }.getOrNull()
+            val ok = on && (op == null || op == android.app.AppOpsManager.MODE_ALLOWED || op == android.app.AppOpsManager.MODE_FOREGROUND)
+            out += Row("连旁边的手机", if (ok) "系统允许" else if (on) "写着允许，底下没放行" else "没允许", ok)
         }
         // Amor 前几次是怎么没的：系统清掉的、崩的、自己划掉的，这里看得出来
         if (Build.VERSION.SDK_INT >= 30) add("Amor 上次退出") {
