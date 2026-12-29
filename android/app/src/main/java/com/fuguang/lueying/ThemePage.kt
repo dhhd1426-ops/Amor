@@ -80,7 +80,7 @@ internal fun ThemePage(onBack: () -> Unit) {
 private fun SideSection() {
     val haptic = LocalHapticFeedback.current
     Txt("侧边栏", Page.muted, 12.sp, Modifier.padding(start = 8.dp, top = 14.dp, bottom = 10.dp), spacing = ls(1f, 12f))
-    listOf("flat" to ("原版" to "盖上来，聊天页压暗"), "cube" to ("方块" to "两面像方块一样转过来"), "fold" to ("内折" to "两张悬浮卡片朝里斜着")).forEach { (id, t) ->
+    listOf("flat" to ("原版" to "浮在聊天页上面"), "cube" to ("方块" to "两面像方块一样转过来"), "fold" to ("内折" to "两张悬浮卡片朝里斜着")).forEach { (id, t) ->
         val on = Skin.side == id
         PressSurface(
             { if (!on) { Skin.useSide(id); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } },
@@ -122,7 +122,11 @@ private fun SideMini(id: String, on: Boolean) {
         when (id) {
             "cube" -> { quad(near, 5f, 15f, 32f, 8f, 32f, 52f, 5f, 45f); quad(far, 32f, 8f, 55f, 16f, 55f, 44f, 32f, 52f) }
             "fold" -> { quad(near, 5f, 8f, 28f, 15f, 28f, 45f, 5f, 52f); quad(far, 33f, 15f, 55f, 9f, 55f, 51f, 33f, 45f) }
-            else -> { drawRect(far); quad(near, 0f, 0f, 36f, 0f, 36f, 60f, 0f, 60f) }
+            else -> {
+                drawRect(far)
+                drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black.copy(alpha = .5f), Color.Transparent), startX = 28f * u, endX = 48f * u), topLeft = Offset(28f * u, 0f), size = Size(20f * u, size.height))
+                drawRoundRect(near, topLeft = Offset(-20f * u, 0f), size = Size(54f * u, size.height), cornerRadius = CornerRadius(8f * u))
+            }
         }
         if (ring > 0f) drawRoundRect(SideWarm.copy(alpha = ring), size = size, cornerRadius = CornerRadius(13.dp.toPx()), style = Stroke(2.5.dp.toPx()))
     }

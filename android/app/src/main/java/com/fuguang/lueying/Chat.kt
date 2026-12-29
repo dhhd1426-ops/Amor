@@ -1023,12 +1023,13 @@ fun ChatPage(
     val dressA by animateFloatAsState(if (Whale.dressing && Whale.active) 1f else 0f, tween(if (Whale.dressing) 320 else 200, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "dress")
     val hello = chat.messages.isEmpty() && !chat.busy
     val bottomGap = if (compact) 22.dp else 30.dp
-    // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版、cube 方块、fold 内折。内折时侧栏窄一些（52%），聊天页那张卡片露得多
+    // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版（SideFloat.kt）、cube 方块、fold 内折。原版 56% 宽，内折 52%，方块 86%
     val sideStyle = Skin.side
     androidx.compose.runtime.SideEffect { Shell.sideDim = { if (sideStyle == "flat") 0f else .68f * menuP().coerceIn(0f, 1f) } }
     // 磨砂侧栏不透明时大概的颜色：内折时补卡片最底下磨砂画不到的那一条
+    val sidePanel = if (sideStyle == "flat") SideFloat.fill else Skin.panel
     val foldBase = Skin.panel.compositeOver(Skin.page)
-    val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
+    val menuW = (when (sideStyle) { "fold" -> min(width.value * .52f, 300f); "cube" -> min(width.value * .86f, 340f); else -> SideFloat.width(width.value) }).dp
     val menuPx = with(density) { menuW.toPx() }
     // 助理栏（AssistantRail）展开：侧栏加宽同样多，对话列表不被挤窄；屏幕不够宽时至少给聊天页留 44dp，差的那点由列表让
     val railMore = with(density) { (width - rail - menuW - 44.dp).coerceIn(0.dp, SideRail.W).toPx() }
@@ -1086,7 +1087,8 @@ fun ChatPage(
       if (menuOn && sideStyle != "flat") Box(Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(Skin.scrim(.68f)))
       Box(
           Modifier.fillMaxSize().padding(start = rail).then(
-              if (sideStyle == "flat") Modifier
+              // 原版：侧栏浮在上面，聊天页往后退一点
+              if (sideStyle == "flat") with(SideFloat) { Modifier.sideBack { menuP() } }
               // 聊天页这一面：绕着和侧栏共用的那条棱（自己的左边）转。方块也留 14dp 的缝，侧栏贴着屏幕左边不动，缝全让给这一面。方块往后转 64°；内折朝前斜 40°，缩成一张圆角卡片，和侧栏隔一道 14dp 的缝。搜索铺满整屏时转到看不见
               else Modifier.graphicsLayer {
                   val p = menuP()
@@ -1142,7 +1144,7 @@ fun ChatPage(
                     onStop = { chat.stop() },
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                     under = if (hello) 0.dp else InputUnder,
-                    tilted = { sideStyle != "flat" && menuVisible },
+                    tilted = { menuVisible },
                 )
             }
         }
@@ -1164,19 +1166,24 @@ fun ChatPage(
         }
         ShellSearchPage(chat.history)
         if (!wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
-        if (menuOn) {
+        if (menuOn && sideStyle != "flat") {
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() * (if (sideStyle == "flat") 1f else .6f) }.background(Skin.scrim(.68f))
+                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() * .6f }.background(Skin.scrim(.68f))
                     .pointerInput(Unit) { detectTapGestures { menu = false } },
             )
         }
       }
+        // 原版的压暗不能放进聊天页里：聊天页缩小了，四边会漏出一圈没压暗的
+        if (menuOn && sideStyle == "flat") Box(
+            Modifier.fillMaxSize().padding(start = rail).graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(SideFloat.dim)
+                .pointerInput(Unit) { detectTapGestures { menu = false } },
+        )
         if (menuOn) {
             // 菜单本体：对话记录
             val glow by androidx.compose.animation.animateColorAsState(railGlow(), tween(320, easing = Curves.standard), label = "railGlow")
             Box(
                 Modifier.fillMaxHeight().padding(start = rail)
-                    // 平时 86% 宽（最多 340dp）；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
+                    // 平时宽 menuNow()；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
                     .layout { m, c ->
                         val w = (menuNow() + (c.maxWidth - menuNow()) * sideWide).toInt().coerceIn(0, c.maxWidth)
                         val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
@@ -1198,7 +1205,8 @@ fun ChatPage(
                         scaleX = sc; scaleY = sc
                         if (f > 0f) { shape = RoundedCornerShape(28.dp * f); clip = true }
                     }
-                    .then(if (Skin.glass) Modifier.frost(RectangleShape, Skin.panel) else Modifier.background(Skin.panel))
+                    .then(if (sideStyle == "flat") with(SideFloat) { Modifier.sideShadow { menuP() * (1f - sideWide) }.sideClip { sideWide }.sideRim { sideWide } } else Modifier)
+                    .then(sidePanel.let { if (Skin.glass) Modifier.frost(RectangleShape, it) else Modifier.background(it) })
                     // 内折时这张卡片是缩小了画的，磨砂却按没缩的位置去取背景：最底下那一条取到屏幕外面，什么都画不出来，卡片像被一刀切平、底下两个圆角看不见。
                     // 这一条用实底补上，往上 56dp 渐变接住磨砂，整张卡片四个角才完整
                     .then(if (Skin.glass && sideStyle == "fold") Modifier.drawBehind {

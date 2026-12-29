@@ -67,7 +67,7 @@ import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
-internal val SidePanel get() = if (Skin.frost) rgba(18, 21, 27, .72f) else Skin.panel
+internal val SidePanel get() = if (Skin.frost) (if (Skin.side == "flat") rgba(48, 50, 57, .72f) else rgba(18, 21, 27, .72f)) else Skin.panel
 internal val SideWarm: Color get() = Skin.accent
 internal val SideFaint get() = Skin.ink.copy(alpha = .34f)
 internal val SideInk get() = if (Skin.id == Skin.DARK) Skin.soft else Skin.ink.copy(alpha = .86f)
