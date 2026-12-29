@@ -267,6 +267,9 @@ internal object HideBar {
     private var tapped = false
     private var tried = ""
     private var lookAt = 0L
+    @Volatile private var waits = 0
+    private val relook = Runnable { if (asking || Adb.asking) PhoneA11y.live?.relook() }
+    private fun later(ms: Long) { main.removeCallbacks(relook); main.postDelayed(relook, ms) }
     /** [bar] 为假是无线调试借这一套去配对（Adb）。 */
     fun begin(bar: Boolean = true) { asking = bar; note = ""; opened = false; tapped = false; tried = "" }
 
@@ -276,7 +279,8 @@ internal object HideBar {
      */
     fun look(s: PhoneA11y) {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lookAt < 200) return
+        // 弹窗出来时的最后一下动静可能正好落在这 200 毫秒里，后面再没有新的：记着回头再看，不能丢
+        if (now - lookAt < 200) return later(250)
         lookAt = now
         val roots = runCatching { s.windows.mapNotNull { it.root } }.getOrDefault(emptyList()).filter { it.packageName == "com.android.settings" }
         for (r in roots) {
@@ -292,9 +296,11 @@ internal object HideBar {
                 DuoHost.read(s, code, spot?.groupValues?.get(1), spot?.groupValues?.get(2)?.toIntOrNull() ?: 0)
                 return
             }
-            if (!tapped && tap(all) { PAIR.matches(it) }) { tapped = true; log("点了用配对码配对"); return }
-            if (!opened && !tapped && tap(all) { it == "无线调试" || it == "Wireless debugging" }) { opened = true; log("点进了无线调试"); return }
+            if (!tapped && tap(all) { PAIR.matches(it) }) { tapped = true; waits = 0; log("点了用配对码配对"); return later(600) }
+            if (!opened && !tapped && tap(all) { it == "无线调试" || it == "Wireless debugging" }) { opened = true; log("点进了无线调试"); return later(600) }
         }
+        // 点了以后弹窗还没画出来：再等几回
+        if (tapped && tried.isEmpty() && waits++ < 12) later(800)
     }
 
     // 安卓 16 写「使用配对码配对设备」，17 改成「输入配对码配对设备」，厂商还可能再改：只认里面有这几个词
