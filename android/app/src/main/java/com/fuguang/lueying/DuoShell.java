@@ -325,8 +325,6 @@ public final class DuoShell {
     private static volatile boolean typing;
     /** 自己问系统，键盘开着。 */
     private static volatile boolean keys;
-    /** 浮窗报过一次键盘，说明它听得到，就不用自己问了。 */
-    private static volatile boolean hears;
 
     /**
      * 桌面沙眼（DeskEye）看手指用。单独一个进程，Amor 那头一断就退。
@@ -361,10 +359,6 @@ public final class DuoShell {
                         ring(bell[1]);
                     } else if (c == 'k' || c == 'K') {
                         typing = c == 'k';
-                        hears |= typing;
-                        if (hears) {
-                            keys = false;
-                        }
                         ring(bell[1]);
                     }
                 }
@@ -539,9 +533,47 @@ public final class DuoShell {
 
     private static java.io.FileDescriptor door;
 
+    private static java.lang.reflect.Method ask;
+    private static Object wm;
+    private static boolean mute;
+
     /**
-     * 看一眼：键盘开没开，状态栏的字是不是黑的（黑的就是浅色页面）。换应用、点了一下之后各看两次，滑动之后五秒里最多一次。
-     * 键盘开着时触摸屏已经关了，没有手指可等，两秒看一次它收没收；浮窗自己听得到键盘的手机不用这样看。
+     * 键盘在不在屏幕上：1 在，0 不在，-1 这台手机问不出来（安卓 13 以前没有这个问法）。
+     * 直接问窗口管理器，和 WindowMetrics 走同一个口，不要权限，快到每次按下都能先问一遍。
+     */
+    private static synchronized int board() {
+        if (mute) {
+            return -1;
+        }
+        try {
+            Class<?> state = Class.forName("android.view.InsetsState");
+            if (ask == null) {
+                wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
+                ask = Class.forName("android.view.IWindowManager").getMethod("getWindowInsets", int.class, android.os.IBinder.class, state);
+            }
+            Object now = state.getConstructor().newInstance();
+            ask.invoke(wm, 0, null, now);
+            Object ime = state.getMethod("peekSource", int.class).invoke(now, Class.forName("android.view.InsetsSource").getField("ID_IME").getInt(null));
+            return ime != null && (boolean) ime.getClass().getMethod("isVisible").invoke(ime) ? 1 : 0;
+        } catch (Throwable e) {
+            mute = true;
+            Throwable w = e.getCause() != null ? e.getCause() : e;
+            say("键盘改用慢的看法：" + w);
+            return -1;
+        }
+    }
+
+    private static void keys(boolean up) {
+        if (keys != up) {
+            keys = up;
+            say("k " + (up ? 1 : 0));
+            ring(door);
+        }
+    }
+
+    /**
+     * 看一眼：键盘开没开，状态栏的字是不是黑的（黑的就是浅色页面）。换应用、点了一下之后各看两次；滑动之后五秒里最多一次。
+     * 键盘开着时触摸屏已经关了，没有手指可等，隔一秒看一次它收没收。
      */
     private static synchronized void look(long wait, boolean twice) {
         if (next != null && !next.isDone()) {
@@ -555,30 +587,33 @@ public final class DuoShell {
             if (said == 2 || !awake) {
                 return;
             }
-            looked = android.os.SystemClock.uptimeMillis();
             try {
-                String s = tell("dumpsys window displays | grep -E 'AppearanceRegion|mLastAppearance=|type=ime'");
-                boolean ime = false;
-                for (String l : s.split("\n")) {
-                    ime |= l.contains("type=ime") && l.contains("visible=true");
+                int up = board();
+                long t = android.os.SystemClock.uptimeMillis();
+                // 颜色要跑一遍 dumpsys，慢，刚换应用或者隔了五秒才看
+                if (up < 0 || said == 0 && (tint < 0 || t - looked > 5000)) {
+                    looked = t;
+                    String s = tell("dumpsys window displays | grep -E 'AppearanceRegion|mLastAppearance=|type=ime'");
+                    if (up < 0) {
+                        up = 0;
+                        for (String l : s.split("\n")) {
+                            up |= l.contains("type=ime") && l.contains("visible=true") ? 1 : 0;
+                        }
+                    }
+                    int now = s.contains("LIGHT_STATUS_BARS") ? 1 : 0;
+                    if (now != tint) {
+                        tint = now;
+                        say("c " + now);
+                    }
                 }
-                if (keys != (ime && !hears)) {
-                    keys = ime && !hears;
-                    say("k " + (keys ? 1 : 0));
-                    ring(door);
-                }
-                int now = s.contains("LIGHT_STATUS_BARS") ? 1 : 0;
-                if (now != tint) {
-                    tint = now;
-                    say("c " + now);
-                }
+                keys(up == 1);
             } catch (Exception ignored) {
                 // 下次再看
             }
             if (twice) {
                 again(mine, 500);
             } else if (keys) {
-                again(mine, 2000);
+                again(mine, mute ? 2000 : 1000);
             }
         }, wait, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
@@ -596,7 +631,7 @@ public final class DuoShell {
         if (said == 2) {
             return;
         }
-        if (tap && !hears) {
+        if (tap) {
             look(200, true);
         } else if (android.os.SystemClock.uptimeMillis() - looked > 5000) {
             look(900, false);
@@ -740,6 +775,14 @@ public final class DuoShell {
                     return;
                 }
                 if (x[k] == Integer.MIN_VALUE || y[k] == Integer.MIN_VALUE) {
+                    return;
+                }
+                // 按下先问键盘在不在，在就一个字都不往外说，马上关掉
+                if (board() == 1) {
+                    java.util.Arrays.fill(on, false);
+                    now = -1;
+                    keys(true);
+                    look(1000, true);
                     return;
                 }
                 now = k;

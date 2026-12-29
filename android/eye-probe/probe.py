@@ -78,6 +78,7 @@ def tapd(x, y):
         time.sleep(.25)
     a = time.time(); n = 0
     while reading() != "0" and time.time() - a < 6: n += 1
+    if reading() != "0": mouse(W * .5, H * .12, 1); time.sleep(.3); say("键盘晚出来，再按下去那一下", "开着", reading()); mouse(W * .5, H * .12, 0)
     say("键盘露面以后多久关掉触摸屏", round(time.time() - a, 2), "秒", "键盘", ime(), "开着", reading())
 sh("settings put secure show_ime_with_hard_keyboard 1"); sh(f"am start -n {P}/.MainActivity"); time.sleep(4); kb("Amor 里"); tapd(W * .4, H * .85); time.sleep(.9); say("点了 0.9 秒", reading()); time.sleep(2)
 kb("键盘出来"); pic("a-键盘", None); sh("input keyevent 4"); time.sleep(3.5); kb("键盘收了")
