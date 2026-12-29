@@ -174,7 +174,10 @@ sh(f"am start --display {vid} -a android.settings.SETTINGS"); time.sleep(9)
 m.ctl.sendall(b"\x0a\x01"); time.sleep(3); lag("主屏亮")
 m.ctl.sendall(b"\x0a\x00"); time.sleep(3); lag("主屏关")
 m.ctl.sendall(b"\x79\x01"); time.sleep(3); lag("主屏关，加空屏"); say("空屏", sh("dumpsys SurfaceFlinger --displays | grep -iE 'beat|powerMode=|optimizationPolicy=' | head -12")); m.ctl.sendall(b"\x79\x00"); time.sleep(2); say("空屏拆了", sh("dumpsys SurfaceFlinger --displays | grep -ic beat"))
-sh("input keyevent 223"); time.sleep(4); lag("系统睡了"); m.ctl.sendall(b"\x79\x01"); time.sleep(3); lag("系统睡了，加空屏"); m.ctl.sendall(b"\x79\x00"); sh("input keyevent 224"); time.sleep(3)
+sh("input keyevent 223"); time.sleep(4); lag("系统睡了"); m.ctl.sendall(b"\x79\x01"); time.sleep(3); lag("系统睡了，加空屏"); PW = "dumpsys SurfaceFlinger --displays | grep -oE '(powerMode|optimizationPolicy)=[^ ]+'"
+m.ctl.sendall(b"\x79\x02"); time.sleep(3); say("第二招", sh(PW).split(), "主屏", sh("dumpsys power | grep mWakefulness=")); lag("系统睡了，第二招")
+m.ctl.sendall(b"\x79\x00"); time.sleep(2); say("都还回去", sh(PW).split()); sh("input keyevent 224"); time.sleep(3); say("按亮以后", sh(PW).split())
+sh(f"am start -n {P}/.MainActivity"); time.sleep(6); shot("a0-host"); sh("input keyevent 3")
 m.tell("clock"); time.sleep(1); say("记录", sh(f"run-as {P} cat files/duo-log.txt")[-1500:]); m.tell("home"); time.sleep(3)
 left = [(W * .85, H * .5), (W * .2, H * .5)]
 m.drag(left); time.sleep(1.5); m.look("a2-page2")
@@ -236,6 +239,7 @@ def serve(k):
             while True:
                 t = line(k)
                 if t == "ping": k.sendall(b"pong\n")
+                elif t == "clock": k.sendall(f"clock {time.monotonic_ns() // 1000}\n".encode())
                 else:
                     heard.append(t)
                     if t.startswith("size ") and int(t.split()[1]) > int(t.split()[2]): swap.set()
@@ -290,6 +294,8 @@ def slide(x0, y0, x1, y1, n=9):
     emu(x1, y1, 0)
 def press(x, y): emu(x, y, 1); time.sleep(.08); emu(x, y, 0)
 def top(): return (re.search(r"topResumedActivity=.*? u0 (\S+)", sh("dumpsys activity activities")) or ["", "?"])[1]
+for _ in range(6): slide(A // 2, B * .6, A // 2, B * .4); time.sleep(.5)
+time.sleep(14); say("小米记的", sh(f"run-as {P} grep -a 跟手 files/duo-log.txt")[-400:])
 
 
 hit("传图和视频"); time.sleep(4); shot("d1-picker"); hit("视频")

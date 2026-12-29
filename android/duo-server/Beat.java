@@ -1,6 +1,8 @@
 package com.genymobile.scrcpy.wrappers;
 
 import com.genymobile.scrcpy.AndroidVersions;
+import com.genymobile.scrcpy.device.Device;
+import com.genymobile.scrcpy.display.DisplayInfo;
 import com.genymobile.scrcpy.util.Ln;
 
 import android.annotation.SuppressLint;
@@ -20,17 +22,20 @@ import java.lang.reflect.Method;
  * 安卓 17 源码（SurfaceFlinger::applyOptimizationPolicy）：只要有一块通着电、标着「要性能」的屏，就用回真节拍。
  * <p>
  * 1：建一块 16×16 的空屏，标成要性能。它有自己的图层号，上面什么都没有，不出画面。<br>
- * 0：拆掉。进程一退，系统也会自己拆。
+ * 2：上一招不灵时再加的：主屏面板从「关」换成「息屏显示」那一档，硬件节拍就还在。只在系统已经睡了的时候做，这时没有画面可亮。<br>
+ * 0：都还回去。进程一退，空屏系统会自己拆，面板靠 Controller.stop 还。
  */
 @SuppressLint("PrivateApi,DiscouragedPrivateApi,BlockedPrivateApi")
 @TargetApi(AndroidVersions.API_34_ANDROID_14)
 public final class Beat {
 
+    private static final int POWER_MODE_DOZE = 1; // SurfaceControl.POWER_MODE_DOZE
     private static final int LAYER_STACK = 0x616d72; // 随便一个没人用的号
 
     private static IBinder token;
     private static ImageReader reader;
     private static HandlerThread thread;
+    private static IBinder panel; // 换过档的那块面板
 
     private Beat() {
         // only static methods
@@ -40,8 +45,15 @@ public final class Beat {
         try {
             if (level == 0) {
                 stop();
-            } else if (token == null) {
-                start();
+            } else {
+                if (token == null) {
+                    start();
+                }
+                // 报一次通电，让系统重新算一遍
+                SurfaceControl.setDisplayPowerMode(token, SurfaceControl.POWER_MODE_NORMAL);
+                if (level == 2) {
+                    doze();
+                }
             }
             Ln.i("Display beat: " + level);
         } catch (Exception | LinkageError | AssertionError e) {
@@ -73,8 +85,23 @@ public final class Beat {
         cls.getMethod("setDisplayLayerStack", IBinder.class, int.class).invoke(t, display, LAYER_STACK);
         cls.getMethod("setDisplaySize", IBinder.class, int.class, int.class).invoke(t, display, 16, 16);
         cls.getMethod("apply", boolean.class).invoke(t, true);
-        // 建好以后再报一次通电，让系统重新算一遍
-        SurfaceControl.setDisplayPowerMode(display, SurfaceControl.POWER_MODE_NORMAL);
+    }
+
+    private static void doze() {
+        if (Device.isScreenOn(0)) {
+            Ln.i("Beat: the main screen is awake, left alone");
+            return;
+        }
+        // 折叠屏有两块面板，只动现在当主屏的那块
+        DisplayInfo info = ServiceManager.getDisplayManager().getDisplayInfo(0);
+        String id = info == null ? null : info.getUniqueId();
+        if (id == null || !id.startsWith("local:")) {
+            throw new IllegalStateException("main panel: " + id);
+        }
+        IBinder p = DisplayControl.getPhysicalDisplayToken(Long.parseUnsignedLong(id.substring(6)));
+        if (p != null && SurfaceControl.setDisplayPowerMode(p, POWER_MODE_DOZE)) {
+            panel = p;
+        }
     }
 
     /** 各版安卓的参数个数不一样（17 多一个 uid），按类型和次序填：名字、唯一号；不加密、不省电；uid；刷新率。 */
@@ -105,6 +132,13 @@ public final class Beat {
     }
 
     private static void stop() {
+        if (panel != null) {
+            // 人按亮了就别再关
+            if (!Device.isScreenOn(0)) {
+                SurfaceControl.setDisplayPowerMode(panel, SurfaceControl.POWER_MODE_OFF);
+            }
+            panel = null;
+        }
         if (token != null) {
             try {
                 DisplayControl.type().getMethod("destroyVirtualDisplay", IBinder.class).invoke(null, token);

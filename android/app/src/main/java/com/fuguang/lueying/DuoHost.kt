@@ -655,16 +655,29 @@ class DuoHost : Service() {
          */
         @Synchronized private fun beat() {
             if (!eyes || closed) return
-            if (!pulse() || lifted) return
+            if (!pulse()) return
+            // 解开过又被限住（主屏自己睡下去那一下会这样）：再报一次
+            if (up) { control(121, step); return }
+            if (lifted) return
             lifted = true
             Duo.note("三星的屏：" + DuoSh.shell("dumpsys SurfaceFlinger --displays | grep -oE '(powerMode|optimizationPolicy)=[^ ]+'").lines().joinToString(" ").take(160))
-            control(121, 1); up = true; Thread.sleep(1200)
-            if (pulse()) { control(121, 0); up = false; hz += "，空屏没解开"; Duo.note("空屏没把节拍叫回来，拆掉了") } else { hz += "，原来只有 60，已解开"; Duo.note("节拍叫回来了：$hz") }
+            for (n in 1..2) {
+                // 第二招只在主屏真睡着、虚拟屏有自己的电源时用：醒着换档会把画面亮出来
+                if (n == 2 && (Duo.get("full") != "1" || group <= 0 || pm.isInteractive)) break
+                step = n.toByte(); control(121, step); up = true; Thread.sleep(1200)
+                if (!pulse()) { hz += "，原来只有 60，第 $n 招解开的"; Duo.note("节拍叫回来了：$hz"); return }
+                Duo.note("第 $n 招没把节拍叫回来")
+            }
+            control(121, 0); up = false; hz += "，没解开" + if (Duo.get("full") != "1") "，可以在三星的双机互联页打开「熄屏跑满帧」再试" else ""
         }
         @Volatile private var eyes = false   // 对面正看着画面
         private var lifted = false   // 这次看着的时候试过了
         @Volatile private var up = false   // 空屏这会儿在
+        private var step: Byte = 0   // 用到第几招
         @Synchronized private fun rest() { if (!eyes && lifted) { control(121, 0); lifted = false; up = false } }
+
+        /** 开关动了：先都还回去，正看着就从头再试一遍。 */
+        fun again() { thread(name = "duo-beat") { runCatching { synchronized(this@Session) { if (up) control(121, 0); up = false; lifted = false; hz = "" }; Thread.sleep(700); beat() } } }
 
         /** 量一次节拍，回来的是有没有被限住。 */
         private fun pulse(): Boolean {
@@ -737,6 +750,7 @@ class DuoHost : Service() {
             thread(name = "duo-end") {
                 cmd?.let { c -> if (tellEnd) tell(c, "end"); runCatching { c.close() } }
                 relays.values.forEach { it.drop() }
+                control(121, 0)
                 runCatching { ctl?.close() }
                 parts.keys.toList().forEach { scrap(it) }
                 Thread.sleep(300)
@@ -799,6 +813,8 @@ class DuoHost : Service() {
         /** 总开关关掉：服务、通知、锁都停，开着的应用一起关。授权和配对留着。 */
         fun off(ctx: Context) { Duo.wake(false); stop(ctx) }
         @Volatile private var me: DuoHost? = null
+        /** 「熄屏跑满帧」：小空屏不灵时，让三星主屏停在息屏显示那一档。默认关，多耗电、兜里会不会误触由他定。 */
+        fun full(v: Boolean) { Duo.put("full", if (v) "1" else ""); me?.session?.again() }
         /** 开虚拟屏要的授权在不在：常驻小进程连着，或者授权过无线调试。 */
         val ready: Boolean get() = DuoGate.ready || Duo.granted
         /** 三星上现在开着哪些应用的名字。要跑命令，别在主线程上叫。 */
