@@ -60,7 +60,7 @@ W, H = 1080, 2256
 class Mi:
     """当小米：连上三星，收画面，发手指。"""
     def __init__(self, port, tok):
-        self.port, self.tok = port, tok; self.sam = ""; self.n = 0; self.keep = True; self.size = (W, H); self.raw = open(OUT + "/v.raw", "wb"); self.es = open(OUT + "/v.h264", "wb")
+        self.port, self.tok = port, tok; self.sam = ""; self.n = 0; self.keep = True; self.wide = open(OUT + "/wide.raw", "wb"); self.size = (W, H); self.raw = open(OUT + "/v.raw", "wb"); self.es = open(OUT + "/v.h264", "wb")
         self.cmd = self.dial({"k": "open", "w": W, "h": H, "dpi": 420, "hevc": False}); r = json.loads(line(self.cmd)); say("open", r); self.sid = r["sid"]
         self.ctl = self.dial({"k": "c", "sid": self.sid}); self.v = self.dial({"k": "v", "sid": self.sid})
         for f in (self.words, self.video, self.ask): threading.Thread(target=self.run, args=(f,), daemon=True).start()
@@ -87,10 +87,10 @@ class Mi:
             h = read(self.v, 12)
             if h[0] & 0x80:
                 self.size = struct.unpack(">II", h[4:]); say("画面大小", self.size); self.es = open(OUT + "/v.h264", "wb")
-                if self.keep: self.raw.write(h)
+                (self.raw if self.keep else self.wide).write(h)
                 continue
             b = read(self.v, struct.unpack(">I", h[8:])[0])
-            if self.keep: self.raw.write(h + b)
+            (self.raw if self.keep else self.wide).write(h + b)
             self.es.write(b); self.es.flush(); self.raw.flush(); self.n += 1
 
     def tell(self, s): self.cmd.sendall((s + "\n").encode())
@@ -180,11 +180,12 @@ say("相册里的图", sh("content query --uri content://media/external/images/m
 # 对面是折叠屏：展开、合上，虚拟屏当场改大小
 m.tell("home"); time.sleep(2); m.keep = False
 for n, w, h in (("e1-open", 2448, 1752), ("e2-shut", 1248, 1864)):
+    if n[1] == "2": m.wide = open("/dev/null", "wb")
     m.tell(f"size {w} {h}"); time.sleep(6); W, H = m.size; say("要", w, h, "给", m.size); m.look(n)
     v = re.findall(r"id=(\d+)\)", sh(f"run-as {P} cat files/duo-log.txt"))
     m.drag([(W * .85, H * .5), (W * .2, H * .5)]); time.sleep(1.5); m.look(n + "-page2")
     g = min(W, H * .53); m.tap(W * .125, g * .242); time.sleep(1.5); m.look(n + "-folder"); m.tap(W * .5, H * .96); time.sleep(1)
-    sh(f"am start --display {v[-1]} -a android.settings.SETTINGS"); time.sleep(4); m.look(n + "-app"); m.tell("home"); time.sleep(2)
+    sh(f"am start --display {v[-1]} -a android.settings.SETTINGS"); time.sleep(9); m.look(n + "-app"); m.tell("home"); time.sleep(2)
 m.keep = True; W, H = 1080, 2256; m.tell(f"size {W} {H}"); time.sleep(6); say("回到", m.size); m.look("e3-back")
 say("摆法", sh(f"run-as {P} cat shared_prefs/duo.xml | grep -o 'name=\"desk\">.*' | head -c 700"))
 say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-2500:]); say("崩溃", crash()); say("帧", m.n)
@@ -197,7 +198,7 @@ m.tell("end"); time.sleep(2)
 root(True); sh(f"am force-stop {P}; logcat -c"); adb("push", "/tmp/p.jpg", "/sdcard/Pictures/p.jpg"); time.sleep(1.5); adb("push", "/tmp/t.mp4", "/sdcard/Movies/t.mp4")
 sh("content call --uri content://media --method scan_volume --arg external_primary")
 subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=x 2>/dev/null; cat /tmp/k.pem /tmp/c.pem > /tmp/f.pem; openssl x509 -in /tmp/c.pem -outform der -out /tmp/c.der", shell=True)
-fp = hashlib.sha256(open("/tmp/c.der", "rb").read()).hexdigest(); got = {}; cutonce = [True]; heard = []
+fp = hashlib.sha256(open("/tmp/c.der", "rb").read()).hexdigest(); got = {}; cutonce = [True]; heard = []; swap = threading.Event()
 
 
 def serve(k):
@@ -208,12 +209,16 @@ def serve(k):
             while True:
                 t = line(k)
                 if t == "ping": k.sendall(b"pong\n")
-                else: heard.append(t)
+                else:
+                    heard.append(t)
+                    if t.startswith("size ") and int(t.split()[1]) > int(t.split()[2]): swap.set()
         elif w == "v":
             d = open(OUT + "/v.raw", "rb").read(); k.sendall(d[:4]); o = 4; n = 0
             while o + 12 <= len(d):
+                if swap.is_set(): break
                 size = 0 if d[o] & 0x80 else struct.unpack(">I", d[o + 8:o + 12])[0]
                 k.sendall(d[o:o + 12 + size]); o += 12 + size; n += 1; time.sleep(.012)
+            swap.wait(); k.sendall(open(OUT + "/wide.raw", "rb").read())   # 要了横的，就放展开时录的那段
             time.sleep(9999)
         elif w == "f":
             i = hi["id"]; b = got.setdefault(i, bytearray()); k.sendall((json.dumps({"at": len(b)}) + "\n").encode()); say("小米传视频，从", len(b), "共", hi["len"])
@@ -278,12 +283,11 @@ say("锁着上滑三次", top(), "三星收到", heard); slide(3, B // 2, A // 2
 pull(); shot("c6-open"); press(LX, LY); time.sleep(2); shot("c6-unlocked"); press(A * .4, B * .4); time.sleep(1); say("解锁", top(), sh("dumpsys accessibility | grep -i 'touchExplorationEnabled' | head -2"))
 slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.4); slide(A // 2, B - 4, A // 2, B // 2); time.sleep(2); say("没锁时连着上滑", top(), "三星收到", heard[-3:])
 # 三种屏：相册开着时展开、合上
-sh(f"am start -n {P}/.DuoView"); time.sleep(4); heard.clear()
-if not hit("传图和视频"): pull(); press(LX, PY)
-time.sleep(2)
-for n, w, h in (("w1-open", 2448, 1848), ("w2-shut", 1248, 1972)):
-    sh(f"wm density 420; wm size {w}x{h}"); time.sleep(5); shot(n + "-album"); say("换屏后问三星要", [x for x in heard if x.startswith("size")])
+# 按 Fold8 的 dp 摆（475×751、932×704），密度一开始就定好，和真机一样只变大小
+sh(f"am force-stop {P}; wm density 300; wm size 890x1408; logcat -c"); time.sleep(5); sh(f"am start -n {P}/.MainActivity"); time.sleep(12); sh(f"am start -n {P}/.DuoView"); time.sleep(8); shot("w0-embed"); hit("传图和视频"); time.sleep(3); shot("w0-album"); heard.clear()
+for n, w, h in (("w1-open", 1748, 1320), ("w2-shut", 890, 1408), ("w2-open", 1748, 1320)):
+    sh(f"wm size {w}x{h}"); time.sleep(5); shot(n + "-album"); say("换屏后问三星要", [x for x in heard if x.startswith("size")])
 sh("input keyevent 4"); time.sleep(1.5); shot("w3-embed"); hit("全屏"); time.sleep(2.5); shot("w3-full")
-sh("wm size 2448x1848"); time.sleep(4); shot("w4-full"); say("展开", [x for x in heard if x.startswith("size")])
-sh("wm size reset; wm density reset"); time.sleep(3)
+sh("input tap 1739 660"); time.sleep(1.2); shot("w3-side"); sh("wm size 890x1408"); time.sleep(4); shot("w4-full"); say("展开", [x for x in heard if x.startswith("size")])
+say("断过没有", sh("logcat -d | grep -iE 'Destroyed .*socket|wifi.*disconnect|onLost' | tail -8")); sh("wm size reset; wm density reset"); time.sleep(3)
 say("---- 记录 ----\n" + sh(f"cat {D}/files/duo-log.txt")[-2500:]); say("崩溃", crash())

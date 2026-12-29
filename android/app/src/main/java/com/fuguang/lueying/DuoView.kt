@@ -157,6 +157,7 @@ class DuoView : Activity() {
         root.setOnApplyWindowInsetsListener { _, i ->
             if (Build.VERSION.SDK_INT >= 30) i.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { top = it.top; bottom = it.bottom }
             else @Suppress("DEPRECATION") { top = i.stableInsetTop; bottom = i.stableInsetBottom }
+            root.post { refit(0) }   // 换屏时尺寸先到、系统栏的高度后到，到了再量一次
             place(); i
         }
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) root.post { refit(ob - ot); place() } }
