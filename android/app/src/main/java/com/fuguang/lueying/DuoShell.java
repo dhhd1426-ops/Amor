@@ -125,11 +125,19 @@ public final class DuoShell {
     }
 
     /**
+     * 读 input_focus 的 logcat。它不会跟着我们退（我们被杀、口子断了它都还在，越攒越多），
+     * 所以旁边留一个 cat 守着我们递过去的管道：我们一没，管道就断，它把 logcat 带走。
+     */
+    private static Process focusLog() throws IOException {
+        return new ProcessBuilder("sh", "-c", "exec 3<&0; (cat <&3; kill $$) >/dev/null 2>&1 & exec logcat -b events -v raw -T 1 -s input_focus 3<&-").redirectErrorStream(true).start();
+    }
+
+    /**
      * 焦点每换一次窗口，系统往 events 日志里记一行 input_focus。等着读，不轮询。
      * 控制中心单独一个窗口就只管它；没见过这个窗口的机器上，控制中心可能画在通知栏那个窗口里，就通知栏收起也重藏。
      */
     private static void watch(java.util.concurrent.ScheduledExecutorService hand, Runnable again) throws IOException {
-        Process p = new ProcessBuilder("logcat", "-b", "events", "-v", "raw", "-T", "1", "-s", "input_focus").redirectErrorStream(true).start();
+        Process p = focusLog();
         java.util.concurrent.ScheduledFuture<?> next = null;
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         boolean center = false;
@@ -425,8 +433,7 @@ public final class DuoShell {
             first.start();
             while (true) {
                 try {
-                    Process p = new ProcessBuilder("logcat", "-b", "events", "-v", "raw", "-T", "1", "-s", "input_focus").redirectErrorStream(true).start();
-                    Runtime.getRuntime().addShutdownHook(new Thread(p::destroy));
+                    Process p = focusLog();
                     try (InputStream in = p.getInputStream()) {
                         for (String l; (l = line(in)) != null;) {
                             int i = l.indexOf("Focus entering ");

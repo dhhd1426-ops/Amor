@@ -133,7 +133,7 @@ internal object HideBar {
     /** 锁屏那个开关这次开机发过了没有。旧版升上来的只发过第一条，也要补。 */
     private fun due() = on != wide || on && Duo.get("bar-lock") != boot() + LOCK
     // 常驻进程的活变了就加一，升级后换掉还在跑的旧的
-    private const val LOCK = "#2"
+    private const val LOCK = "#3"
 
     /** 把系统那边改成和开关一样。会卡住，在后台线程里调。 */
     @Synchronized fun run() {
