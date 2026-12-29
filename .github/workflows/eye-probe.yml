@@ -65,6 +65,34 @@ jobs:
           path: /tmp/apk/a.apk
           retention-days: 1
 
+  busy:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        eye: ["true", "false"]
+        n: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-apk
+          path: /tmp/apk
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: timeout 600 python3 android/eye-probe/busy.py /tmp/apk/a.apk ${{ matrix.eye }}
+
   eye:
     needs: apk
     runs-on: ubuntu-24.04

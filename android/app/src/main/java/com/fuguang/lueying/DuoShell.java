@@ -693,6 +693,7 @@ public final class DuoShell {
         int fromX;
         int fromY;
         boolean tap;
+        boolean asked;
         boolean told;
 
         Pad(String path, int[] rx, int[] ry) {
@@ -707,6 +708,7 @@ public final class DuoShell {
             java.util.Arrays.fill(on, false);
             slot = 0;
             now = -1;
+            asked = false;
             try {
                 fd = android.system.Os.open(path, android.system.OsConstants.O_RDONLY | android.system.OsConstants.O_CLOEXEC, 0);
             } catch (android.system.ErrnoException e) {
@@ -767,22 +769,28 @@ public final class DuoShell {
                     }
                 }
                 if (k < 0) {
-                    if (!fresh) {
-                        say("u");
-                        settle(tap);
+                    if (!fresh || asked) {
+                        if (!fresh) {
+                            say("u");
+                        }
+                        asked = false;
+                        settle(fresh || tap);
                     }
                     now = -1;
                     return;
                 }
-                if (x[k] == Integer.MIN_VALUE || y[k] == Integer.MIN_VALUE) {
-                    return;
+                // 按下先问键盘在不在，在就一个字都不往外说，马上关掉。要排在认坐标前面：和上次按在同一列时内核不重报那个数
+                if (!asked) {
+                    asked = true;
+                    if (board() == 1) {
+                        java.util.Arrays.fill(on, false);
+                        now = -1;
+                        keys(true);
+                        look(1000, true);
+                        return;
+                    }
                 }
-                // 按下先问键盘在不在，在就一个字都不往外说，马上关掉
-                if (board() == 1) {
-                    java.util.Arrays.fill(on, false);
-                    now = -1;
-                    keys(true);
-                    look(1000, true);
+                if (x[k] == Integer.MIN_VALUE || y[k] == Integer.MIN_VALUE) {
                     return;
                 }
                 now = k;
