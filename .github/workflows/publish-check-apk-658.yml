@@ -1,0 +1,52 @@
+name: Publish check APK 658
+
+on:
+  push:
+    branches: [release/check-apk-658]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18111360763/zip" > artifact.zip
+          echo "13d8307a446aa5235b38e80332697bc14170794f207d91e45dc149b4e6b139c9  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-658.apk > amor-658.apk
+          test -s amor-658.apk
+          unzip -tq amor-658.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-658.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-658.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          # 确认出门操控要的两样在包里
+          unzip -l amor-658.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 渐变主题的流沙会给界面让路，画不动就减沙，小窗里画得更少；再卡住会记进「我的 › 功能 › 无线调试」的诊断
+          - 小米状态栏：收起控制中心后约半秒多自动藏回去；重启后连上 Wi-Fi 就自己补，不用重新授权
+          - 侧栏变窄、贴边浮在聊天页上，点助理名字弹出长胶囊换人；小米、合上、展开都适配
+          - 语音页换成沙球，手指能拨着转，颜色能调；展开时按钮在右手边
+          - 双机互联全屏侧边能传图片，带进度，断了接着传；三星展开、合上时画面跟着铺满
+          - 双机互联这几样，两台都要装这一版
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52438689995
+          E
+          gh release delete app-build-658 --yes || true
+          gh release create app-build-658 amor-658.apk \
+            --target 9b3da36c5792cfab45ed3c33b3522eb39b7d7152 --prerelease \
+            --title "Amor 第 658 版" \
+            --notes-file notes.md
