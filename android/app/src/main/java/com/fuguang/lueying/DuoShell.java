@@ -39,6 +39,10 @@ public final class DuoShell {
             clip();
             return;
         }
+        if (args[0].equals("eye")) {
+            eye();
+            return;
+        }
         int port = Integer.parseInt(args[0]);
         byte[] key = System.getenv("AMOR_K").getBytes(StandardCharsets.UTF_8);
         long lost = System.currentTimeMillis();
@@ -300,6 +304,311 @@ public final class DuoShell {
         java.lang.reflect.Field f = c.getDeclaredField(name);
         f.setAccessible(true);
         f.set(on, v);
+    }
+
+    // ---- 桌面沙眼 ----
+
+    private static volatile boolean atHome;
+    private static volatile boolean awake = true;
+
+    /**
+     * 桌面沙眼（DeskEye）看手指用。单独一个进程，Amor 那头一断就退。
+     * 只有最前面是桌面、屏幕亮着时才打开触摸屏来读，离开桌面马上关掉：锁屏、打字、输密码时根本没开着。
+     * 只往 Amor 送手指在屏幕哪儿（横竖各一万分之几），不写日志、不存。读是旁听，不拦手指。没人碰就睡着等，不轮询。
+     * 往外说：「ok 几块屏 桌面」接上了；「h 1」「h 0」桌面在不在最前面；「d 横 竖」按下，「m 横 竖」挪动，「u」松开；「no 原因」。
+     * 往里听：「1」亮屏，「0」熄屏。
+     */
+    private static void eye() throws Exception {
+        String home = "";
+        for (String l : tell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME").split("\n")) {
+            if (l.indexOf('/') > 0 && l.indexOf(' ') < 0) {
+                home = l.substring(0, l.indexOf('/')).trim();
+            }
+        }
+        java.util.List<Pad> pads = pads(tell("timeout 5 getevent -p 2>/dev/null"));
+        java.io.FileDescriptor[] bell = android.system.Os.pipe();
+        say("ok " + pads.size() + " " + home);
+        front(home, bell[1]);
+        Thread ear = new Thread(() -> {
+            try {
+                for (int c; (c = System.in.read()) >= 0;) {
+                    if (c == '0' || c == '1') {
+                        awake = c == '1';
+                        ring(bell[1]);
+                    }
+                }
+            } catch (IOException ignored) {
+                // 那头断了
+            }
+            System.exit(0);
+        });
+        ear.setDaemon(true);
+        ear.start();
+
+        boolean on = false;
+        byte[] buf = new byte[24 * 64];
+        while (true) {
+            boolean want = atHome && awake;
+            if (want != on) {
+                on = want;
+                for (Pad p : pads) {
+                    if (on) {
+                        p.open();
+                    } else {
+                        p.close();
+                    }
+                }
+            }
+            java.util.List<Pad> live = new java.util.ArrayList<>();
+            for (Pad p : pads) {
+                if (p.fd != null) {
+                    live.add(p);
+                }
+            }
+            android.system.StructPollfd[] w = new android.system.StructPollfd[live.size() + 1];
+            for (int i = 0; i < w.length; i++) {
+                w[i] = new android.system.StructPollfd();
+                w[i].fd = i == 0 ? bell[0] : live.get(i - 1).fd;
+                w[i].events = (short) android.system.OsConstants.POLLIN;
+            }
+            try {
+                android.system.Os.poll(w, -1);
+                if (w[0].revents != 0) {
+                    android.system.Os.read(bell[0], buf, 0, buf.length);
+                    continue;
+                }
+                for (int i = 1; i < w.length; i++) {
+                    if ((w[i].revents & android.system.OsConstants.POLLIN) != 0) {
+                        live.get(i - 1).read(buf, android.system.Os.read(w[i].fd, buf, 0, buf.length));
+                    } else if (w[i].revents != 0) {
+                        live.get(i - 1).close();
+                    }
+                }
+            } catch (android.system.ErrnoException e) {
+                if (e.errno != android.system.OsConstants.EINTR) {
+                    say("no 读着断了：" + e.getMessage());
+                    Thread.sleep(1000);
+                    for (Pad p : pads) {
+                        p.close();
+                    }
+                    on = false;
+                }
+            }
+        }
+    }
+
+    private static void ring(java.io.FileDescriptor to) {
+        try {
+            android.system.Os.write(to, new byte[] {1}, 0, 1);
+        } catch (Exception ignored) {
+            // 正在退
+        }
+    }
+
+    /** 盯着最前面是不是桌面：同 [watch]，读 events 日志里的 input_focus，焦点换了才有一行。 */
+    private static void front(String home, java.io.FileDescriptor bell) {
+        Thread t = new Thread(() -> {
+            boolean[] heard = {false};
+            Thread first = new Thread(() -> {
+                try {
+                    Thread.sleep(400);
+                    // 刚接上时还没有新的一行，自己问一次现在是谁
+                    String s = tell("dumpsys window displays | grep -m 1 mCurrentFocus");
+                    if (!heard[0]) {
+                        at(s.contains(" " + home + "/"), bell);
+                    }
+                } catch (Exception ignored) {
+                    // 等下一次焦点变化
+                }
+            });
+            first.setDaemon(true);
+            first.start();
+            while (true) {
+                try {
+                    Process p = new ProcessBuilder("logcat", "-b", "events", "-v", "raw", "-T", "1", "-s", "input_focus").redirectErrorStream(true).start();
+                    Runtime.getRuntime().addShutdownHook(new Thread(p::destroy));
+                    try (InputStream in = p.getInputStream()) {
+                        for (String l; (l = line(in)) != null;) {
+                            int i = l.indexOf("Focus entering ");
+                            if (i < 0) {
+                                continue;
+                            }
+                            heard[0] = true;
+                            at(l.substring(i + 15).replaceFirst("^\\S+ ", "").startsWith(home + "/"), bell);
+                        }
+                    } finally {
+                        p.destroy();
+                    }
+                    Thread.sleep(5000);
+                } catch (Exception e) {
+                    say("no 看不到最前面是谁：" + e.getMessage());
+                    return;
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static int said = -1;
+
+    private static synchronized void at(boolean home, java.io.FileDescriptor bell) {
+        atHome = home;
+        if (said != (home ? 1 : 0)) {
+            said = home ? 1 : 0;
+            say("h " + said);
+            ring(bell);
+        }
+    }
+
+    private static String tell(String cmd) throws Exception {
+        Process p = new ProcessBuilder("sh", "-c", cmd).start();
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] x = new byte[8192];
+        try (InputStream in = p.getInputStream()) {
+            for (int n; (n = in.read(x)) >= 0;) {
+                b.write(x, 0, n);
+            }
+        }
+        p.waitFor();
+        return b.toString("UTF-8");
+    }
+
+    /** 从 getevent -p 里挑出触摸屏：报多点坐标、又是直接贴在屏幕上的。折叠屏里外两块都要。 */
+    private static java.util.List<Pad> pads(String all) {
+        java.util.List<Pad> touch = new java.util.ArrayList<>();
+        java.util.List<Pad> rest = new java.util.ArrayList<>();
+        for (String s : all.split("add device ")) {
+            java.util.regex.Matcher path = java.util.regex.Pattern.compile("(/dev/input/event\\d+)").matcher(s);
+            int[] x = range(s, "0035");
+            int[] y = range(s, "0036");
+            if (path.find() && x != null && y != null) {
+                (s.contains("INPUT_PROP_DIRECT") ? touch : rest).add(new Pad(path.group(1), x, y));
+            }
+        }
+        return touch.isEmpty() ? rest : touch;
+    }
+
+    private static int[] range(String s, String code) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\b" + code + "\\s*: value -?\\d+, min (-?\\d+), max (-?\\d+)").matcher(s);
+        if (!m.find()) {
+            return null;
+        }
+        int a = Integer.parseInt(m.group(1));
+        int b = Integer.parseInt(m.group(2));
+        return b > a ? new int[] {a, b} : null;
+    }
+
+    /** 一块触摸屏。多点按内核的「槽」报，跟着最先按下的那根。 */
+    private static final class Pad {
+        final String path;
+        final int[] rx;
+        final int[] ry;
+        final int[] x = new int[32];
+        final int[] y = new int[32];
+        final boolean[] on = new boolean[32];
+        java.io.FileDescriptor fd;
+        int slot;
+        int now = -1;
+        int lastX = -1;
+        int lastY = -1;
+        long sent;
+        boolean told;
+
+        Pad(String path, int[] rx, int[] ry) {
+            this.path = path;
+            this.rx = rx;
+            this.ry = ry;
+        }
+
+        void open() {
+            java.util.Arrays.fill(x, Integer.MIN_VALUE);
+            java.util.Arrays.fill(y, Integer.MIN_VALUE);
+            java.util.Arrays.fill(on, false);
+            slot = 0;
+            now = -1;
+            try {
+                fd = android.system.Os.open(path, android.system.OsConstants.O_RDONLY | android.system.OsConstants.O_CLOEXEC, 0);
+            } catch (android.system.ErrnoException e) {
+                fd = null;
+                if (!told) {
+                    told = true;
+                    say("no 打不开触摸屏：" + e.getMessage());
+                }
+            }
+        }
+
+        void close() {
+            if (fd != null) {
+                try {
+                    android.system.Os.close(fd);
+                } catch (android.system.ErrnoException ignored) {
+                    // 已经关了
+                }
+                fd = null;
+            }
+            if (now >= 0) {
+                now = -1;
+                say("u");
+            }
+        }
+
+        /** 内核的 input_event：时间（64 位系统 16 字节，32 位 8 字节）、类型、编号、值。 */
+        void read(byte[] b, int n) {
+            int head = android.os.Process.is64Bit() ? 16 : 8;
+            java.nio.ByteBuffer q = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.nativeOrder());
+            for (int i = 0; i + head + 8 <= n; i += head + 8) {
+                int type = q.getShort(i + head) & 0xffff;
+                int code = q.getShort(i + head + 2) & 0xffff;
+                int v = q.getInt(i + head + 4);
+                if (type == 3 && code == 0x2f) {
+                    slot = Math.max(0, Math.min(31, v));
+                } else if (type == 3 && code == 0x39) {
+                    on[slot] = v >= 0;
+                } else if (type == 3 && code == 0x35) {
+                    x[slot] = v;
+                } else if (type == 3 && code == 0x36) {
+                    y[slot] = v;
+                } else if (type == 1 && code == 0x14a && v == 0 || type == 0 && code == 3) {
+                    java.util.Arrays.fill(on, false);
+                } else if (type == 0 && code == 0) {
+                    report();
+                }
+            }
+        }
+
+        private void report() {
+            boolean fresh = now < 0;
+            if (fresh || !on[now]) {
+                int k = -1;
+                for (int i = 0; i < on.length && k < 0; i++) {
+                    if (on[i]) {
+                        k = i;
+                    }
+                }
+                if (k < 0) {
+                    if (!fresh) {
+                        say("u");
+                    }
+                    now = -1;
+                    return;
+                }
+                if (x[k] == Integer.MIN_VALUE || y[k] == Integer.MIN_VALUE) {
+                    return;
+                }
+                now = k;
+            }
+            int px = (int) ((x[now] - rx[0]) * 10000L / (rx[1] - rx[0]));
+            int py = (int) ((y[now] - ry[0]) * 10000L / (ry[1] - ry[0]));
+            long t = android.os.SystemClock.uptimeMillis();
+            // 触摸屏一秒能报三百次，屏幕一帧只画一次，够用就行
+            if (fresh || (px != lastX || py != lastY) && t - sent >= 7) {
+                lastX = px;
+                lastY = py;
+                sent = t;
+                say((fresh ? "d " : "m ") + px + " " + py);
+            }
+        }
     }
 
     /** 听吩咐。返回 true 是叫它退出。 */

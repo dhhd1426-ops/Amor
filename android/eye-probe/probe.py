@@ -1,0 +1,47 @@
+"""模拟器里把桌面沙眼走一遍。授权那段不走配对：口令先写进 App，再直接用 adb 拉起授权进程。安装包里把「是不是小米」改成了真。"""
+import base64, io, re, subprocess, sys, time
+from PIL import Image
+P = "com.fuguang.lueying"; KEY = "a" * 64
+def sh(c): return subprocess.run(["adb", "shell", c], capture_output=True, text=True, errors="replace").stdout.strip()
+def say(*a): print("EYELOG", *a, flush=True)
+def shot(): return Image.open(io.BytesIO(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)).convert("RGB")
+def pic(n, box=None, w=420):
+    i = shot(); i = i.crop(box) if box else i; i.thumbnail((w, 900)) if not box else None; b = io.BytesIO(); i.save(b, "JPEG", quality=80); t = base64.b64encode(b.getvalue()).decode()
+    for k in range(0, len(t), 4000): print(f"PIC {n} {t[k:k + 4000]}", flush=True)
+def mouse(x, y, on): subprocess.run(["adb", "emu", "event", "mouse", str(int(x)), str(int(y)), "0", "1" if on else "0"], capture_output=True)
+def reading(): return sh("ls -l /proc/$(pidof amor_eye)/fd 2>/dev/null | grep -c /dev/input") or "0"
+def front(): return sh("dumpsys window displays | grep -m1 mCurrentFocus")
+def cpu(p): return sh(f"cat /proc/$(pidof {p})/stat | cut -d' ' -f14,15")
+sh("settings put system screen_off_timeout 1800000; input keyevent 224; wm dismiss-keyguard; wm size 1080x2347; wm density 432; settings put secure immersive_mode_confirmations confirmed")
+W, H, D = 1080, 2347, 2.7
+say(subprocess.run(["adb", "install", "-r", "-g", sys.argv[1]], capture_output=True, text=True).stdout.strip()[-60:])
+sh(f"appops set {P} SYSTEM_ALERT_WINDOW allow")
+open("/tmp/duo.xml", "w").write(f'<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map><string name="gate-port">40123</string><string name="gate-key">{KEY}</string><string name="bar-ask">3</string></map>\n')
+subprocess.run(["adb", "push", "/tmp/duo.xml", "/data/local/tmp/duo.xml"], capture_output=True)
+sh(f"run-as {P} mkdir -p shared_prefs; cat /data/local/tmp/duo.xml | run-as {P} sh -c 'cat > shared_prefs/duo.xml'")
+sh("logcat -c"); sh(f"am start -n {P}/.MainActivity"); time.sleep(12)
+apk = sh(f"pm path {P}").split(":", 1)[1].strip()
+sh(f"trap '' HUP; nohup setsid env CLASSPATH='{apk}' AMOR_K={KEY} app_process /system/bin --nice-name=amor_shell {P}.DuoShell 40123 </dev/null >/data/local/tmp/amor_shell.log 2>&1 & sleep 3")
+time.sleep(8); say("进程", "amor_shell", sh("pidof amor_shell"), "amor_eye", sh("pidof amor_eye"), sh("cat /data/local/tmp/amor_shell.log")[-300:])
+say("在 Amor 里", front(), "开着触摸屏", reading()); pic("0-amor")
+sh("input keyevent 3"); time.sleep(5); say("回桌面", front(), "开着触摸屏", reading(), "eye", sh("pidof amor_eye")); pic("1-home")
+say("窗口", re.findall(r"Window\{\S+ u0 Amor 沙眼\}", sh("dumpsys window windows"))[:1], sh("dumpsys window windows | grep -A12 '沙眼' | grep -E 'mAttrs|alpha|Frame' | head -5"))
+E = (int(W - 80 * D), 0, W, int(50 * D))
+pic("2-rest", E)
+for n, x, y in (("left", 20, 60), ("down", W - 25 * D, H * .55), ("leftdown", 60, H * .5), ("right", W - 4, 70)):
+    mouse(x, y, 1); time.sleep(.35); pic("3-" + n, E); mouse(x, y, 0); time.sleep(.55); pic("3-" + n + "-lift", E); time.sleep(2.2)
+sh("input keyevent 3"); time.sleep(2)
+x, y = W * .5, H * .42
+for v in (1, 0, 1, 0): mouse(x, y, v); time.sleep(.06)
+time.sleep(.75); pic("4-heart", E); time.sleep(3)
+a = [cpu("amor_eye"), cpu(P)]; time.sleep(20); b = [cpu("amor_eye"), cpu(P)]; say("没人碰 20 秒，两个进程的 CPU 滴答", a, b)
+sh("cmd statusbar expand-notifications"); time.sleep(3); say("下拉", front(), "开着触摸屏", reading()); pic("5-shade"); sh("cmd statusbar collapse"); time.sleep(3); say("收起", reading()); pic("5-back", E)
+sh("am start -a android.settings.SETTINGS"); time.sleep(4); say("设置里", front(), "开着触摸屏", reading()); pic("6-app", (0, 0, W, 400))
+sh("input keyevent 3"); time.sleep(3); sh("input keyevent 223"); time.sleep(3); say("熄屏", "开着触摸屏", reading()); sh("input keyevent 224"); time.sleep(3); say("亮屏", front(), "开着触摸屏", reading()); pic("7-lock"); sh("wm dismiss-keyguard"); time.sleep(3); say("解锁", front(), "开着触摸屏", reading()); pic("7-home", E)
+sh("pkill -f '^amor_eye'"); time.sleep(8); say("杀掉以后又起来了", sh("pidof amor_eye"), reading())
+sh(f"am force-stop {P}"); time.sleep(3); say("Amor 停掉后，读触摸屏的还在吗", sh("pidof amor_eye") or "没了", "logcat", sh("pgrep -fa input_focus | grep -v amor_bar") or "没了")
+sh(f"am start -n {P}/.MainActivity"); time.sleep(9)
+import xml.etree.ElementTree as X
+say("闪退", sh("logcat -d -b crash | head -40") or "没有")
+for n, w, h, d in (("open", 1866, 1408, 320), ("fold", 1080, 1707, 364)):
+    sh(f"wm size {w}x{h}; wm density {d}"); time.sleep(5); sh("input keyevent 3"); time.sleep(5); pic("8-" + n, None, 700); say(n, front(), reading())

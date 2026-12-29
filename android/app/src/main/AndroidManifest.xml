@@ -36,7 +36,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- 桌宠：鲸鱼娘浮在别的 App 上（DeskPet.kt） -->
+    <!-- 桌宠：鲸鱼娘浮在别的 App 上（DeskPet.kt）；桌面沙眼（DeskEye.kt） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 双机互联（DuoLink.kt）：扫主机上的码；主机熄着屏时不让无线网睡；无线调试被系统关掉后自己开回来（这个要配对后用 shell 授予，装上时没有） -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -57,6 +57,11 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- 桌面沙眼（DeskEye.kt）：认得出哪个是桌面 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
 

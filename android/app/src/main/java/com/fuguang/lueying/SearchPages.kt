@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
@@ -45,6 +46,7 @@ private val globe = Ic("M4 12h16M12 4c2.4 2.5 2.4 13.5 0 16M12 4c-2.4 2.5-2.4 13
 private val chevron = Ic("M9.5 6l6 6-6 6")
 private val check = Ic("M5 12.5l4.5 4.5L19 7.5")
 private val barIc = Ic("M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3M7 7.500h10")
+private val eyeIc = Ic("M2.500 13.500C5.500 8.500 9 6.500 13 6.500C16.500 6.500 19 8 21.500 5.500C20.500 10 19.500 12 17.500 13.500C14.500 17 7.500 17.500 2.500 13.500M12 8.500v6")
 private val plus = Ic("M12 5v14M5 12h14")
 private val play = Ic("M8 5.5v13l10.5-6.5Z")
 
@@ -141,6 +143,15 @@ internal fun FeaturesPage(store: AssistantStore, onBack: () -> Unit, onSearch: (
                     if (HideBar.on && !HideBar.wide && !HideBar.busy) { Txt("去授权", warm, 13.sp); Spacer(Modifier.width(10.dp)) }
                     CardSwitch(HideBar.on, "隐藏状态栏") { v -> HideBar.set(v); if (v && !HideBar.granted) HideBar.open(false) }
                 }
+            }
+        }
+        // 桌面沙眼（DeskEye.kt）：桌面右上角会眨、会看手指的眼睛。点开调样子和位置
+        Spacer(Modifier.height(6.dp))
+        val eyeCtx = LocalContext.current; val eyeCan = remember(Keep.ver) { DeskPet.canDraw(eyeCtx) }
+        Column(Modifier.spot("deskeye")) {
+            MineRow(9, 1f, "桌面沙眼", "", { DeskEye.open() }, glyph = { SvgIcon(eyeIc, warm, 19.dp, stroke = 1.6f) }) {
+                if (DeskEye.on && !eyeCan) { Txt("去允许", warm, 13.sp); Spacer(Modifier.width(10.dp)) }
+                CardSwitch(DeskEye.on, "桌面沙眼") { v -> DeskEye.turn(v); if (v && !eyeCan) DeskPet.askPermission(eyeCtx) }
             }
         }
     }

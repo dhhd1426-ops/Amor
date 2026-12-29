@@ -700,7 +700,7 @@ internal fun WallpaperPage(onBack: () -> Unit) {
 
 /** 滑条：点哪儿到哪儿，按住拖；松手回调一次 */
 @Composable
-private fun TuneSlider(value: Float, from: Float, to: Float, modifier: Modifier, onChange: (Float) -> Unit, onDone: () -> Unit) {
+internal fun TuneSlider(value: Float, from: Float, to: Float, modifier: Modifier, onChange: (Float) -> Unit, onDone: () -> Unit) {
     val change by rememberUpdatedState(onChange); val done by rememberUpdatedState(onDone)
     BoxWithConstraints(modifier.size(30.dp).pointerInput(from, to) {
         fun at(x: Float) = (from + (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * (to - from))

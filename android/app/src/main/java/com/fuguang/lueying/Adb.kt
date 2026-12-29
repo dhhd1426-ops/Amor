@@ -97,6 +97,7 @@ internal object Adb {
     fun paired(): String {
         asking = false
         val ok = ensure()
+        DeskEye.nudge()
         PhoneA11y.live?.let { s -> runCatching { s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) } }
         Handler(Looper.getMainLooper()).postDelayed({ BarPad.drop() }, 1500)
         return if (ok) "无线调试连上了" else note.ifEmpty { "没连上，回 Amor 再试一次" }

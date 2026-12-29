@@ -53,6 +53,7 @@ class PhoneA11y : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e != null) DeskEye.seen(e)
         if (e != null) changedAt = android.os.SystemClock.uptimeMillis()
         if (e != null && e.packageName == "com.android.settings") Adb.inSettings = System.currentTimeMillis()
         if (e?.packageName == "com.android.settings") set = true

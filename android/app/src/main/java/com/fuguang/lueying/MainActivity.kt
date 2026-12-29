@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
         PactKeeper.sync(this)
         DuoHost.sync(this)
         HideBar.sync(this)
+        DeskEye.sync(this)
         Adb.sync(this)
         ModelFit.init(prefs)
         WebSearch.init(prefs)

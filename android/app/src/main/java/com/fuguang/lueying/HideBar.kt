@@ -101,7 +101,7 @@ internal object HideBar {
         runCatching {
             app.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(
                 NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
-                object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { if (due()) thread(name = "bar-wifi") { Thread.sleep(3000); run() } } },
+                object : ConnectivityManager.NetworkCallback() { override fun onAvailable(n: Network) { DeskEye.nudge(); if (due()) thread(name = "bar-wifi") { Thread.sleep(3000); run() } } },
             )
         }
     }
@@ -239,6 +239,7 @@ internal object HideBar {
         // 人还停在系统设置里：带回来看结果。没开无障碍时系统不让从后台打开，就停在那儿，通知上会写
         PhoneA11y.live?.let { s -> runCatching { s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) } }
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ BarPad.drop() }, 1500)
+        DeskEye.nudge()
         return if (wide) "状态栏都藏好了" else note.ifEmpty { "没藏成，回 Amor 再试一次" }
     }
 
