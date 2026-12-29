@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        Stall.init(application)
         CrashLog.arm(this)
         ReplyRuntime.init(this)
         Steps.init(this)

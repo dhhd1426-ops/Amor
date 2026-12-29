@@ -78,7 +78,7 @@ say("闪退", sh("logcat -d -b crash | grep -v '^-' | grep -E 'FATAL|Exception|f
 try:
     from PIL import Image
     import glob
-    fs = sorted(glob.glob(OUT + "/*.png")); ims = [Image.open(f).convert("RGB").resize((300, 666)) for f in fs]; say("图", [os.path.basename(f)[:-4] for f in fs])
+    fs = [f for f in sorted(glob.glob(OUT + "/*.png")) if os.path.getsize(f) > 2000]; ims = [Image.open(f).convert("RGB").resize((300, 666)) for f in fs]; say("图", [os.path.basename(f)[:-4] for f in fs])
     w = Image.new("RGB", (300 * 7, 666 * ((len(ims) + 6) // 7)))
     for i, m in enumerate(ims): w.paste(m, (i % 7 * 300, i // 7 * 666))
     q = 70

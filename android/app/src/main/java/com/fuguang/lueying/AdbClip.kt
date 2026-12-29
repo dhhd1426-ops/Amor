@@ -93,8 +93,10 @@ internal object AdbClip {
     const val TEMP = "/data/local/tmp/amor_clip.img"
 
     @Volatile private var turn = 0
+    /** 排队传，只管先后。不能借 [start]、[stop] 那把锁：传一次要等另一台十几秒，界面上开关剪贴板就跟着卡住。 */
+    private val going = Any()
     /** 传过去。中途又复制了新的，旧的就不传了。 */
-    private fun push(f: () -> Unit) { val my = ++turn; thread(name = "adb-clip-go") { synchronized(this) { if (my == turn) runCatching(f).onFailure { Adb.log("剪贴板没传过去：" + DuoHost.raw(it)) } } } }
+    private fun push(f: () -> Unit) { val my = ++turn; thread(name = "adb-clip-go") { synchronized(going) { if (my == turn) runCatching(f).onFailure { Adb.log("剪贴板没传过去：" + DuoHost.raw(it)) } } } }
 
     private fun put(c: ClipData) = main.post { runCatching { (Adb.ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(c) }.onFailure { Adb.log("剪贴板没放进去：" + DuoHost.raw(it)) } }
     /** 最近从另一台收到的那句有多长，诊断用。 */
