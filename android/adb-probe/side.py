@@ -14,13 +14,13 @@ def snap(n):
     except Exception as e: say("截图坏了", n, e)
 
 
-for skin in ("frost", "light", "grad"):
+for skin in ("light", "frost"):
     dress(skin)
-    for name, w1, h1, d in (("mi", 400, 870, 160), ("shut", 400, 940, 160), ("open", 800, 880, 160)):
+    for name, w1, h1, d in (("open", 800, 880, 160), ("shut", 400, 940, 160)):
         sh(f"am force-stop {P}; wm size {w1}x{h1}; wm density {d}"); time.sleep(3)
         sh(f"am start -n {MAIN} --es conv {conv}"); time.sleep(14)
         if name == "open": snap(name + "0")
-        sh("input tap 36 62"); time.sleep(3); snap(name + "1")
+        sh("input tap 106 56" if name == "open" else "input tap 36 62"); time.sleep(3); snap(name + "1")
         sh(f"input tap {190 if name == 'open' else 90} 66"); time.sleep(3); snap(name + "2")
         sh("input keyevent 4"); time.sleep(2); sh("input keyevent 4"); time.sleep(2)
         say(skin, name, "活着" if sh("pidof " + P) else "没了")
