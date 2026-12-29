@@ -65,6 +65,32 @@ jobs:
           path: /tmp/apk/a.apk
           retention-days: 1
 
+  cold:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-apk
+          path: /tmp/apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download app-build-660 -R "$GITHUB_REPOSITORY" -p amor-660.apk -O /tmp/apk/old.apk
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: timeout 1500 python3 android/eye-probe/cold.py /tmp/apk/old.apk /tmp/apk/a.apk
+
   eye:
     needs: apk
     runs-on: ubuntu-24.04

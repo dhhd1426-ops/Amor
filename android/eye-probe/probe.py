@@ -8,7 +8,8 @@ def shot(): return Image.open(io.BytesIO(subprocess.run(["adb", "exec-out", "scr
 def pic(n, box=None, w=420):
     i = shot(); i = i.crop(box) if box else i; i.thumbnail((w, 900)) if not box else None; b = io.BytesIO(); i.save(b, "JPEG", quality=80); t = base64.b64encode(b.getvalue()).decode()
     for k in range(0, len(t), 4000): print(f"PIC {n} {t[k:k + 4000]}", flush=True)
-def mouse(x, y, on): subprocess.run(["adb", "emu", "event", "mouse", str(int(x)), str(int(y)), "0", "1" if on else "0"], capture_output=True)
+def mouse(x, y, on): subprocess.run(["adb", "emu", "event", "mouse", str(int(x * PS[0] / 884)), str(int(y * PS[1] / 1920)), "0", "1" if on else "0"], capture_output=True)
+PS = [884, 1920]
 def reading(): return sh("ls -l /proc/$(pidof amor_eye)/fd 2>/dev/null | grep -c /dev/input") or "0"
 def front(): return sh("dumpsys window displays | grep -m1 mCurrentFocus")
 def cpu(p): return sh(f"cat /proc/$(pidof {p})/stat | cut -d' ' -f14,15")
@@ -16,6 +17,7 @@ def anr(n):
     say("没反应", n, sh("logcat -d -b events -s am_anr am_kill | tail -4")[-600:] or "没有")
     t = sh("su 0 sh -c 'cat $(ls -t /data/anr/anr_* 2>/dev/null | head -1)' 2>/dev/null"); i = t.find('"main" prio'); print("EYELOG 主线程\n" + t[i:i + 3500] if i >= 0 else "EYELOG 没有卡住的记录", flush=True)
 sh("settings put system screen_off_timeout 1800000; input keyevent 224; wm dismiss-keyguard; wm size 884x1920; wm density 354; settings put secure immersive_mode_confirmations confirmed")
+PS[:] = [int(v) for v in re.findall(r"Physical size: (\d+)x(\d+)", sh("wm size"))[0]]; say("模拟器自己的屏", PS)
 W, H, D = 884, 1920, 354 / 160   # 模拟器的屏最高约 1920 像素，按小米的 dp 等比缩
 say(subprocess.run(["adb", "install", "-r", "-g", sys.argv[1]], capture_output=True, text=True).stdout.strip()[-60:])
 sh(f"appops set {P} SYSTEM_ALERT_WINDOW allow")
@@ -28,7 +30,7 @@ sh(f"trap '' HUP; nohup setsid env CLASSPATH='{apk}' AMOR_K={KEY} app_process /s
 time.sleep(8); say("进程", "amor_shell", sh("pidof amor_shell"), "amor_eye", sh("pidof amor_eye"), sh("cat /data/local/tmp/amor_shell.log")[-300:])
 say("在 Amor 里", front(), "开着触摸屏", reading()); pic("0-amor")
 def cold(k): sh(f"am force-stop {P}"); time.sleep(2); say("冷启动", k, sh(f"am start -W -n {P}/.MainActivity | grep -E 'TotalTime|WaitTime'"), "load", sh("cat /proc/loadavg")); time.sleep(8); say(front()[-90:])
-anr("第一次打开"); [cold(k) for k in range(3)]; anr("又冷启动三次")
+anr("第一次打开")
 sh("input keyevent 3"); time.sleep(5); say("回桌面", front(), "开着触摸屏", reading(), "eye", sh("pidof amor_eye")); pic("1-home")
 say("窗口", re.findall(r"Window\{\S+ u0 Amor 沙眼\}", sh("dumpsys window windows"))[:1], sh("dumpsys window windows | grep -A12 '沙眼' | grep -E 'mAttrs|alpha|Frame' | head -5"))
 E = (int(W - 80 * D), 0, W, int(50 * D))
@@ -67,7 +69,16 @@ mouse(60, H * .5, 1); time.sleep(.35); pic("a-时钟看左下", E); mouse(60, H 
 sh("cmd uimode night yes"); sh("input keyevent 3; am start -a android.intent.action.SHOW_ALARMS"); time.sleep(6); pic("a-时钟夜里", None); sh("cmd uimode night no")
 W4 = "dumpsys window displays | grep -E 'AppearanceRegion|mLastAppearance=|type=ime' | cut -c1-200"
 def kb(n): say(n, front()[-60:], "开着触摸屏", reading(), sh("dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'"), "\n" + sh(W4))
-def tapd(x, y): mouse(x, y, 1); time.sleep(.06); mouse(x, y, 0)
+def ime(): return "visible=true" in sh("dumpsys window displays | grep type=ime")
+def tapd(x, y):
+    mouse(x, y, 1); time.sleep(.06); mouse(x, y, 0); time.sleep(1.5)
+    if not ime(): say("鼠标没点开键盘，改用注入，再碰一下空白处"); sh(f"input tap {int(x)} {int(y)}"); mouse(W * .5, H * .12, 1); time.sleep(.06); mouse(W * .5, H * .12, 0)
+    for _ in range(12):
+        if ime(): break
+        time.sleep(.25)
+    a = time.time(); n = 0
+    while reading() != "0" and time.time() - a < 6: n += 1
+    say("键盘露面以后多久关掉触摸屏", round(time.time() - a, 2), "秒", "键盘", ime(), "开着", reading())
 sh("settings put secure show_ime_with_hard_keyboard 1"); sh(f"am start -n {P}/.MainActivity"); time.sleep(4); kb("Amor 里"); tapd(W * .4, H * .85); time.sleep(.9); say("点了 0.9 秒", reading()); time.sleep(2)
 kb("键盘出来"); pic("a-键盘", None); sh("input keyevent 4"); time.sleep(3.5); kb("键盘收了")
 sh("am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact"); time.sleep(6); kb("浅色页面"); pic("b-浅色", None); pic("b-浅色眼", E); tapd(W * .5, H * .42); time.sleep(3); kb("浅色页面点输入框"); pic("b-浅色键盘", None); sh("input keyevent 4"); time.sleep(3.5); kb("浅色页面收键盘"); sh("input keyevent 3"); time.sleep(2)
