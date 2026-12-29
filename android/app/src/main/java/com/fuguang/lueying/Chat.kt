@@ -1029,10 +1029,13 @@ fun ChatPage(
     // 磨砂侧栏不透明时大概的颜色：内折时补卡片最底下磨砂画不到的那一条
     val sidePanel = if (sideStyle == "flat") SideFloat.fill else Skin.panel
     val foldBase = Skin.panel.compositeOver(Skin.page)
-    val menuW = (when (sideStyle) { "fold" -> min(width.value * .52f, 300f); "cube" -> min(width.value * .86f, 340f); else -> SideFloat.width(width.value) }).dp
+    // 原版在宽屏（折叠屏展开）时：侧栏从屏幕最左边铺出来，垫在左边那一列（ShellRail）底下，字从那一列右边开始排
+    val sideUnder = if (sideStyle == "flat") rail else 0.dp
+    val sideFrom = rail - sideUnder
+    val menuW = (when (sideStyle) { "fold" -> min(width.value * .52f, 300f); "cube" -> min(width.value * .86f, 340f); else -> SideFloat.width(width.value) }).dp + sideUnder
     val menuPx = with(density) { menuW.toPx() }
     // 助理栏（AssistantRail）展开：侧栏加宽同样多，对话列表不被挤窄；屏幕不够宽时至少给聊天页留 44dp，差的那点由列表让
-    val railMore = with(density) { (width - rail - menuW - 44.dp).coerceIn(0.dp, SideRail.W).toPx() }
+    val railMore = with(density) { (width - sideFrom - menuW - 44.dp).coerceIn(0.dp, SideRail.W).toPx() }
     fun menuNow() = menuPx.toInt() + (railMore * SideRail.k.value.coerceAtLeast(0f)).toInt()
     // 镜头离多远：安卓的 cameraDistance 一个单位是 72 个真实像素、不跟屏幕密度走（默认 8 才 576px，在手机上近得离谱，画面会被扯歪）。这里按屏宽的 2.75 倍算，等于原型 400 宽配 perspective 1100
     val sideCam = with(density) { width.toPx() } * 2.75f / 72f
@@ -1175,14 +1178,14 @@ fun ChatPage(
       }
         // 原版的压暗不能放进聊天页里：聊天页缩小了，四边会漏出一圈没压暗的
         if (menuOn && sideStyle == "flat") Box(
-            Modifier.fillMaxSize().padding(start = rail).graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(SideFloat.dim)
+            Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(SideFloat.dim)
                 .pointerInput(Unit) { detectTapGestures { menu = false } },
         )
         if (menuOn) {
             // 菜单本体：对话记录
             val glow by androidx.compose.animation.animateColorAsState(railGlow(), tween(320, easing = Curves.standard), label = "railGlow")
             Box(
-                Modifier.fillMaxHeight().padding(start = rail)
+                Modifier.fillMaxHeight().padding(start = sideFrom)
                     // 平时宽 menuNow()；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
                     .layout { m, c ->
                         val w = (menuNow() + (c.maxWidth - menuNow()) * sideWide).toInt().coerceIn(0, c.maxWidth)
@@ -1223,11 +1226,14 @@ fun ChatPage(
                     } else Modifier)
                     // 磨砂主题：名字背后一团光，是现在这位助理的颜色，换人时跟着换
                     .then(if (Skin.frost) Modifier.drawBehind {
-                        val at = androidx.compose.ui.geometry.Offset(size.width / 2, 130.dp.toPx())
+                        val at = androidx.compose.ui.geometry.Offset((size.width + sideUnder.toPx()) / 2, 130.dp.toPx())
                         drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(glow.copy(alpha = .28f), glow.copy(alpha = 0f)), at, size.width * .85f))
                     } else Modifier)
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
+                    // 宽屏：字要从左边那一列底下经过，快到位才显出来，不和那几个图标叠在一起
+                    .then(if (sideUnder > 0.dp) Modifier.graphicsLayer { alpha = ((menuP() - .7f) / .28f).coerceIn(0f, 1f) } else Modifier)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = sideUnder),
             ) {
                 HistoryMenu(
                     chat.history, chat.convId, chat.busy,
