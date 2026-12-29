@@ -997,7 +997,8 @@ fun ChatPage(
     // 换装面板入场的同一帧移除侧栏及遮罩，不等侧栏动画结束。
     val menuVisible by remember { derivedStateOf { (menuDrag ?: menuA.value) > 0f } }
     val menuOn = !dressing && menuVisible
-    // 助理栏开合（AssistantRail）：侧栏完全收起时直接归零，下次拉开是收着的
+    // 换助理的长胶囊开合（AssistantPill）：侧栏一收它也收；完全收起时直接归零，下次拉开是收着的
+    LaunchedEffect(menu) { if (!menu) SideRail.open = false }
     LaunchedEffect(menuOn, SideRail.open) {
         if (menuOn) SideRail.settle() else { SideRail.open = false; SideRail.k.snapTo(0f) }
     }
@@ -1034,9 +1035,6 @@ fun ChatPage(
     val sideFrom = rail - sideUnder
     val menuW = (when (sideStyle) { "fold" -> min(width.value * .52f, 300f); "cube" -> min(width.value * .86f, 340f); else -> SideFloat.width(width.value) }).dp + sideUnder
     val menuPx = with(density) { menuW.toPx() }
-    // 助理栏（AssistantRail）展开：侧栏加宽同样多，对话列表不被挤窄；屏幕不够宽时至少给聊天页留 44dp，差的那点由列表让
-    val railMore = with(density) { (width - sideFrom - menuW - 44.dp).coerceIn(0.dp, SideRail.W).toPx() }
-    fun menuNow() = menuPx.toInt() + (railMore * SideRail.k.value.coerceAtLeast(0f)).toInt()
     // 镜头离多远：安卓的 cameraDistance 一个单位是 72 个真实像素、不跟屏幕密度走（默认 8 才 576px，在手机上近得离谱，画面会被扯歪）。这里按屏宽的 2.75 倍算，等于原型 400 宽配 perspective 1100
     val sideCam = with(density) { width.toPx() } * 2.75f / 72f
     val flingPx = with(density) { 350.dp.toPx() }
@@ -1073,14 +1071,14 @@ fun ChatPage(
                             val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                             if (!c.pressed) break
                             vt.addPosition(c.uptimeMillis, c.position)
-                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuNow()).coerceIn(0f, 1f)
+                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuPx).coerceIn(0f, 1f)
                             c.consume()
                         }
                     } finally {
                         val v = vt.calculateVelocity().x
                         val at = menuDrag ?: menuA.value
                         menu = if (kotlin.math.abs(v) > flingPx) v > 0f else at > .5f
-                        menuFling = v / menuNow()
+                        menuFling = v / menuPx
                         menuSettle++
                     }
                 }
@@ -1101,7 +1099,7 @@ fun ChatPage(
                   val f = if (fold) q * (1f - sideWide) else 0f
                   transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
                   cameraDistance = sideCam
-                  translationX = p * (menuNow() + (size.width - menuNow()) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
+                  translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
                   rotationY = if (fold) -q * (40f + 49f * sideWide) else q * (64f + 25f * sideWide)
                   val sc = sideScale(fold, q, f)
                   scaleX = sc; scaleY = sc
@@ -1183,12 +1181,13 @@ fun ChatPage(
         )
         if (menuOn) {
             // 菜单本体：对话记录
+            val sideLit by animateFloatAsState(if (SideRail.lit) .8f else .32f, tween(240, easing = Curves.standard), label = "sideLit")
             val glow by androidx.compose.animation.animateColorAsState(railGlow(), tween(320, easing = Curves.standard), label = "railGlow")
             Box(
                 Modifier.fillMaxHeight().padding(start = sideFrom)
-                    // 平时宽 menuNow()；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
+                    // 平时宽 menuPx；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
                     .layout { m, c ->
-                        val w = (menuNow() + (c.maxWidth - menuNow()) * sideWide).toInt().coerceIn(0, c.maxWidth)
+                        val w = (menuPx + (c.maxWidth - menuPx) * sideWide).toInt().coerceIn(0, c.maxWidth)
                         val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
                         layout(w, p.height) { p.place(0, 0) }
                     }
@@ -1232,6 +1231,8 @@ fun ChatPage(
                     .pointerInput(Unit) { detectTapGestures { } }
                     // 宽屏：字要从左边那一列底下经过，快到位才显出来，不和那几个图标叠在一起
                     .then(if (sideUnder > 0.dp) Modifier.graphicsLayer { alpha = ((menuP() - .7f) / .28f).coerceIn(0f, 1f) } else Modifier)
+                    // 长胶囊浮在侧栏上面时，底下的字退暗；换完人亮回来一些。宽屏没挡着字，不用退
+                    .then(if (wide) Modifier else Modifier.graphicsLayer { alpha = 1f - (1f - sideLit) * SideRail.k.value.coerceIn(0f, 1f) })
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(start = sideUnder),
             ) {
@@ -1243,15 +1244,17 @@ fun ChatPage(
                     onTasks = { menu = false; ChatTools.go?.invoke("tasks") },
                     onProject = { menu = false; Projects.showing = it; Projects.open = true },
                     onMine = { onMine() },
-                    onAssistants = { menu = false; onAssistants() },
                 )
             }
         }
         // 宽屏最左边那一列：钉着不动，侧栏拉开时不跟着折
         if (wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellRail(
-            Modifier.align(Alignment.CenterStart).fillMaxHeight(),
+            // 长胶囊弹出来正好落在这一列：图标先退干净，收回去再露出来
+            Modifier.align(Alignment.CenterStart).fillMaxHeight().graphicsLayer { val k = SideRail.k.value.coerceIn(0f, 1f); alpha = 1f - (k * 2.2f).coerceAtMost(1f); translationX = 10.dp.toPx() * k; scaleX = 1f - .06f * k; scaleY = scaleX },
             onNew = { Chats.fresh(); menu = false }, onSearch = { menu = false; Shell.search = true }, onMine = onMine,
         )
+        // 换助理的长胶囊：浮在侧栏和图标列上面
+        if (menuOn) AssistantPill(chat.history, side = { (menuP() - 1f) * menuPx }) { menu = false; onAssistants() }
         ModelDrawer(picker, store, compact, onClose = { picker = false })
         // 正在看这一轮的思考时她想完了：接着看收进去的那条；什么都没留下就收起抽屉
         LaunchedEffect(chat.busy) {

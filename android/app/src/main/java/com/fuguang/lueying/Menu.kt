@@ -1,8 +1,6 @@
 package com.fuguang.lueying
 
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -126,7 +124,6 @@ fun HistoryMenu(
     onTasks: () -> Unit,
     onProject: (String) -> Unit,
     onMine: () -> Unit,
-    onAssistants: () -> Unit,
 ) {
     val all = SideAll.open
     androidx.activity.compose.BackHandler(enabled = all) { SideAll.open = false }
@@ -135,7 +132,7 @@ fun HistoryMenu(
         else Box(Modifier.fillMaxSize()) {
             // 列表是磨砂的来源，底下那颗搜索胶囊把滑到它身后的字磨糊了透上来
             val haze = rememberHazeState()
-            SideMain(history, current, busy, haze, onShowAll = { SideAll.focus = false; SideAll.open = true }, onOpen, onNew, onJournal, onTasks, onAssistants)
+            SideMain(history, current, busy, haze, onShowAll = { SideAll.focus = false; SideAll.open = true }, onOpen, onNew, onJournal, onTasks)
             // 宽屏：新对话、搜索、齿轮在最左边那一列（Shell.kt 的 ShellRail），这里不再放一遍
             if (!Shell.wide) SideFoot(Modifier.align(Alignment.BottomCenter), haze, onMine, onSearch = { SideAll.focus = true; SideAll.open = true }, onNew)
         }
@@ -145,27 +142,13 @@ fun HistoryMenu(
 @Composable
 private fun SideMain(
     history: ConvStore, current: String?, busy: Boolean, haze: HazeState, onShowAll: () -> Unit, onOpen: (Conv) -> Unit, onNew: () -> Unit,
-    onJournal: () -> Unit, onTasks: () -> Unit, onAssistants: () -> Unit,
+    onJournal: () -> Unit, onTasks: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
-    // 换助理（原型 YFZ3fXY3FsT4Md5eDmA22A）：点顶上的名字，左边滑出一列头像，侧栏跟着加宽（Chat.kt），列表宽度不变；点空白或再点名字收回
-    var shutAt by remember { mutableStateOf(0L) }
-    val away = outsideTap(SideRail.open) { if (SideRail.open) { SideRail.open = false; shutAt = System.currentTimeMillis() } }
-    val railOn by remember { androidx.compose.runtime.derivedStateOf { SideRail.open || SideRail.k.value > .002f } }
-    Box(Modifier.fillMaxSize().padding(top = 22.dp)) {
-        // 盖在列表上面：按住头像冒出的名字要压住对话标题
-        if (railOn) AssistantRail(history, Modifier.zIndex(1f).then(away)) { SideRail.open = false; onAssistants() }
-        Column(Modifier.fillMaxSize().layout { m, c ->
-            val s = (SideRail.W.toPx() * SideRail.k.value.coerceAtLeast(0f)).toInt().coerceAtMost(c.maxWidth)
-            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(c.maxWidth - s, c.maxHeight))
-            layout(c.maxWidth, p.height) { p.place(s, 0) }
-        }) {
-            AssistantTitle {
-                val t = System.currentTimeMillis()
-                if (SideRail.open) { SideRail.open = false; shutAt = t } else if (t - shutAt > 600) SideRail.open = true
-            }
-            SideBody(history, current, busy, haze, editing, { editing = it }, onShowAll, onOpen, onNew, onJournal, onTasks)
-        }
+    // 换助理：点顶上的名字，左边弹出长胶囊浮在侧栏上面（AssistantRail.kt 的 AssistantPill，挂在 Chat.kt），这里不挪不变宽
+    Column(Modifier.fillMaxSize().padding(top = 22.dp)) {
+        AssistantTitle { SideRail.toggle() }
+        SideBody(history, current, busy, haze, editing, { editing = it }, onShowAll, onOpen, onNew, onJournal, onTasks)
     }
 }
 
