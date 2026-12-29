@@ -60,7 +60,7 @@ W, H = 1080, 2256
 class Mi:
     """当小米：连上三星，收画面，发手指。"""
     def __init__(self, port, tok):
-        self.port, self.tok = port, tok; self.sam = ""; self.n = 0; self.raw = open(OUT + "/v.raw", "wb"); self.es = open(OUT + "/v.h264", "wb")
+        self.port, self.tok = port, tok; self.sam = ""; self.n = 0; self.keep = True; self.size = (W, H); self.raw = open(OUT + "/v.raw", "wb"); self.es = open(OUT + "/v.h264", "wb")
         self.cmd = self.dial({"k": "open", "w": W, "h": H, "dpi": 420, "hevc": False}); r = json.loads(line(self.cmd)); say("open", r); self.sid = r["sid"]
         self.ctl = self.dial({"k": "c", "sid": self.sid}); self.v = self.dial({"k": "v", "sid": self.sid})
         for f in (self.words, self.video, self.ask): threading.Thread(target=self.run, args=(f,), daemon=True).start()
@@ -84,9 +84,14 @@ class Mi:
     def video(self):
         self.raw.write(read(self.v, 4))
         while True:
-            h = read(self.v, 12); self.raw.write(h)
-            if h[0] & 0x80: continue
-            b = read(self.v, struct.unpack(">I", h[8:])[0]); self.raw.write(b); self.es.write(b); self.es.flush(); self.raw.flush(); self.n += 1
+            h = read(self.v, 12)
+            if h[0] & 0x80:
+                self.size = struct.unpack(">II", h[4:]); say("画面大小", self.size); self.es = open(OUT + "/v.h264", "wb")
+                if self.keep: self.raw.write(h)
+                continue
+            b = read(self.v, struct.unpack(">I", h[8:])[0])
+            if self.keep: self.raw.write(h + b)
+            self.es.write(b); self.es.flush(); self.raw.flush(); self.n += 1
 
     def tell(self, s): self.cmd.sendall((s + "\n").encode())
     def at(self, act, x, y): self.ctl.sendall(struct.pack(">BBqiihhHii", 2, act, 1, int(x), int(y), W, H, 0 if act == 1 else 65535, 0, 0))
@@ -103,10 +108,10 @@ class Mi:
         try: pic(n, Image.open("/tmp/last.png"))
         except Exception as e: say("画面没解出来", n, e)
 
-    def film(self, data, cut, vid):
+    def film(self, data, cut, vid, mime="video/mp4"):
         """传一个视频，传到 [cut] 处故意断一次，再接着传。"""
         for end in (cut, len(data)):
-            s = self.dial({"k": "f", "sid": self.sid, "id": vid, "len": len(data), "mime": "video/mp4"}); a = json.loads(line(s)); say("视频从哪接", a)
+            s = self.dial({"k": "f", "sid": self.sid, "id": vid, "len": len(data), "mime": mime}); a = json.loads(line(s)); say("视频从哪接", a)
             if "at" not in a: return
             s.sendall(data[a["at"]:end])
             if end == len(data): say("视频传完", line(s))
@@ -119,6 +124,7 @@ for _ in range(60):
     time.sleep(2)
 time.sleep(20); say("安装", adb("install", "-r", "-g", sys.argv[1])[-60:])
 subprocess.run("ffmpeg -v error -y -f lavfi -i testsrc2=s=720x1280:r=30 -f lavfi -i anoisesrc -t 12 -c:v libx264 -b:v 16M -minrate 16M -maxrate 16M -bufsize 8M -c:a aac -shortest /tmp/t.mp4", shell=True)
+subprocess.run("ffmpeg -v error -y -f lavfi -i testsrc2=s=3000x4000 -frames:v 1 -q:v 2 /tmp/p.jpg", shell=True); photo = open("/tmp/p.jpg", "rb").read()
 film = open("/tmp/t.mp4", "rb").read(); say("测试视频", len(film))
 
 # ---- 模拟器当三星 ----
@@ -169,6 +175,17 @@ m.at(0, X(1), Y(ROWS - 1)); time.sleep(.9); m.at(1, X(1), Y(ROWS - 1)); time.sle
 m.tap(W * .5, H - W * .36 - W * .065); time.sleep(5); m.look("b2-picker"); m.tell("home"); time.sleep(3); m.look("b3-back")
 m.film(film, len(film) // 3, "a" * 32)
 say("相册里的视频", sh("content query --uri content://media/external/video/media --projection _display_name:_size:is_pending:relative_path"))
+m.film(photo, len(photo) // 2, "b" * 32, "image/jpeg")
+say("相册里的图", sh("content query --uri content://media/external/images/media --projection _display_name:_size:is_pending:relative_path"))
+# 对面是折叠屏：展开、合上，虚拟屏当场改大小
+m.tell("home"); time.sleep(2); m.keep = False
+for n, w, h in (("e1-open", 2448, 1752), ("e2-shut", 1248, 1864)):
+    m.tell(f"size {w} {h}"); time.sleep(6); W, H = m.size; say("要", w, h, "给", m.size); m.look(n)
+    v = re.findall(r"id=(\d+)\)", sh(f"run-as {P} cat files/duo-log.txt"))
+    m.drag([(W * .85, H * .5), (W * .2, H * .5)]); time.sleep(1.5); m.look(n + "-page2")
+    g = min(W, H * .53); m.tap(W * .125, g * .242); time.sleep(1.5); m.look(n + "-folder"); m.tap(W * .5, H * .96); time.sleep(1)
+    sh(f"am start --display {v[-1]} -a android.settings.SETTINGS"); time.sleep(4); m.look(n + "-app"); m.tell("home"); time.sleep(2)
+m.keep = True; W, H = 1080, 2256; m.tell(f"size {W} {H}"); time.sleep(6); say("回到", m.size); m.look("e3-back")
 say("摆法", sh(f"run-as {P} cat shared_prefs/duo.xml | grep -o 'name=\"desk\">.*' | head -c 700"))
 say("---- 记录 ----\n" + sh(f"run-as {P} cat files/duo-log.txt")[-2500:]); say("崩溃", crash()); say("帧", m.n)
 # 最后停在满屏是字的一页，等会儿给小米那头看上下空边
@@ -177,7 +194,7 @@ m.drag([(W * .5, H * .7), (W * .5, H * .7 - 333)]); time.sleep(3); m.look("b4-wo
 m.tell("end"); time.sleep(2)
 
 # ---- 模拟器当小米 ----
-root(True); sh(f"am force-stop {P}; logcat -c"); adb("push", "/tmp/t.mp4", "/sdcard/Movies/t.mp4")
+root(True); sh(f"am force-stop {P}; logcat -c"); adb("push", "/tmp/p.jpg", "/sdcard/Pictures/p.jpg"); time.sleep(1.5); adb("push", "/tmp/t.mp4", "/sdcard/Movies/t.mp4")
 sh("content call --uri content://media --method scan_volume --arg external_primary")
 subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 2 -subj /CN=x 2>/dev/null; cat /tmp/k.pem /tmp/c.pem > /tmp/f.pem; openssl x509 -in /tmp/c.pem -outform der -out /tmp/c.der", shell=True)
 fp = hashlib.sha256(open("/tmp/c.der", "rb").read()).hexdigest(); got = {}; cutonce = [True]; heard = []
@@ -187,7 +204,7 @@ def serve(k):
     try:
         hi = json.loads(line(k)); w = hi["k"]
         if w == "open":
-            say("小米要的屏", hi["w"], hi["h"], hi["dpi"]); k.sendall(b'{"sid":"abcdef0123"}\n'); k.sendall(b"sam 71 4G 4\n")
+            say("小米要的屏", hi["w"], hi["h"], hi["dpi"]); k.sendall(b'{"sid":"abcdef0123","pics":true}\n'); k.sendall(b"sam 71 4G 4\n")
             while True:
                 t = line(k)
                 if t == "ping": k.sendall(b"pong\n")
@@ -205,7 +222,7 @@ def serve(k):
                 if not x: say("那头停了", len(b)); return
                 b += x; time.sleep(.012)
                 if cutonce[0] and len(b) > hi["len"] * .5: cutonce[0] = False; k.close(); return
-            say("收全了，一样吗", bytes(b) == film); k.sendall(b'{"ok":true}\n')
+            say("收全了，一样吗", hi["mime"], bytes(b) in (film, photo)); k.sendall(b'{"ok":true}\n')
         elif w == "x": say("说不传了", hi.get("id") in got)
         else: time.sleep(9999)
     except Exception as e: say("假三星", repr(e)[:120])
@@ -243,15 +260,15 @@ def press(x, y): emu(x, y, 1); time.sleep(.08); emu(x, y, 0)
 def top(): return (re.search(r"topResumedActivity=.*? u0 (\S+)", sh("dumpsys activity activities")) or ["", "?"])[1]
 
 
-hit("传图和视频"); time.sleep(6); shot("d1-picker")
-if not hit("Video taken"): sh(f"input tap {A // 6} {int(B * .62)}")
+hit("传图和视频"); time.sleep(4); shot("d1-picker"); hit("视频")
 time.sleep(2); shot("d2-send"); time.sleep(4); shot("d3-half"); time.sleep(12); shot("d4-done")
 hit("全屏"); time.sleep(3); shot("c2-full")
-LX, LY, EY = A - 32 * dp, B / 2 - 27 * dp, B / 2 + 27 * dp
+LX, LY, PY = A - 32 * dp, B / 2, B / 2 - 54 * dp      # 传图、锁、退出
 HX, HY = A - 6 * dp, B / 2      # 侧边小竖线
 def pull(): press(HX, HY); time.sleep(1)
 pull(); shot("c3-open"); press(A * .4, B * .4); time.sleep(1); shot("c3-shut")
 slide(HX, HY, HX, HY + 90 * dp); time.sleep(.6); shot("c3-moved"); slide(HX, HY + 90 * dp, HX, HY); time.sleep(.6)
+pull(); press(LX, PY); time.sleep(.25); shot("p1-rise"); time.sleep(1.5); shot("p2-album"); hit("图片"); time.sleep(.3); shot("p3-send"); time.sleep(6); shot("p4-done")
 pull(); press(LX, LY); time.sleep(1.5); shot("c3-ask"); hit("取消"); time.sleep(1)
 sh(f"settings put secure enabled_accessibility_services {P}/{P}.PhoneA11y; settings put secure accessibility_enabled 1"); time.sleep(4)
 pull(); press(LX, LY); time.sleep(.4); shot("c4-lock"); time.sleep(2.2); shot("c4-locked"); heard.clear()
@@ -260,4 +277,13 @@ for i in range(3):
 say("锁着上滑三次", top(), "三星收到", heard); slide(3, B // 2, A // 2, B // 2); time.sleep(1); say("锁着侧滑", top())
 pull(); shot("c6-open"); press(LX, LY); time.sleep(2); shot("c6-unlocked"); press(A * .4, B * .4); time.sleep(1); say("解锁", top(), sh("dumpsys accessibility | grep -i 'touchExplorationEnabled' | head -2"))
 slide(A // 2, B - 4, A // 2, B // 2); time.sleep(.4); slide(A // 2, B - 4, A // 2, B // 2); time.sleep(2); say("没锁时连着上滑", top(), "三星收到", heard[-3:])
+# 三种屏：相册开着时展开、合上
+sh(f"am start -n {P}/.DuoView"); time.sleep(4); heard.clear()
+if not hit("传图和视频"): pull(); press(LX, PY)
+time.sleep(2)
+for n, w, h in (("w1-open", 2448, 1848), ("w2-shut", 1248, 1972)):
+    sh(f"wm density 420; wm size {w}x{h}"); time.sleep(5); shot(n + "-album"); say("换屏后问三星要", [x for x in heard if x.startswith("size")])
+sh("input keyevent 4"); time.sleep(1.5); shot("w3-embed"); hit("全屏"); time.sleep(2.5); shot("w3-full")
+sh("wm size 2448x1848"); time.sleep(4); shot("w4-full"); say("展开", [x for x in heard if x.startswith("size")])
+sh("wm size reset; wm density reset"); time.sleep(3)
 say("---- 记录 ----\n" + sh(f"cat {D}/files/duo-log.txt")[-2500:]); say("崩溃", crash())

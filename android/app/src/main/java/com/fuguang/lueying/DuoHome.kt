@@ -64,16 +64,18 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     private val quick = PathInterpolator(.3f, 0f, .8f, .15f)
     private val std = PathInterpolator(.2f, 0f, 0f, 1f)
 
-    // 尺寸都按屏宽算
+    // 横着的位置按屏宽，大小和竖着的位置按 g：小米这种长屏上 g 就是屏宽，Fold8 合上、展开屏矮，跟着高收
     private var w = 0f
+    private var g = 0f
     private var h = 0f
     private var rows = 8
-    private val u get() = w * .1875f
-    private val step get() = (h - w * .675f) / (rows - 1)
-    private fun cx(c: Int) = w * .125f + u * c
-    private fun cy(r: Int) = w * .242f + step * r
+    private var key = "desk"
+    private val u get() = g * .1875f
+    private val step get() = (h - g * .675f) / (rows - 1)
+    private fun cx(c: Int) = w * (.125f + .1875f * c)
+    private fun cy(r: Int) = g * .242f + step * r
     private fun dx(i: Int, n: Int) = w / 2 + (i - (n - 1) / 2f) * w * .1955f
-    private val dy get() = h - w * .176f
+    private val dy get() = h - g * .176f
 
     init {
         paint()
@@ -83,10 +85,21 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
 
     override fun onSizeChanged(nw: Int, nh: Int, ow: Int, oh: Int) {
         super.onSizeChanged(nw, nh, ow, oh)
-        // 桌面只有竖着的一种摆法，横屏应用压在上面时不跟着重排
-        if (nw == 0 || nh <= nw || nw.toFloat() == w && nh.toFloat() == h) return
-        w = nw.toFloat(); h = nh.toFloat(); rows = (((h - w * .675f) / u).roundToInt() + 1).coerceIn(5, 12)
-        post { dress(); fill(); build() }
+        // 长屏上横过来是横屏应用压在上面，不跟着重排；大屏本来就能横着用
+        if (nw == 0 || nh <= nw && resources.configuration.smallestScreenWidthDp < 600 || nw.toFloat() == w && nh.toFloat() == h) return
+        // 换屏时正拖着的放回去、开着的文件夹收掉，都按原来那套摆法存好
+        if (w > 0f) {
+            removeCallbacks(turn); grab = null
+            drag?.let { d -> drag = null; removeView(d.view); if (d.folder != null && d.folder in slots) d.folder.ids += d.ids else slots += d.from; save() }
+            while (shut()) {}
+        }
+        val was = key
+        w = nw.toFloat(); h = nh.toFloat(); g = min(w, h * .53f)
+        // 每种屏各记各的摆法，展开再合上还是原来的样子
+        key = if (resources.configuration.smallestScreenWidthDp >= 600) "desk-open" else if (h < w * 1.8f) "desk-wide" else "desk"
+        if (was != key) slots.clear()
+        rows = (((h - g * .675f) / u).roundToInt() + 1).coerceIn(5, 12)
+        post { dress(); fill(); build(); pages.stay() }
     }
 
     // ---- 应用 ----
@@ -171,10 +184,10 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     private fun tidy() { slots.filter { it.p < 0 }.sortedBy { it.c }.forEachIndexed { i, s -> s.c = i } }
 
     private fun load() = runCatching {
-        val a = JSONArray(Duo.get("desk").ifEmpty { return@runCatching })
+        val a = JSONArray(Duo.get(key).ifEmpty { Duo.get("desk") }.ifEmpty { return@runCatching })
         for (i in 0 until a.length()) a.getJSONObject(i).let { o -> val l = o.getJSONArray("a"); slots += Slot(o.getInt("p"), o.getInt("r"), o.getInt("c"), ArrayList(List(l.length()) { l.getString(it) })) }
     }.onFailure { slots.clear() }
-    private fun save() = Duo.put("desk", JSONArray(slots.map { JSONObject().put("p", it.p).put("r", it.r).put("c", it.c).put("a", JSONArray(it.ids)) }).toString())
+    private fun save() = Duo.put(key, JSONArray(slots.map { JSONObject().put("p", it.p).put("r", it.r).put("c", it.c).put("a", JSONArray(it.ids)) }).toString())
 
     /** 照 [slots] 摆一遍。已经在屏幕上的滑过去，新的直接出现。 */
     private fun build(move: Boolean = false) {
@@ -220,10 +233,10 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         private fun icon(c: Canvas, id: String, l: Float, t: Float, k: Float) { apps[id]?.icon?.apply { setBounds(l.roundToInt(), t.roundToInt(), (l + k).roundToInt(), (t + k).roundToInt()); draw(c) } }
         override fun onDraw(c: Canvas) {
             val m = width / 2f
-            if (s.ids.size == 1 && lit == 0f) { val k = w * .108f; icon(c, s.ids[0], m - k / 2, m - k / 2, k); return }
-            val k = w * .108f; val l = m - k / 2; val r = k * .32f
+            if (s.ids.size == 1 && lit == 0f) { val k = g * .108f; icon(c, s.ids[0], m - k / 2, m - k / 2, k); return }
+            val k = g * .108f; val l = m - k / 2; val r = k * .32f
             glass.style = Paint.Style.FILL; glass.color = 0x38FFFFFF; c.drawRoundRect(l, l, l + k, l + k, r, r, glass)
-            glass.style = Paint.Style.STROKE; glass.strokeWidth = w * .002f; glass.color = 0x57FFFFFF; c.drawRoundRect(l, l, l + k, l + k, r, r, glass)
+            glass.style = Paint.Style.STROKE; glass.strokeWidth = g * .002f; glass.color = 0x57FFFFFF; c.drawRoundRect(l, l, l + k, l + k, r, r, glass)
             val g = k * .26f; val gap = (k - g * 3) / 4 * .9f; val o = (k - g * 3 - gap * 2) / 2
             s.ids.take(9).forEachIndexed { i, id -> icon(c, id, l + o + (g + gap) * (i % 3), l + o + (g + gap) * (i / 3), g) }
         }
@@ -250,6 +263,8 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
             n = k; if (at >= k) go(k - 1)
         }
         override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) { for (i in 0 until childCount) getChildAt(i).layout(i * (r - l), 0, (i + 1) * (r - l), b - t) }
+        /** 屏宽变了，停在原来那一页。 */
+        fun stay() { run?.cancel(); scrollTo(at.coerceIn(0, max(0, n - 1)) * width, 0) }
         fun go(k: Int, speed: Float = 0f) {
             at = k.coerceIn(0, max(0, n - 1)); run?.cancel()
             val a = scrollX; val b = at * width; if (a == b) return
@@ -293,17 +308,17 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
 
     private inner class Dots : View(act) {
         private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        private val gap get() = w * .0424f
+        private val gap get() = g * .0424f
         private fun x(i: Int) = w / 2 + (i - (pages.n - 1) / 2f) * gap
-        private val mid get() = h - w * .303f
+        private val mid get() = h - g * .303f
         override fun onDraw(c: Canvas) {
             if (w == 0f || pages.n < 2) return
             val at = pages.scrollX / w
-            for (i in 0 until pages.n) { pen.alpha = (92 + 163 * (1 - abs(at - i)).coerceIn(0f, 1f)).toInt(); c.drawCircle(x(i), mid, w * .009f, pen) }
+            for (i in 0 until pages.n) { pen.alpha = (92 + 163 * (1 - abs(at - i)).coerceIn(0f, 1f)).toInt(); c.drawCircle(x(i), mid, g * .009f, pen) }
         }
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (abs(e.y - mid) > w * .035f || abs(e.x - w / 2) > gap * (pages.n / 2f + .5f)) return false
+            if (abs(e.y - mid) > g * .035f || abs(e.x - w / 2) > gap * (pages.n / 2f + .5f)) return false
             if (e.actionMasked == MotionEvent.ACTION_UP) pages.go(((e.x - x(0)) / gap).roundToInt())
             return true
         }
@@ -324,30 +339,30 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     private fun unfold(t: View, slot: Slot?) {
         if (fold != null) return
         val f = Fold(slot); fold = f
-        val side = w * .72f; val inner = FrameLayout(act).apply { clipChildren = false }; f.inner = inner; lay(f)
-        f.pad.background = GradientDrawable().apply { cornerRadius = w * .09f; setColor(0x33FFFFFF); setStroke(max(1, (w * .0016f).toInt()), 0x42FFFFFF) }
+        val side = g * .72f; val inner = FrameLayout(act).apply { clipChildren = false }; f.inner = inner; lay(f)
+        f.pad.background = GradientDrawable().apply { cornerRadius = g * .09f; setColor(0x33FFFFFF); setStroke(max(1, (g * .0016f).toInt()), 0x42FFFFFF) }
         f.pad.clipToOutline = true; f.pad.isClickable = true
         f.pad.addView(ScrollView(act).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; overScrollMode = View.OVER_SCROLL_NEVER; addView(inner, LayoutParams(-1, -2)) }, LayoutParams(-1, -1))
         f.veil.addView(f.pad, LayoutParams(side.toInt(), side.toInt(), Gravity.CENTER)); addView(f.veil, LayoutParams(-1, -1))
         val a = IntArray(2); t.getLocationOnScreen(a); val b = IntArray(2); getLocationOnScreen(b)
-        val k = w * .108f / side
+        val k = g * .108f / side
         f.pad.tag = floatArrayOf(a[0] - b[0] + t.width / 2 - w / 2, a[1] - b[1] + t.height / 2 - h / 2, k)
         f.pad.translationX = (f.pad.tag as FloatArray)[0]; f.pad.translationY = (f.pad.tag as FloatArray)[1]; f.pad.scaleX = k; f.pad.scaleY = k; f.pad.alpha = .3f
         f.pad.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(380).setInterpolator(slow)
         f.veil.animate().alpha(1f).setDuration(260)
         icons(0f, 200)
-        if (Build.VERSION.SDK_INT >= 31) back.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(w * .04f, w * .04f, android.graphics.Shader.TileMode.CLAMP))
+        if (Build.VERSION.SDK_INT >= 31) back.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(g * .04f, g * .04f, android.graphics.Shader.TileMode.CLAMP))
     }
     /** 排文件夹里的图标。少了一个时，后面的滑过来补上。 */
     private fun lay(f: Fold) {
-        val line = w * .21f; val ids = f.ids; val old = (0 until f.inner.childCount).map { f.inner.getChildAt(it) as Tile }
+        val line = g * .21f; val ids = f.ids; val old = (0 until f.inner.childCount).map { f.inner.getChildAt(it) as Tile }
         old.filter { it.s.ids[0] !in ids }.forEach { f.inner.removeView(it) }
         ids.forEachIndexed { i, id ->
             val was = old.firstOrNull { it.s.ids[0] == id }; val k = was ?: Tile(Slot(-2, i / 3, i % 3, arrayListOf(id))).also { f.inner.addView(it, LayoutParams(it.size.toInt(), it.size.toInt())) }
-            val x = w * .15f + line * (i % 3) - k.size / 2; val y = w * .15f + line * (i / 3) - k.size / 2
+            val x = g * .15f + line * (i % 3) - k.size / 2; val y = g * .15f + line * (i / 3) - k.size / 2
             if (was != null) k.animate().x(x).y(y).setDuration(320).setInterpolator(slow) else { k.x = x; k.y = y }
         }
-        f.inner.minimumHeight = max(w * .72f, w * .3f + line * ((ids.size + 2) / 3 - 1)).toInt()
+        f.inner.minimumHeight = max(g * .72f, g * .3f + line * ((ids.size + 2) / 3 - 1)).toInt()
     }
     private fun icons(a: Float, ms: Long) { for (v in listOf(pages, dots, dock)) v.animate().alpha(a).setDuration(ms).setInterpolator(std) }
 
@@ -399,9 +414,9 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         val a = IntArray(2); t.getLocationOnScreen(a); val b = IntArray(2); getLocationOnScreen(b)
         val cx = a[0] - b[0] + t.width / 2f; val cy = a[1] - b[1] + t.height / 2f
         val v = chip("卸载") { hide(t) }; menu = v
-        v.measure(0, 0); val vw = v.measuredWidth; val vh = (w * .13f).toInt(); val m = w * .03f
-        val x = (cx - vw / 2).coerceIn(m, w - vw - m); val up = cy - w * .092f - vh; val low = up < m
-        addView(v, LayoutParams(vw, vh)); v.x = x; v.y = if (low) cy + w * .092f else up
+        v.measure(0, 0); val vw = v.measuredWidth; val vh = (g * .13f).toInt(); val m = g * .03f
+        val x = (cx - vw / 2).coerceIn(m, w - vw - m); val up = cy - g * .092f - vh; val low = up < m
+        addView(v, LayoutParams(vw, vh)); v.x = x; v.y = if (low) cy + g * .092f else up
         v.pivotX = cx - x; v.pivotY = if (low) 0f else vh.toFloat(); v.alpha = 0f; v.scaleX = .6f; v.scaleY = .6f
         v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(slow)
     }
@@ -482,7 +497,7 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
         postDelayed(turn, 760)
     }
 
-    private fun low(y: Float) = y > dy - w * .1f
+    private fun low(y: Float) = y > dy - g * .1f
     /** 正中压着的那个。 */
     private fun under(x: Float, y: Float): Tile? {
         val n = slots.count { it.p < 0 }
@@ -510,7 +525,7 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
             if (row.size < 5) { val i = row.count { dx(it.c, row.size) < x }; row.forEach { if (it.c >= i) it.c++ }; s.c = i; slots += s }
             else { val o = row.minBy { abs(dx(it.c, row.size) - x) }; s.c = o.c; cede(o); slots += s }
         } else {
-            val p = pages.at; val c = ((x - cx(0)) / u).roundToInt().coerceIn(0, 4); val r = ((y - cy(0)) / step).roundToInt().coerceIn(0, rows - 1)
+            val p = pages.at; val c = ((x - cx(0)) / (w * .1875f)).roundToInt().coerceIn(0, 4); val r = ((y - cy(0)) / step).roundToInt().coerceIn(0, rows - 1)
             val o = slots.firstOrNull { it.p == p && it.r == r && it.c == c }
             if (held(p, r, c)) {
                 val near = (0 until rows).flatMap { a -> (0..4).map { a to it } }.filter { free(p, it.first, it.second) }.minByOrNull { hypot(cx(it.second) - x, cy(it.first) - y) }
@@ -545,20 +560,20 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     private fun offer() {
         if (wall != null || w == 0f) return
         val v = android.widget.LinearLayout(act)
-        fun add(c: TextView) = v.addView(c, android.widget.LinearLayout.LayoutParams(-2, -1).apply { if (v.childCount > 0) leftMargin = (w * .026f).toInt() })
+        fun add(c: TextView) = v.addView(c, android.widget.LinearLayout.LayoutParams(-2, -1).apply { if (v.childCount > 0) leftMargin = (g * .026f).toInt() })
         add(chip("换壁纸") { unoffer(); pick() })
         if (hid.keys.any { it in apps }) add(chip("已隐藏") {}.apply { setOnClickListener { val c = this; unoffer(); unfold(c, null) } })
-        wall = v; addView(v, LayoutParams(-2, (w * .13f).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (w * .36f).toInt() })
-        v.alpha = 0f; v.translationY = w * .05f; v.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(slow); postDelayed(hush, 4000)
+        wall = v; addView(v, LayoutParams(-2, (g * .13f).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (g * .36f).toInt() })
+        v.alpha = 0f; v.translationY = g * .05f; v.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(slow); postDelayed(hush, 4000)
     }
 
     private fun chip(s: String, go: () -> Unit) = TextView(act).apply {
-            text = s; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, w * .038f); gravity = Gravity.CENTER; isClickable = true
-            setPadding((w * .065f).toInt(), 0, (w * .065f).toInt(), 0)
-            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { cornerRadius = w * .07f; setColor(0xE6252528.toInt()) }, null)
+            text = s; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, g * .038f); gravity = Gravity.CENTER; isClickable = true
+            setPadding((g * .065f).toInt(), 0, (g * .065f).toInt(), 0)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { cornerRadius = g * .07f; setColor(0xE6252528.toInt()) }, null)
             setOnClickListener { go() }
     }
-    private fun unoffer() { removeCallbacks(hush); val v = wall ?: return; wall = null; for (i in 0 until v.childCount) v.getChildAt(i).isClickable = false; v.animate().alpha(0f).translationY(w * .03f).setDuration(180).setInterpolator(std).withEndAction { removeView(v) } }
+    private fun unoffer() { removeCallbacks(hush); val v = wall ?: return; wall = null; for (i in 0 until v.childCount) v.getChildAt(i).isClickable = false; v.animate().alpha(0f).translationY(g * .03f).setDuration(180).setInterpolator(std).withEndAction { removeView(v) } }
 
     @Suppress("DEPRECATION")
     private fun pick() {
@@ -592,30 +607,30 @@ internal class DuoHome(private val act: Activity, private val open: (Intent) -> 
     private fun dress() {
         tiles.clear(); pages.removeAllViews(); dock.removeAllViews(); pages.count(max(3, last() + 1))
         val a = pages.page(0)
-        fun clock(f: String, px: Float) = TextClock(act).apply { format24Hour = f; format12Hour = f; setTextSize(TypedValue.COMPLEX_UNIT_PX, px); setTextColor(Color.WHITE); includeFontPadding = false; setShadowLayer(w * .006f, 0f, w * .002f, 0x40000000) }
-        a.addView(clock("HH:mm", w * .1f).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); letterSpacing = -.03f }, at(w * .105f, w * .2f))
-        a.addView(clock("M月d日 EEE a", w * .03f), at(w * .105f, w * .315f))
-        sky = Sky(true).also { a.addView(it, at(w * .125f, w * .208f, (w * .085f).toInt(), (w * .085f).toInt(), Gravity.TOP or Gravity.END)) }
-        skyText = words(w * .03f).also { it.gravity = Gravity.CENTER; it.setShadowLayer(w * .006f, 0f, w * .002f, 0x40000000); a.addView(it, at(w * .0675f, w * .315f, (w * .2f).toInt(), -2, Gravity.TOP or Gravity.END)) }
+        fun clock(f: String, px: Float) = TextClock(act).apply { format24Hour = f; format12Hour = f; setTextSize(TypedValue.COMPLEX_UNIT_PX, px); setTextColor(Color.WHITE); includeFontPadding = false; setShadowLayer(g * .006f, 0f, g * .002f, 0x40000000) }
+        a.addView(clock("HH:mm", g * .1f).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); letterSpacing = -.03f }, at(w * .105f, g * .2f))
+        a.addView(clock("M月d日 EEE a", g * .03f), at(w * .105f, g * .315f))
+        sky = Sky(true).also { a.addView(it, at(w * .1675f - g * .0425f, g * .208f, (g * .085f).toInt(), (g * .085f).toInt(), Gravity.TOP or Gravity.END)) }
+        skyText = words(g * .03f).also { it.gravity = Gravity.CENTER; it.setShadowLayer(g * .006f, 0f, g * .002f, 0x40000000); a.addView(it, at(w * .1675f - g * .1f, g * .315f, (g * .2f).toInt(), -2, Gravity.TOP or Gravity.END)) }
         card = FrameLayout(act).apply {
-            background = GradientDrawable().apply { cornerRadius = w * .04f; setColor(0xEB201F21.toInt()) }
-            big = words(w * .047f).also { it.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); addView(it, at(w * .026f, w * .016f)) }
-            small = words(w * .023f, 0xFFB4B2AD.toInt()).also { addView(it, at(w * .026f, w * .068f)) }
-            mark = Sky(false).also { addView(it, at(w * .022f, w * .014f, (w * .054f).toInt(), (w * .054f).toInt(), Gravity.TOP or Gravity.END)) }
-        }.also { a.addView(it, at(w * .073f, cy(rows - 3) - w * .0525f, (w * .292f).toInt(), (w * .105f).toInt())) }
-        pages.page(2).addView(memory(), at(w * .635f, w * .19f, (w * .292f).toInt(), (w * .292f).toInt()))
+            background = GradientDrawable().apply { cornerRadius = g * .04f; setColor(0xEB201F21.toInt()) }
+            big = words(g * .047f).also { it.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); addView(it, at(g * .026f, g * .016f)) }
+            small = words(g * .023f, 0xFFB4B2AD.toInt()).also { addView(it, at(g * .026f, g * .068f)) }
+            mark = Sky(false).also { addView(it, at(g * .022f, g * .014f, (g * .054f).toInt(), (g * .054f).toInt(), Gravity.TOP or Gravity.END)) }
+        }.also { a.addView(it, at(w * .073f, cy(rows - 3) - g * .0525f, (g * .292f).toInt(), (g * .105f).toInt())) }
+        pages.page(2).addView(memory(), at(w * .635f, g * .19f, (g * .292f).toInt(), (g * .292f).toInt()))
         weather(); dress2()
     }
 
     private fun memory() = FrameLayout(act).apply {
-        background = GradientDrawable().apply { cornerRadius = w * .044f; setColor(0xFFF4F3F1.toInt()) }
+        background = GradientDrawable().apply { cornerRadius = g * .044f; setColor(0xFFF4F3F1.toInt()) }
         contentDescription = "清理内存"; isClickable = true
-        gb = words(w * .06f, 0xFF2B2A28.toInt()).also { it.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); addView(it, at(w * .026f, w * .026f)) }
-        addView(words(w * .023f, 0xFF8D8A84.toInt()).apply { text = "GB 可用内存" }, at(w * .027f, w * .1f))
+        gb = words(g * .06f, 0xFF2B2A28.toInt()).also { it.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); addView(it, at(g * .026f, g * .026f)) }
+        addView(words(g * .023f, 0xFF8D8A84.toInt()).apply { text = "GB 可用内存" }, at(g * .027f, g * .1f))
         addView(FrameLayout(act).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }; clipToOutline = true
             fire = DuoView.Glyph(act).apply { set(ROCKET, 0xFFEE9A35.toInt()) }.also { addView(it, LayoutParams(-1, -1)) }
-        }, at(w * .027f, w * .027f, (w * .106f).toInt(), (w * .106f).toInt(), Gravity.BOTTOM or Gravity.END))
+        }, at(g * .027f, g * .027f, (g * .106f).toInt(), (g * .106f).toInt(), Gravity.BOTTOM or Gravity.END))
         setOnTouchListener { v, e -> when (e.actionMasked) { MotionEvent.ACTION_DOWN -> v.animate().scaleX(.97f).scaleY(.97f).setDuration(70); MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(slow) }; false }
         setOnClickListener { sweep() }
     }
