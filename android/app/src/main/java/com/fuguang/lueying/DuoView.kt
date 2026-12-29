@@ -194,9 +194,11 @@ class DuoView : Activity() {
     }
     private var wide = false
 
+    // 展开一次，尺寸和系统栏高度前后脚到，会量出两个数：等稳了只要一次，画面不连闪两下
+    private val ask = Runnable { DuoStay.me?.fit() }
     /** 展开、合上、转过来：重新量，三星那边跟着换；竖线留在原来那个高低的位置。 */
     private fun refit(was: Int) {
-        measure(); DuoStay.me?.fit()
+        measure(); root.removeCallbacks(ask); root.postDelayed(ask, 150)
         val m = reach(); if (was > 0 && m > 0) { bar.translationY = (bar.translationY * root.height / was).coerceIn(-m, m); side.translationY = bar.translationY }
     }
     /** 竖线离正中最多能挪多远：三颗滑出来都还在屏里。 */
