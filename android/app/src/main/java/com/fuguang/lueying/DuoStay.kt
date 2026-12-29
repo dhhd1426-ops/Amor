@@ -504,7 +504,7 @@ class DuoStay : Service() {
 
         fun send(b: ByteArray) {
             if (b.size == 32 && b[0].toInt() == 2) {
-                val i = ByteBuffer.wrap(b); val x = i.getInt(10); val y = i.getInt(14)
+                val i = java.nio.ByteBuffer.wrap(b); val x = i.getInt(10); val y = i.getInt(14)
                 if (b[1].toInt() == 0) { px = x; py = y; armed = true; poke = 0 }
                 else if (armed && b[1].toInt() == 2 && kotlin.math.abs(x - px) + kotlin.math.abs(y - py) > slop) { armed = false; came = 0; poke = System.nanoTime() / 1000 }
             }
