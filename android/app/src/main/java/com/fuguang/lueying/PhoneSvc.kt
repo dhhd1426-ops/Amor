@@ -64,8 +64,6 @@ class PhoneA11y : AccessibilityService() {
     private val busy = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var more = false
     @Volatile private var set = false
-    /** 要看别的窗口的活，都排到这条线程上。 */
-    fun beside(go: () -> Unit) { runCatching { side.execute { runCatching(go) } } }
     /**
      * 看别的窗口要问那个应用，它停着不动时每个窗口最多等 5 秒，所以不在界面线程上看（小窗里没响应那次查出来的）。
      * 正看着又来了新的就记一笔，看完再看一遍，不排长队。
@@ -82,6 +80,9 @@ class PhoneA11y : AccessibilityService() {
             } } finally { busy.set(false); if (more && live === this) aside() }
         } }.onFailure { busy.set(false) }
     }
+
+    /** 也在那条线程上看，排在 [aside] 后面。 */
+    fun beside(f: () -> Unit) { runCatching { side.execute { runCatching(f) } } }
 
     override fun onInterrupt() {}
 

@@ -191,6 +191,7 @@ internal object HideBar {
     /** 系统界面有动静：等它停下 0.8 秒再看一眼。常驻进程先藏，这里只补它没藏住的。 */
     fun stir() { if (here && wide) { main.removeCallbacks(check); main.postDelayed(check, 800) } }
 
+    /** 在 PhoneA11y.beside 那条线程上看，不占界面线程。 */
     private fun left(s: PhoneA11y) {
         if (!wide || s.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false) return
         val h = s.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) s.resources.getDimensionPixelSize(it) else return }
