@@ -110,7 +110,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             var fullscreen by remember { mutableStateOf(false) }
             // 白色主题：状态栏、导航栏换深色图标
-            val light = Skin.light
+            // 语音页铺开时按它自己的底色来
+            val inVoice by remember { androidx.compose.runtime.derivedStateOf { Talk.open && Talk.shown > .5f } }
+            val light = if (inVoice) !BallTone.dark else Skin.light
             androidx.compose.runtime.SideEffect {
                 controller.isAppearanceLightStatusBars = light
                 controller.isAppearanceLightNavigationBars = light

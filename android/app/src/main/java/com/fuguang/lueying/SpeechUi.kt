@@ -276,6 +276,7 @@ internal fun SpeechPage(onBack: () -> Unit, onApi: () -> Unit) {
             CardField(Talk.aliKey, { Talk.setAli(it) }, "sk-…，百炼控制台 › API-KEY", secret = true)
             Txt("边说边出字，中文和方言最准；按说话时长计费，很便宜。", Page.muted, 11.5.sp, Modifier.padding(start = 2.dp, top = 6.dp))
         }
+        if (BallLook.bad.isNotEmpty()) { Spacer(Modifier.height(14.dp)); DiagBox(BallLook.diag(ctx)) }
         Spacer(Modifier.height(16.dp))
     }
 }
