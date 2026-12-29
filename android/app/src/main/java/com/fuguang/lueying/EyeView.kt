@@ -98,7 +98,8 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         if (!down) {
             free += dt
             while (glance.isNotEmpty() && free > glance[0][0]) { val g = glance.removeAt(0); tx = g[1]; ty = g[2] }
-            if (free > 1.75f) { tx = EyeShape.rest(roll); ty = 0f; home = true }
+            if (love) { tx = 0f; ty = .05f }
+            else if (free > 1.75f) { tx = EyeShape.rest(roll); ty = 0f; home = true }
         }
         // 眼珠像真眼那样跳过去：五十来毫秒到位，稍微冲过一点再稳住；没人碰了慢慢回正
         val w = if (home) 8f else 22 + 40 * pace; val z = if (home) 1f else .8f

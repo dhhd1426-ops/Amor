@@ -88,7 +88,8 @@ internal class EyeShape {
         // 高光是房间里的光，眼珠转它几乎留在原处，所以看着往反方向错一点
         val lx = ix - 12 - (ix - 480) * .27f; val room = dnAt(lx) - upAt(lx)
         hx = px(lx); hy = py(max(upAt(lx) + GAP + 24, iy - R * .72f)); hr = if (room > 60) 22 * K else 0f
-        mx = px(ix); my = py((upAt(ix) + GAP + dnAt(ix)) / 2); mk = max(0f, (room - 40) / 52 * K)
+        mx = px(ix); val see0 = max(upAt(ix) + GAP, iy - R); val see1 = min(dnAt(ix), iy + R)   // 爱心放在眼珠看得见的那段正中
+        my = py((see0 + see1) / 2); mk = max(0f, (see1 - see0 - 26) / 54 * K)
 
         // 眉：一片刀。闭眼、往下看时压一点，往上看时抬一点，眉头动得比眉尾多
         brow.rewind()
