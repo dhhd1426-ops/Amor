@@ -1147,14 +1147,12 @@ fun ChatPage(
             }
         }
         // 鲸鱼娘站在对话上面（不透字）；触摸照样落到下面的对话列表，点她、拖她由 WhaleTouch 转过去。只有「位置与大小」时她自己收
-        // 语音对话：沙球盖住整页，她先退场（语音页暂时不放人像）
+        // 语音对话：她先退场（语音页暂时不放人像）；页面本身在下面 VoiceBackdrop，盖住整块屏幕
         VoiceGate(
             onText = { said, _ -> val r = chat.voiceSay(said, scope, store); if (r == "新的一条") Whale.sent(said); Talk.log(r) },
             onBarge = { Speech.stopMessages(); if (chat.busy) chat.stop() },
         )
-        if (Talk.open || Talk.shown > 0f) VoiceBackdrop(chat)
         Whale.Stage(Modifier.fillMaxSize().graphicsLayer { alpha = tabA * (1 - Talk.shown) }.then(if (Whale.editing) Modifier.zIndex(5f) else Modifier.passTouches()))
-        if (Talk.open || Talk.shown > 0f) VoiceControls(chat, title)
         SendFlightLayer(flight)
         WhaleDressSheet()
         // 项目 / 沙箱 / 作品三页盖在内容卡上，标签栏在最底下；语音页、换装、摆她的位置时标签栏让开
@@ -1234,10 +1232,12 @@ fun ChatPage(
             }
         }
         // 宽屏最左边那一列：钉着不动，侧栏拉开时不跟着折
-        if (wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellRail(
+        if (wide && !dressing && Talk.shown < 1f && !Whale.editing) ShellRail(
             Modifier.align(Alignment.CenterStart).fillMaxHeight(),
             onNew = { Chats.fresh(); menu = false }, onSearch = { menu = false; Shell.search = true }, onMine = onMine,
         )
+        // 语音页盖住整块屏幕，宽屏连左边那列一起盖：沙球才在屏幕正中
+        if (Talk.open || Talk.shown > 0f) { VoiceBackdrop(chat); VoiceControls(chat, title) }
         ModelDrawer(picker, store, compact, onClose = { picker = false })
         // 正在看这一轮的思考时她想完了：接着看收进去的那条；什么都没留下就收起抽屉
         LaunchedEffect(chat.busy) {

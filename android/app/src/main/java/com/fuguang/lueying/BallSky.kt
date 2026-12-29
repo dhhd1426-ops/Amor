@@ -188,8 +188,8 @@ private class BallThread(
             val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val size = IntArray(2)
             var last = 0L; var first = true; var warm = 0; var hotAt = 0L
-            var level = Level.kept; var dust = Level.dust(level).toFloat(); var asked = 0
-            var cap = 12_000; var easy = 0; var tries = 0; var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = 30 // 开头那几十帧在编着色器，不算数
+            var level = if (BallLook.tough) Level.LAST else Level.kept; var dust = Level.dust(level).toFloat(); var asked = 0
+            var cap = if (BallLook.tough) 120_000 else 12_000; var easy = 0; var tries = 0; var drag = 0; var seen = 0; var count = 0; var spent = 0L; var skip = if (BallLook.tough) 0 else 30 // 开头那几十帧在编着色器，不算数
             while (!quit) {
                 val now = System.nanoTime()
                 if (now - hotAt > 3_000_000_000L) { warm = heat(pm); hotAt = now }
@@ -224,10 +224,11 @@ private class BallThread(
                 }
                 if (cap < BallGl.FULL) {
                     tries++; easy = if (cost < 12_000_000L) easy + 1 else 0
-                    if (easy >= 3 || tries >= 20) { cap = min(cap * 2, BallGl.FULL); easy = 0; tries = 0; if (cap == BallGl.FULL) onFirst() }
+                    if (easy >= 3 || tries >= (if (BallLook.tough) 1 else 20)) { cap = if (cap * 2 >= Level.dust(level)) BallGl.FULL else cap * 2; // 这一档的沙放够了就算满
+                        easy = 0; tries = 0; if (cap == BallGl.FULL) onFirst() }
                 }
                 if (skip > 0) skip-- else { spent += cost; count++ }
-                if (count == 45) {
+                if (count == 45 || BallLook.tough && count > 0) {
                     val avg = spent / count; count = 0; spent = 0
                     BallLook.stat = "沙球 ${dust.toInt() / 10_000} 万粒 ${pw}×$ph 一帧 %.1fms".format(avg / 1e6)
                     if (avg > (if (slow30) 28_000_000L else 14_000_000L)) {
