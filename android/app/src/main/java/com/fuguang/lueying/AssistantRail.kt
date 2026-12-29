@@ -1,6 +1,23 @@
 package com.fuguang.lueying
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,9 +40,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.coerceIn
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -67,25 +81,33 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
 
-private const val TOP = 6
 private const val HOLD = 260L   // 按住多久算「按住」（毫秒）
+private val Cell = 54.dp        // 每位占多高
+private val Pad = 3.dp          // 胶囊上下留的
+private val Gap = 8.dp          // 离屏幕左边
+private val Out = 92.dp         // 收着时退到左边多远
+private val Drop = 14.dp        // 胶囊顶离安全区：和侧栏名字那一行对齐
 
-/**
- * 助理栏的状态。放在 object 里：侧栏跟着它加宽、聊天页跟着往右让（Chat.kt 的 ChatPage 读 [k]），标题和对话列表跟着 [shownId] 走（Menu.kt）。
- */
+/** 换助理的长胶囊的状态。放在 object 里：图标列、侧栏的字跟着 [k] 退（Chat.kt），标题和对话列表跟着 [shownId] 走（Menu.kt）。 */
 internal object SideRail {
-    /** 助理栏整条的宽度；全部展开时侧栏也加宽这么多，对话列表不被挤窄。 */
-    val W = 64.dp
+    val W = 60.dp
     var open by mutableStateOf(false)
-    /** 展开了多少（0..1，会过头一点）。只在排版和 graphicsLayer 里读。 */
+    /** 出来了多少（0..1，会过头一点）；手指左滑时直接跟手。只在排版和 graphicsLayer 里读。 */
     val k = Animatable(0f)
+    /** 松手时的速度（k 每秒），收回去时接着用。 */
+    var fling = 0f
+    /** 胶囊开着时换过人：底下侧栏的字亮回来一些。 */
+    var lit by mutableStateOf(false)
     /** 按住头像上下滑时正在预览的那位；松手才真换（Memory.use 会存盘、换模型，预览时不能调）。 */
     var look by mutableStateOf<String?>(null)
     val shownId: String get() = look ?: Memory.activeId
 
+    fun toggle() { if (!open) lit = false; open = !open }
+
     suspend fun settle() {
-        if (open) k.animateTo(1f, spring(dampingRatio = .806f, stiffness = 260f, visibilityThreshold = .001f))
-        else k.animateTo(0f, spring(dampingRatio = .927f, stiffness = 420f, visibilityThreshold = .001f))
+        val v = fling; fling = 0f
+        if (open) k.animateTo(1f, spring(dampingRatio = .693f, stiffness = 300f, visibilityThreshold = .001f), v)
+        else k.animateTo(0f, spring(dampingRatio = 1f, stiffness = 420f, visibilityThreshold = .001f), v)
     }
 }
 
@@ -114,17 +136,50 @@ internal fun railGlow(): Color {
     }
 }
 
+/** 胶囊的底：比侧栏亮一档。 */
+private val pillFill: Color get() = when {
+    Skin.frost -> rgba(80, 83, 91, .74f)
+    Skin.grad -> Color.White.copy(alpha = .72f)
+    Skin.light -> Color.White
+    else -> Color(0xFF2E2E2D)
+}
+
 /**
- * 助理栏：点侧栏顶上的名字，从左边滑出来的一竖排头像（全 App 换助理只有这一种方式，原型 YFZ3fXY3FsT4Md5eDmA22A）：
- * - 点一位就换；选中的变圆角方块，左边一道杏色小条头快尾慢地滑过去。
- * - 按住：头像旁边冒出名字，不松手上下滑，滑到谁先看谁的名字和对话，松手换过去；没滑就松手，从头像旁边长出扁卡片看她。
- * - 最下面「＋」去管理助理。放得下就全摆出来（每位 56 到 50dp），放不下才滚。
- * 手势整条栏自己收（每位不各挂点按）：按住之后在 Initial 这一趟拿事件，里面的滚动、外面拖侧栏都不会接走。
+ * 换助理的长胶囊（全 App 只有这一种方式，原型 DamLchm9vzgHcDKsCStTvN）：点侧栏顶上的名字，整条从屏幕左边弹出来，浮在侧栏上面。
+ * - 长度跟人数走，到底为止，装不下在里面滑，两头淡出。选中的那位变大、满色、带一点自己颜色的光，其余退小退暗。
+ * - 点一位就换，胶囊留着；点空白、在胶囊或旁边往左滑、返回，都只收胶囊，侧栏还在。
+ * - 按住：旁边冒出名字，不松手上下滑，滑到谁先看谁的名字和对话，松手换过去；没滑就松手，从头像旁边长出扁卡片看她。
+ * - 最下面「＋」去管理助理。
+ * 宽屏（Shell.wide）正好盖住左边那列图标，图标由 Chat.kt 先退掉。[side] 是侧栏的位移：侧栏收走时胶囊跟着走。
+ * 手势整条自己收（每位不各挂点按）：按住之后在 Initial 这一趟拿事件，里面的滚动不会接走。
  */
 @Composable
-internal fun AssistantRail(history: ConvStore, modifier: Modifier = Modifier, onManage: () -> Unit) {
+internal fun AssistantPill(history: ConvStore, side: () -> Float, onManage: () -> Unit) {
+    val open = SideRail.open
+    androidx.activity.compose.BackHandler(enabled = open) { SideRail.open = false }
+    val showing by remember { androidx.compose.runtime.derivedStateOf { SideRail.open || SideRail.k.value > .002f } }
+    if (!showing) return
+    // 垫一层接住别处的手指：点一下、往左或上下划都只收胶囊。等走出一段才收，不在按下时收：系统的返回手势也会先给一个按下
+    if (open) Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                while (true) {
+                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    val gone = c.isConsumed
+                    val d = c.position - down.position
+                    c.consume()
+                    if (gone) break
+                    if (!c.pressed) { if (d.getDistance() <= viewConfiguration.touchSlop) SideRail.open = false; break }
+                    if (d.x < -32.dp.toPx() || abs(d.y) > 32.dp.toPx()) SideRail.open = false
+                }
+            }
+        },
+    )
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val people = Memory.all
     val n = people.size
@@ -132,161 +187,200 @@ internal fun AssistantRail(history: ConvStore, modifier: Modifier = Modifier, on
     var peek by remember { mutableStateOf<String?>(null) }
     var press by remember { mutableIntStateOf(-1) }   // 手指按着的（还没到「按住」）
     var held by remember { mutableIntStateOf(-1) }    // 按住之后手指停在第几位
+    var said by remember { mutableStateOf<String?>(null) }   // 刚换成的那位，名字冒一下
+    LaunchedEffect(said) { if (said != null) { delay(1100); said = null } }
+    LaunchedEffect(scroll.isScrollInProgress) { if (scroll.isScrollInProgress) said = null }
     val manage by rememberUpdatedState(onManage)
-    BoxWithConstraints(modifier.width(SideRail.W).fillMaxHeight().padding(bottom = if (Shell.wide) 12.dp else 84.dp)) {
-        val item = ((maxHeight - TOP.dp) / (n + 1)).coerceIn(50.dp, 56.dp)
-        val itemPx = with(density) { item.toPx() }
-        val topPx = with(density) { TOP.dp.toPx() }
-        val viewPx = with(density) { maxHeight.toPx() }
-        val overflow = item * (n + 1) + TOP.dp > maxHeight
-        val cell by rememberUpdatedState(itemPx)
-        // 小条的上沿和下沿各一根弹簧：往哪边走，那一头快，另一头拖一下再跟上
-        val barH = with(density) { 36.dp.toPx() }
-        val barTop = remember { Animatable(topPx + shown * itemPx + (itemPx - barH) / 2) }
-        val barEnd = remember { Animatable(topPx + shown * itemPx + (itemPx + barH) / 2) }
-        LaunchedEffect(shown, itemPx) {
-            val to = topPx + shown * itemPx + (itemPx - barH) / 2
-            val lead = spring<Float>(dampingRatio = .8f, stiffness = 620f)
-            val tail = spring<Float>(dampingRatio = .93f, stiffness = 260f)
-            val down = to > barTop.value
-            launch { barTop.animateTo(to, if (down) tail else lead) }
-            launch { barEnd.animateTo(to + barH, if (down) lead else tail) }
-        }
+    fun use(p: Persona) {
+        if (p.id != Memory.activeId) { Memory.use(p); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+        said = p.id; SideRail.lit = true
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+            .padding(start = Gap, top = Drop, bottom = 16.dp).width(SideRail.W),
+    ) {
+        val tall = minOf(maxHeight, Cell * (n + 1) + Pad * 2)
+        val cellPx = with(density) { Cell.toPx() }
+        val padPx = with(density) { Pad.toPx() }
         // 展开时，现在这位要在看得见的地方
         LaunchedEffect(Unit) {
-            val y = topPx + shown * itemPx
-            if (y + itemPx > viewPx) scroll.scrollTo((y + itemPx - viewPx).toInt() + 1)
+            val y = padPx + shown * cellPx
+            val h = with(density) { tall.toPx() }
+            if (y + cellPx * 1.5f > h) scroll.scrollTo((y - h / 2 + cellPx / 2).toInt())
         }
-        Box(
-            Modifier.fillMaxSize()
-                .pointerInput(Unit) {
-                    fun hit(y: Float) = floor((y + scroll.value - topPx) / cell).toInt()
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val count = Memory.all.size
-                        val from = hit(down.position.y)
-                        if (!SideRail.open || from !in 0..count) return@awaitEachGesture
-                        try {
-                            press = from
-                            // 1 = 点了一下，0 = 滚动或拖侧栏去了，null = 按住了
-                            val r: Int? = withTimeoutOrNull(if (from == count) 60_000L else HOLD) {
-                                var out = -1
-                                while (out < 0) {
-                                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                                    if (c == null || c.isConsumed) out = 0
-                                    else if (!c.pressed) { c.consume(); out = 1 }
-                                    else if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) out = 0
+        val round = RoundedCornerShape(30.dp)
+        Box(Modifier.width(SideRail.W).height(tall).graphicsLayer { translationX = side().coerceAtMost(0f) - (1f - SideRail.k.value) * Out.toPx() }) {
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { shadowElevation = 16.dp.toPx(); shape = round; clip = true; ambientShadowColor = Color.Black; spotShadowColor = Color.Black }
+                    .then(if (Skin.glass) Modifier.frost(round, pillFill) else Modifier.background(pillFill))
+                    .border(1.dp, Brush.verticalGradient(if (Skin.light) listOf(Color.White, Color.White.copy(alpha = .6f)) else listOf(Color.White.copy(alpha = .3f), Color.White.copy(alpha = .1f), Color.White.copy(alpha = .07f))), round),
+            )
+            Box(
+                Modifier.fillMaxSize().clip(round)
+                    .pointerInput(cellPx) {
+                        fun hit(y: Float) = floor((y + scroll.value - padPx) / cellPx).toInt()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val vt = VelocityTracker()
+                            vt.addPosition(down.uptimeMillis, down.position)
+                            val count = Memory.all.size
+                            val from = hit(down.position.y)
+                            if (!SideRail.open) return@awaitEachGesture
+                            try {
+                                press = from
+                                // 1 = 点了一下，2 = 横着拖，0 = 滚动去了，null = 按住了
+                                val r: Int? = withTimeoutOrNull(if (from !in 0 until count) 60_000L else HOLD) {
+                                    var out = -1
+                                    while (out < 0) {
+                                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                        if (c == null || c.isConsumed) { out = 0; continue }
+                                        vt.addPosition(c.uptimeMillis, c.position)
+                                        val d = c.position - down.position
+                                        if (!c.pressed) { c.consume(); out = 1 }
+                                        else if (d.getDistance() > viewConfiguration.touchSlop) { if (abs(d.x) > abs(d.y) * 1.2f) { c.consume(); out = 2 } else out = 0 }
+                                    }
+                                    out
                                 }
-                                out
-                            }
-                            press = -1
-                            if (r == 1) {
-                                if (from == count) manage()
-                                else Memory.all.getOrNull(from)?.let { p ->
-                                    if (p.id != Memory.activeId) { Memory.use(p); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                press = -1
+                                if (r == 1) { if (from == count) manage() else Memory.all.getOrNull(from)?.let { use(it) } }
+                                if (r == 2) {
+                                    // 往左跟手，松手接着这个速度收走或者弹回
+                                    said = null
+                                    val base = SideRail.k.value
+                                    var x0 = Float.NaN
+                                    var dx = 0f
+                                    var ok = false
+                                    while (true) {
+                                        val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!c.pressed) { ok = !c.isConsumed; c.consume(); break }
+                                        vt.addPosition(c.uptimeMillis, c.position)
+                                        c.consume()
+                                        if (x0.isNaN()) x0 = c.previousPosition.x
+                                        dx = (c.position.x - x0).coerceAtMost(0f)
+                                        val to = base + dx / Out.toPx()
+                                        scope.launch { SideRail.k.snapTo(to) }
+                                    }
+                                    val v = vt.calculateVelocity().x
+                                    SideRail.fling = v.coerceAtMost(0f) / Out.toPx()
+                                    if (ok && (dx < -12.dp.toPx() || v < -300.dp.toPx())) SideRail.open = false
+                                    else { SideRail.fling = 0f; scope.launch { SideRail.settle() } }
                                 }
-                            }
-                            if (r != null) return@awaitEachGesture
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            held = from
-                            var at = from
-                            var moved = false
-                            var done = false
-                            while (true) {
-                                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                                if (!c.pressed) { done = !c.isConsumed; c.consume(); break }
-                                c.consume()
-                                val y = c.position.y
-                                val edge = 24.dp.toPx()
-                                if (y < edge) scroll.dispatchRawDelta(-8f) else if (y > this.size.height - edge) scroll.dispatchRawDelta(8f)
-                                val to = hit(y).coerceIn(0, (Memory.all.size - 1).coerceAtLeast(0))
-                                if (to != at) {
-                                    at = to; moved = true; held = to
-                                    SideRail.look = Memory.all.getOrNull(to)?.id
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (r != null) return@awaitEachGesture
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                said = null
+                                held = from
+                                var at = from
+                                var moved = false
+                                var done = false
+                                while (true) {
+                                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!c.pressed) { done = !c.isConsumed; c.consume(); break }
+                                    c.consume()
+                                    val y = c.position.y
+                                    val edge = 24.dp.toPx()
+                                    if (y < edge) scroll.dispatchRawDelta(-8f) else if (y > this.size.height - edge) scroll.dispatchRawDelta(8f)
+                                    val to = hit(y).coerceIn(0, (Memory.all.size - 1).coerceAtLeast(0))
+                                    if (to != at) {
+                                        at = to; moved = true; held = to
+                                        SideRail.look = Memory.all.getOrNull(to)?.id
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                 }
+                                val p = Memory.all.getOrNull(at)
+                                if (done && p != null) { if (!moved) peek = p.id else use(p) }
+                            } finally {
+                                // 被打断（侧栏收了、系统手势接走）也回到原来那位
+                                press = -1; held = -1; SideRail.look = null
                             }
-                            val p = Memory.all.getOrNull(at)
-                            if (done && p != null) {
-                                if (!moved) peek = p.id else if (p.id != Memory.activeId) Memory.use(p)
-                            }
-                        } finally {
-                            // 被打断（侧栏收了、系统手势接走）也回到原来那位
-                            press = -1; held = -1; SideRail.look = null
                         }
                     }
-                }
-                .then(if (overflow) Modifier.edgeFade(8.dp, 18.dp) else Modifier)
-                .verticalScroll(scroll),
-        ) {
-            Column(Modifier.padding(top = TOP.dp)) {
-                people.forEachIndexed { i, p ->
-                    key(p.id) {
-                        RailItem(p, item, on = i == shown, far = abs(i - shown), pressed = press == i, held = held == i, onUse = { if (p.id != Memory.activeId) Memory.use(p) }, onPeek = { peek = p.id }) {
-                            if (peek == p.id) PeekCard(history, p, onDismiss = { peek = null }, onUse = { if (p.id != Memory.activeId) Memory.use(p); peek = null }, onManage = { peek = null; onManage() })
+                    .pillFade(scroll)
+                    .verticalScroll(scroll).padding(vertical = Pad),
+            ) {
+                Column {
+                    val late = { i: Int -> i - (scroll.value / cellPx).toInt() }
+                    people.forEachIndexed { i, p ->
+                        key(p.id) {
+                            RailItem(p, late = { late(i) }, on = i == shown, pressed = press == i, held = held == i, onUse = { use(p) }, onPeek = { peek = p.id }) {
+                                if (peek == p.id) PeekCard(history, p, onDismiss = { peek = null }, onUse = { use(p); peek = null }, onManage = { peek = null; onManage() })
+                            }
                         }
                     }
-                }
-                val hot = press == n
-                Box(
-                    Modifier.size(SideRail.W, item).railIn { abs(n - shown) }
-                        .semantics { role = Role.Button; contentDescription = "管理助理"; onClick { manage(); true } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(44.dp).border(1.5.dp, veil(if (hot) .3f else .16f), CircleShape), contentAlignment = Alignment.Center) {
-                        SvgIcon(SideIcons.plus, if (hot) Page.ink else Page.muted, 18.dp, stroke = 1.7f)
+                    val hot = press == n
+                    Box(
+                        Modifier.size(SideRail.W, Cell).railIn { late(n) }
+                            .semantics { role = Role.Button; contentDescription = "管理助理"; onClick { manage(); true } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(38.dp).border(1.5.dp, veil(if (hot) .3f else .16f), CircleShape), contentAlignment = Alignment.Center) {
+                            SvgIcon(SideIcons.plus, if (hot) Page.ink else Page.muted, 17.dp, stroke = 1.7f)
+                        }
                     }
                 }
             }
-            Box(
-                Modifier.width(4.dp).height(36.dp)
-                    .graphicsLayer {
-                        val o = SideRail.k.value.coerceIn(0f, 1f)
-                        translationX = -5.dp.toPx() * (1f - o)
-                        translationY = barTop.value
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleY = ((barEnd.value - barTop.value) / size.height).coerceAtLeast(.2f)
-                    }
-                    .background(SideWarm, RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)),
-            )
-        }
-        // 和右边对话列表之间一道很淡的竖线
-        Box(Modifier.align(Alignment.TopEnd).width(1.dp).fillMaxHeight().graphicsLayer { scaleY = SideRail.k.value.coerceIn(0f, 1f) }.background(veil(.04f)))
-        // 按住时冒出的名字：跟着手指停在的那位
-        people.getOrNull(held)?.let { p ->
-            NameTip(p.name, Modifier.offset { IntOffset(SideRail.W.roundToPx() + 2.dp.roundToPx(), (topPx + held * itemPx + itemPx / 2 - 22.dp.toPx() - scroll.value).toInt()) })
+            // 冒出的名字：按住时跟着手指，换完人停一下。宽屏侧栏的名字没被挡，不用再冒
+            val tip = if (Shell.wide) -1 else if (held >= 0) held else people.indexOfFirst { it.id == said }
+            people.getOrNull(tip)?.let { p ->
+                NameTip(p.name, Modifier.offset { IntOffset(SideRail.W.roundToPx() + 10.dp.roundToPx(), (padPx + tip * cellPx + cellPx / 2 - 22.dp.toPx() - scroll.value).toInt()) })
+            }
         }
     }
 }
 
-/** 出场：从现在这位往上下两边依次从左边出来；[far] 是离现在这位几格。 */
+/** 上下还有人的那一头淡出；到头了就不淡。 */
+private fun Modifier.pillFade(scroll: ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val max = 34.dp.toPx(); val near = 24.dp.toPx()
+        val a = (scroll.value / near).coerceIn(0f, 1f)
+        val b = ((scroll.maxValue - scroll.value) / near).coerceIn(0f, 1f)
+        if (a > 0f || b > 0f) drawRect(
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 1f - a), (max * a / size.height).coerceIn(.0001f, .49f) to Color.Black,
+                (1f - max * b / size.height).coerceIn(.51f, .9999f) to Color.Black, 1f to Color.Black.copy(alpha = 1f - b),
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/** 出场：跟着胶囊进来，从上往下一位比一位晚一点；[far] 是看得见的第几格。 */
 private fun Modifier.railIn(far: () -> Int): Modifier = graphicsLayer {
-    val late = minOf(5, far()) * .09f
-    val q = ((SideRail.k.value - late) / (1f - late)).coerceIn(0f, 1.08f)
-    translationX = -34.dp.toPx() * (1f - q)
-    scaleX = .7f + .3f * q; scaleY = scaleX
-    alpha = q.coerceAtMost(1f)
+    val late = (far() * .045f).coerceIn(0f, .4f)
+    val q = ((SideRail.k.value - late) / (1f - late)).coerceIn(0f, 1.05f)
+    translationX = -30.dp.toPx() * (1f - q)
+    alpha = (q * 1.4f).coerceAtMost(1f)
 }
 
-/** 一位：头像 44dp，同名的右下角标第几个。点按、按住由整条栏收，这里只给读屏软件留了动作。 */
+/** 一位：选中的放到 48dp、满色、背后一团自己颜色的光，其余缩到 35dp、退暗；同名的右下角标第几个。点按、按住由整条胶囊收，这里只给读屏软件留了动作。 */
 @Composable
 private fun RailItem(
-    p: Persona, h: Dp, on: Boolean, far: Int, pressed: Boolean, held: Boolean,
+    p: Persona, late: () -> Int, on: Boolean, pressed: Boolean, held: Boolean,
     onUse: () -> Unit, onPeek: () -> Unit, card: @Composable () -> Unit,
 ) {
-    val corner by animateDpAsState(if (on || held) 15.dp else 22.dp, spring(dampingRatio = .8f, stiffness = 420f), label = "corner")
-    val dim by animateFloatAsState(if (on || held) 1f else .62f, label = "dim")
-    val sc by animateFloatAsState(if (held) 1.1f else if (pressed) .9f else 1f, if (pressed) tween(90) else spring(.55f, 500f), label = "press")
+    val sel by animateFloatAsState(if (on) 1f else 0f, tween(340, easing = Curves.decel), label = "sel")
+    val sc by animateFloatAsState(if (held) 1.04f else if (pressed) .9f else 1f, if (pressed) tween(80) else spring(.7f, 500f), label = "press")
+    val glow = tintOf(p)
     Box(
-        Modifier.size(SideRail.W, h).railIn { far }.semantics(mergeDescendants = true) {
+        Modifier.size(SideRail.W, Cell).railIn(late).semantics(mergeDescendants = true) {
             role = Role.Button; selected = on; contentDescription = p.name
             onClick("换成 ${p.name}") { onUse(); true }
             onLongClick("看看 ${p.name}") { onPeek(); true }
         },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; alpha = dim }) {
-            PersonaDot(p, 44.dp, RoundedCornerShape(corner))
+        Box(
+            Modifier.graphicsLayer { scaleX = (.8f + .29f * sel) * sc; scaleY = scaleX }
+                .drawBehind {
+                    if (sel <= .01f) return@drawBehind
+                    val r = size.minDimension / 2; val far = r + 9.dp.toPx()
+                    val at = center.copy(y = center.y + 3.dp.toPx())
+                    drawCircle(Brush.radialGradient(0f to glow.copy(alpha = .5f * sel), (r - 2.dp.toPx()) / far to glow.copy(alpha = .5f * sel), 1f to glow.copy(alpha = 0f), center = at, radius = far), far, at)
+                }
+                .graphicsLayer { alpha = .6f + .4f * sel },
+        ) {
+            PersonaDot(p, 44.dp)
             val v = Avatars.version
             val names = Memory.all.map { it.name }
             val no = remember(p.id, v, names) { sameNo(p) }

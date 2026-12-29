@@ -997,7 +997,8 @@ fun ChatPage(
     // 换装面板入场的同一帧移除侧栏及遮罩，不等侧栏动画结束。
     val menuVisible by remember { derivedStateOf { (menuDrag ?: menuA.value) > 0f } }
     val menuOn = !dressing && menuVisible
-    // 助理栏开合（AssistantRail）：侧栏完全收起时直接归零，下次拉开是收着的
+    // 换助理的长胶囊开合（AssistantPill）：侧栏一收它也收；完全收起时直接归零，下次拉开是收着的
+    LaunchedEffect(menu) { if (!menu) SideRail.open = false }
     LaunchedEffect(menuOn, SideRail.open) {
         if (menuOn) SideRail.settle() else { SideRail.open = false; SideRail.k.snapTo(0f) }
     }
@@ -1023,16 +1024,17 @@ fun ChatPage(
     val dressA by animateFloatAsState(if (Whale.dressing && Whale.active) 1f else 0f, tween(if (Whale.dressing) 320 else 200, easing = androidx.compose.animation.core.CubicBezierEasing(.2f, 0f, 0f, 1f)), label = "dress")
     val hello = chat.messages.isEmpty() && !chat.busy
     val bottomGap = if (compact) 22.dp else 30.dp
-    // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版、cube 方块、fold 内折。内折时侧栏窄一些（52%），聊天页那张卡片露得多
+    // 侧栏拉开的样子（主题 → 侧边栏）：flat 原版（SideFloat.kt）、cube 方块、fold 内折。原版 56% 宽，内折 52%，方块 86%
     val sideStyle = Skin.side
     androidx.compose.runtime.SideEffect { Shell.sideDim = { if (sideStyle == "flat") 0f else .68f * menuP().coerceIn(0f, 1f) } }
     // 磨砂侧栏不透明时大概的颜色：内折时补卡片最底下磨砂画不到的那一条
+    val sidePanel = if (sideStyle == "flat") SideFloat.fill else Skin.panel
     val foldBase = Skin.panel.compositeOver(Skin.page)
-    val menuW = (if (sideStyle == "fold") min(width.value * .52f, 300f) else min(width.value * .86f, 340f)).dp
+    // 原版在宽屏（折叠屏展开）时：侧栏从屏幕最左边铺出来，垫在左边那一列（ShellRail）底下，字从那一列右边开始排
+    val sideUnder = if (sideStyle == "flat") rail else 0.dp
+    val sideFrom = rail - sideUnder
+    val menuW = (when (sideStyle) { "fold" -> min(width.value * .52f, 300f); "cube" -> min(width.value * .86f, 340f); else -> SideFloat.width(width.value) }).dp + sideUnder
     val menuPx = with(density) { menuW.toPx() }
-    // 助理栏（AssistantRail）展开：侧栏加宽同样多，对话列表不被挤窄；屏幕不够宽时至少给聊天页留 44dp，差的那点由列表让
-    val railMore = with(density) { (width - rail - menuW - 44.dp).coerceIn(0.dp, SideRail.W).toPx() }
-    fun menuNow() = menuPx.toInt() + (railMore * SideRail.k.value.coerceAtLeast(0f)).toInt()
     // 镜头离多远：安卓的 cameraDistance 一个单位是 72 个真实像素、不跟屏幕密度走（默认 8 才 576px，在手机上近得离谱，画面会被扯歪）。这里按屏宽的 2.75 倍算，等于原型 400 宽配 perspective 1100
     val sideCam = with(density) { width.toPx() } * 2.75f / 72f
     val flingPx = with(density) { 350.dp.toPx() }
@@ -1069,14 +1071,14 @@ fun ChatPage(
                             val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                             if (!c.pressed) break
                             vt.addPosition(c.uptimeMillis, c.position)
-                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuNow()).coerceIn(0f, 1f)
+                            menuDrag = ((menuDrag ?: menuA.value) + (c.position.x - c.previousPosition.x) / menuPx).coerceIn(0f, 1f)
                             c.consume()
                         }
                     } finally {
                         val v = vt.calculateVelocity().x
                         val at = menuDrag ?: menuA.value
                         menu = if (kotlin.math.abs(v) > flingPx) v > 0f else at > .5f
-                        menuFling = v / menuNow()
+                        menuFling = v / menuPx
                         menuSettle++
                     }
                 }
@@ -1086,7 +1088,8 @@ fun ChatPage(
       if (menuOn && sideStyle != "flat") Box(Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(Skin.scrim(.68f)))
       Box(
           Modifier.fillMaxSize().padding(start = rail).then(
-              if (sideStyle == "flat") Modifier
+              // 原版：侧栏浮在上面，聊天页往后退一点
+              if (sideStyle == "flat") with(SideFloat) { Modifier.sideBack { menuP() } }
               // 聊天页这一面：绕着和侧栏共用的那条棱（自己的左边）转。方块也留 14dp 的缝，侧栏贴着屏幕左边不动，缝全让给这一面。方块往后转 64°；内折朝前斜 40°，缩成一张圆角卡片，和侧栏隔一道 14dp 的缝。搜索铺满整屏时转到看不见
               else Modifier.graphicsLayer {
                   val p = menuP()
@@ -1096,7 +1099,7 @@ fun ChatPage(
                   val f = if (fold) q * (1f - sideWide) else 0f
                   transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
                   cameraDistance = sideCam
-                  translationX = p * (menuNow() + (size.width - menuNow()) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
+                  translationX = p * (menuPx + (size.width - menuPx) * sideWide) + 14.dp.toPx() * (if (fold) f / 2 else q * (1f - sideWide))
                   rotationY = if (fold) -q * (40f + 49f * sideWide) else q * (64f + 25f * sideWide)
                   val sc = sideScale(fold, q, f)
                   scaleX = sc; scaleY = sc
@@ -1142,7 +1145,7 @@ fun ChatPage(
                     onStop = { chat.stop() },
                     modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                     under = if (hello) 0.dp else InputUnder,
-                    tilted = { sideStyle != "flat" && menuVisible },
+                    tilted = { menuVisible },
                 )
             }
         }
@@ -1164,21 +1167,27 @@ fun ChatPage(
         }
         ShellSearchPage(chat.history)
         if (!wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellTabs(Modifier.align(Alignment.BottomCenter))
-        if (menuOn) {
+        if (menuOn && sideStyle != "flat") {
             Box(
-                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() * (if (sideStyle == "flat") 1f else .6f) }.background(Skin.scrim(.68f))
+                Modifier.fillMaxSize().graphicsLayer { alpha = menuP() * .6f }.background(Skin.scrim(.68f))
                     .pointerInput(Unit) { detectTapGestures { menu = false } },
             )
         }
       }
+        // 原版的压暗不能放进聊天页里：聊天页缩小了，四边会漏出一圈没压暗的
+        if (menuOn && sideStyle == "flat") Box(
+            Modifier.fillMaxSize().graphicsLayer { alpha = menuP().coerceIn(0f, 1f) }.background(SideFloat.dim)
+                .pointerInput(Unit) { detectTapGestures { menu = false } },
+        )
         if (menuOn) {
             // 菜单本体：对话记录
+            val sideLit by animateFloatAsState(if (SideRail.lit) .8f else .32f, tween(240, easing = Curves.standard), label = "sideLit")
             val glow by androidx.compose.animation.animateColorAsState(railGlow(), tween(320, easing = Curves.standard), label = "railGlow")
             Box(
-                Modifier.fillMaxHeight().padding(start = rail)
-                    // 平时 86% 宽（最多 340dp）；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
+                Modifier.fillMaxHeight().padding(start = sideFrom)
+                    // 平时宽 menuPx；「全部对话 / 搜索」开着时放宽到整屏。宽度只在排版时读，不带着整页重组
                     .layout { m, c ->
-                        val w = (menuNow() + (c.maxWidth - menuNow()) * sideWide).toInt().coerceIn(0, c.maxWidth)
+                        val w = (menuPx + (c.maxWidth - menuPx) * sideWide).toInt().coerceIn(0, c.maxWidth)
                         val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, c.maxHeight))
                         layout(w, p.height) { p.place(0, 0) }
                     }
@@ -1198,7 +1207,8 @@ fun ChatPage(
                         scaleX = sc; scaleY = sc
                         if (f > 0f) { shape = RoundedCornerShape(28.dp * f); clip = true }
                     }
-                    .then(if (Skin.glass) Modifier.frost(RectangleShape, Skin.panel) else Modifier.background(Skin.panel))
+                    .then(if (sideStyle == "flat") with(SideFloat) { Modifier.sideShadow { menuP() * (1f - sideWide) }.sideClip { sideWide }.sideRim { sideWide } } else Modifier)
+                    .then(sidePanel.let { if (Skin.glass) Modifier.frost(RectangleShape, it) else Modifier.background(it) })
                     // 内折时这张卡片是缩小了画的，磨砂却按没缩的位置去取背景：最底下那一条取到屏幕外面，什么都画不出来，卡片像被一刀切平、底下两个圆角看不见。
                     // 这一条用实底补上，往上 56dp 渐变接住磨砂，整张卡片四个角才完整
                     .then(if (Skin.glass && sideStyle == "fold") Modifier.drawBehind {
@@ -1215,11 +1225,16 @@ fun ChatPage(
                     } else Modifier)
                     // 磨砂主题：名字背后一团光，是现在这位助理的颜色，换人时跟着换
                     .then(if (Skin.frost) Modifier.drawBehind {
-                        val at = androidx.compose.ui.geometry.Offset(size.width / 2, 130.dp.toPx())
+                        val at = androidx.compose.ui.geometry.Offset((size.width + sideUnder.toPx()) / 2, 130.dp.toPx())
                         drawRect(androidx.compose.ui.graphics.Brush.radialGradient(listOf(glow.copy(alpha = .28f), glow.copy(alpha = 0f)), at, size.width * .85f))
                     } else Modifier)
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
+                    // 宽屏：字要从左边那一列底下经过，快到位才显出来，不和那几个图标叠在一起
+                    .then(if (sideUnder > 0.dp) Modifier.graphicsLayer { alpha = ((menuP() - .7f) / .28f).coerceIn(0f, 1f) } else Modifier)
+                    // 长胶囊浮在侧栏上面时，底下的字退暗；换完人亮回来一些。宽屏没挡着字，不用退
+                    .then(if (wide) Modifier else Modifier.graphicsLayer { alpha = 1f - (1f - sideLit) * SideRail.k.value.coerceIn(0f, 1f) })
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(start = sideUnder),
             ) {
                 HistoryMenu(
                     chat.history, chat.convId, chat.busy,
@@ -1229,15 +1244,17 @@ fun ChatPage(
                     onTasks = { menu = false; ChatTools.go?.invoke("tasks") },
                     onProject = { menu = false; Projects.showing = it; Projects.open = true },
                     onMine = { onMine() },
-                    onAssistants = { menu = false; onAssistants() },
                 )
             }
         }
         // 宽屏最左边那一列：钉着不动，侧栏拉开时不跟着折
         if (wide && !dressing && !Talk.open && Talk.shown <= 0f && !Whale.editing) ShellRail(
-            Modifier.align(Alignment.CenterStart).fillMaxHeight(),
+            // 长胶囊弹出来正好落在这一列：图标先退干净，收回去再露出来
+            Modifier.align(Alignment.CenterStart).fillMaxHeight().graphicsLayer { val k = SideRail.k.value.coerceIn(0f, 1f); alpha = 1f - (k * 2.2f).coerceAtMost(1f); translationX = 10.dp.toPx() * k; scaleX = 1f - .06f * k; scaleY = scaleX },
             onNew = { Chats.fresh(); menu = false }, onSearch = { menu = false; Shell.search = true }, onMine = onMine,
         )
+        // 换助理的长胶囊：浮在侧栏和图标列上面
+        if (menuOn) AssistantPill(chat.history, side = { (menuP() - 1f) * menuPx }) { menu = false; onAssistants() }
         ModelDrawer(picker, store, compact, onClose = { picker = false })
         // 正在看这一轮的思考时她想完了：接着看收进去的那条；什么都没留下就收起抽屉
         LaunchedEffect(chat.busy) {
