@@ -44,6 +44,7 @@ internal object DuoDiag {
             val p = DuoStay.phase
             out += Row("连接", when (p) { "on" -> "连着，走" + DuoStay.way; "go" -> "正在连"; "lost" -> "断了，正在重连：" + DuoStay.why; "fail" -> "没连上：" + DuoStay.why; else -> "没连" }, if (p == "") null else p == "on")
             DuoStay.smooth.takeIf { it.isNotEmpty() }?.let { out += Row("流畅度", it) }
+            DuoStay.brisk.takeIf { it.isNotEmpty() }?.let { out += Row("跟手", it) }
             DuoStay.sharp.takeIf { it.isNotEmpty() }?.let { out += Row("画质", it) }
         }
         DuoFar.line()?.let { out += Row("出门也能连", it.first, it.second) }
@@ -62,6 +63,11 @@ internal object DuoDiag {
             val c = cm.getNetworkCapabilities(cm.activeNetwork)
             when { c == null -> "没有"; c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"; c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "流量，没连 Wi-Fi"; else -> "其他" } +
                 if (c?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) "，开着 VPN" else if (@Suppress("DEPRECATION") cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }) "，手机开着 VPN，Amor 没走它" else ""
+        }
+        // 走的是 2.4 还是 5：2.4 又挤又和蓝牙抢，跟手全看它
+        if (!host && DuoStay.phase == "on" && !DuoStay.wired && !DuoFar.via) runCatching {
+            @Suppress("DEPRECATION") val w = ctx.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).connectionInfo
+            if (w.frequency > 0) out += Row("无线频段", when { w.frequency < 3000 -> "2.4"; w.frequency < 5925 -> "5"; else -> "6" } + " GHz，速率 ${w.linkSpeed} 兆，信号 ${w.rssi}" + if (w.frequency < 3000) "，把三星热点改成 5 GHz 会更跟手" else "", w.frequency > 3000)
         }
         // 安卓 17 起连旁边的手机要「附近设备」；升级后有的小米界面上写着允许、底下记的是不许，两处都看
         if (Build.VERSION.SDK_INT >= 37) runCatching {

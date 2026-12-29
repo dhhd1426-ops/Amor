@@ -370,7 +370,7 @@ class DuoStay : Service() {
                     val now = System.currentTimeMillis()
                     // 一分钟报一次电量，三星拿它决定谁给谁供电
                     if (wired && now - bat > 60_000) { bat = now; o.write("bat ${DuoPower.level(this@DuoStay)}\n".toByteArray()); o.flush() }
-                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 3000) { last = now; o.write("ping\n".toByteArray()); o.flush(); rung = System.nanoTime() }
+                    if (s != null) { o.write((s + "\n").toByteArray()); o.flush() } else if (now - last > 3000) { last = now; rung = System.nanoTime(); o.write("ping\nclock\n".toByteArray()); o.flush() }
                 }
             }
             if (!seen) say("hide")
@@ -384,6 +384,7 @@ class DuoStay : Service() {
                     // 外网堵了：来回一秒往上，让三星先降画质
                     if (DuoFar.via && trip > 1000) say("slow")
                 }
+                if (t.startsWith("clock ")) t.drop(6).toLongOrNull()?.let { sync(it) }
                 if (t.startsWith("diag ")) far?.offer(t.drop(5))
                 if (t.startsWith("apps ")) names?.offer(String(android.util.Base64.decode(t.drop(5), android.util.Base64.NO_WRAP)))
                 if (t.startsWith("sam ")) t.split(' ').let { a -> if (a.size == 4) { sam = Sam(a[1].toIntOrNull() ?: -1, a[2].takeIf { it != "-" }.orEmpty(), a[3].toIntOrNull() ?: -1); main.post { face?.sam() } } }
@@ -402,6 +403,23 @@ class DuoStay : Service() {
         @Volatile private var slid = 0L; @Volatile private var since = 0L
         private val steps = ArrayList<Long>()
 
+        // 跟手：手指划出去一小截（应用这时才开始滚）到下一帧真画出来隔多久，和三星出帧到小米收到隔多久
+        @Volatile private var poke = 0L; @Volatile private var came = 0L
+        private var px = 0; private var py = 0; private var armed = false
+        private val slop = (Duo.get("size").substringAfterLast(',').toIntOrNull() ?: 420) / 20   // 8dp
+        private val hands = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        private val roads = ArrayList<Long>()
+        // 两台的钟差多少（微秒）：取来回最快的那次，十次里挑
+        @Volatile private var skew = Long.MIN_VALUE; private var best = Long.MAX_VALUE; private var asks = 0
+        private fun sync(host: Long) {
+            val now = System.nanoTime() / 1000; val round = now - rung / 1000
+            if (asks++ % 10 == 0) best = Long.MAX_VALUE
+            if (round in 0 until best) { best = round; skew = host - now + round / 2 }
+        }
+        /** 这一帧画到屏幕上了。 */
+        fun painted() { val p = poke; if (p != 0L && came > p) { poke = 0; val t = System.nanoTime() / 1000 - p; if (t < 500_000 && hands.size < 500) hands += t } }
+        private fun mid(l: List<Long>) = l.sorted()[l.size / 2] / 1000
+
         /** 每收一帧量一下，动了大约半分钟记一条到三星的「最近一次」。停着不动的时候不出帧，不算。 */
         private fun gauge(p: Long, size: Int, hevc: Boolean) {
             val now = System.nanoTime() / 1000; val far = p - pts; val near = now - at
@@ -412,6 +430,8 @@ class DuoStay : Service() {
                 if (now - slid < 40_000 && at - since > 60_000 && steps.size < 4000) steps += far
             }
             pts = p; at = now
+            if (poke != 0L) came = now
+            if (skew != Long.MIN_VALUE && now - slid < 40_000 && roads.size < 4000) roads += (now + skew - p).coerceAtLeast(0)
             if (busy > 20_000_000) {
                 val d = video?.cost() ?: 0
                 val run = steps.sum(); val mid = if (steps.isEmpty()) 0L else steps.sorted()[steps.size / 2]
@@ -422,7 +442,10 @@ class DuoStay : Service() {
                 val hand = if (run < 1_000_000) "" else "滑动时每秒 ${steps.size * 1_000_000L / run} 帧，掉帧 ${steps.count { it > mid * 3 / 2 }} 次，最长停 ${steps.max() / 1000} 毫秒；"
                 smooth = "${hand}全部每秒 ${n * 1_000_000L / busy} 帧，慢过 34 毫秒的 $thin 次，路上耽搁 $late 次，小米解码 $d 毫秒、画出 ${(drew * 100 / n).coerceAtMost(100)}%、屏幕 $panel 赫兹，来回 $trip 毫秒"
                 sharp = "${vw}×$vh，${if (hevc) "H.265" else "H.264"}，动着时每秒 ${bytes * 8 / busy} 兆"
-                for (t in listOf("流畅度：$smooth", "画质：$sharp")) { say("note $t"); Duo.note(t) }
+                val h = ArrayList<Long>(); while (true) h += hands.poll() ?: break
+                if (h.isNotEmpty()) brisk = "手指划开到画面动 ${mid(h)} 毫秒（${h.size} 次的中间值）" + if (roads.isEmpty()) "" else "，其中三星压好、传到小米 ${mid(roads)} 毫秒"
+                roads.clear()
+                for (t in listOfNotNull("流畅度：$smooth", brisk.takeIf { h.isNotEmpty() }?.let { "跟手：$it" }, "画质：$sharp")) { say("note $t"); Duo.note(t) }
                 n = 0; busy = 0; bytes = 0; thin = 0; late = 0; steps.clear()
             }
         }
@@ -480,6 +503,11 @@ class DuoStay : Service() {
         }
 
         fun send(b: ByteArray) {
+            if (b.size == 32 && b[0].toInt() == 2) {
+                val i = ByteBuffer.wrap(b); val x = i.getInt(10); val y = i.getInt(14)
+                if (b[1].toInt() == 0) { px = x; py = y; armed = true; poke = 0 }
+                else if (armed && b[1].toInt() == 2 && kotlin.math.abs(x - px) + kotlin.math.abs(y - py) > slop) { armed = false; came = 0; poke = System.nanoTime() / 1000 }
+            }
             if (b.size == 32 && b[0].toInt() == 2 && b[1].toInt() == 2) { val t = System.nanoTime() / 1000; if (t - slid > 40_000) since = t; slid = t }
             out.offer(b)
         }
@@ -535,6 +563,10 @@ class DuoStay : Service() {
         @Volatile var panel = 0
         @Volatile var smooth = ""
             private set
+        /** 手指到画面隔多久。 */
+        @Volatile var brisk = ""
+            private set
+        fun painted() { drawn.incrementAndGet(); me?.link?.painted() }
         /** 画面多大、怎么压的、用了多少流量。 */
         @Volatile var sharp = ""
             private set

@@ -427,7 +427,9 @@ class DuoHost : Service() {
                 // 外网那条路也是从本机的口进来的，不能当成数据线。系统替它攒的要少，不然网一慢画面越拖越晚
                 if (far > 0) runCatching { c.sendBufferSize = 64 * 1024 }
                 if (video) { away = far > 0; top = if (away) far.coerceIn(1, 20) else if (c.inetAddress.isLoopbackAddress) 40 else 20; speed(top) }
-                val s = Sink(c, if (video) 40 else 60)
+                // 旁边连着时也别让系统替它攒：没发出去的超过 64 KB 就先等着，画面晚了在 Sink 里看得见
+                if (video && far == 0) lean(c)
+                val s = Sink(c, if (video) 40 else 60, if (video && far == 0) 250 else 0)
                 val old = synchronized(this) { val o = out; out = s; slim = far > 0; on = true; id?.let { s.put(it) }; prime(); o }
                 old?.end()
                 if (video) control(17)
@@ -439,15 +441,24 @@ class DuoHost : Service() {
             fun drop() { synchronized(this) { val o = out; out = null; o }?.end() }
         }
 
+        /** TCP_NOTSENT_LOWAT：系统手里还没发出去的不超过 64 KB，多的留在我们自己的队里。设不上就照旧。 */
+        private fun lean(c: Socket) { runCatching { android.os.ParcelFileDescriptor.fromSocket(c).use { android.system.Os.setsockoptInt(it.fileDescriptor, android.system.OsConstants.IPPROTO_TCP, 25, 64 * 1024) } }.onFailure { Duo.note("发送队列没收短：" + raw(it)) } }
+
         /** 往对面发的队：读组件的线程只管往里放，写网络在自己的线程。 */
-        private inner class Sink(private val c: Socket, max: Int) {
+        private inner class Sink(private val c: Socket, max: Int, private val stale: Int) {
             private val q = LinkedBlockingQueue<ByteArray>(max)
             @Volatile private var done = false
-            fun put(b: ByteArray) = q.offer(b)
+            @Volatile private var gone = System.nanoTime()   // 上一包发出去、或者队空着的时候
+            /** 塞不下，或者排着队已经 [stale] 毫秒一包都没发出去：不收了，让外面清掉重来。0 是不看时间。 */
+            fun put(b: ByteArray): Boolean {
+                if (q.isEmpty()) gone = System.nanoTime()
+                else if (stale > 0 && System.nanoTime() - gone > stale * 1_000_000L) { gone = System.nanoTime(); return false }
+                return q.offer(b)
+            }
             fun clear() = q.clear()
             fun run() {
                 Duo.rush()
-                runCatching { val o = c.getOutputStream(); while (!done) { val b = q.poll(1, TimeUnit.SECONDS) ?: continue; o.write(b); if (q.isEmpty()) o.flush() } }
+                runCatching { val o = c.getOutputStream(); while (!done) { val b = q.poll(1, TimeUnit.SECONDS) ?: continue; o.write(b); gone = System.nanoTime(); if (q.isEmpty()) o.flush() } }
                 runCatching { c.close() }
             }
             fun end() { done = true; thread(name = "duo-bye") { runCatching { c.close() } } }
@@ -581,6 +592,7 @@ class DuoHost : Service() {
             if (old != null) thread(name = "duo-old") { runCatching { old.close() } } else Duo.note("${Duo.peer} 连上了" + if (far > 0) "，从外网" else "")
             // 兜里那台要黑着：连上就把主屏面板关掉
             thread(name = "duo-dark") { Thread.sleep(700); if (cmd === c && !closed) control(10, 0) }
+            eyes = true
             thread(name = "duo-hz") { runCatching { quick(true); Thread.sleep(1500); beat() } }
             c.soTimeout = 40_000
             if (far > 0 || !c.inetAddress.isLoopbackAddress) thread(name = "duo-warm") { warm(c) }
@@ -594,9 +606,10 @@ class DuoHost : Service() {
                     "recents" -> thread(name = "duo-recents") { runCatching { recents() } }
                     "apps" -> thread(name = "duo-names") { tell(c, "apps " + android.util.Base64.encodeToString(runCatching { names() }.getOrDefault(emptyList()).joinToString("\n").toByteArray(), android.util.Base64.NO_WRAP)) }
                     "undo" -> DuoDesk.away()
-                    "hide" -> { relays["v"]?.show(false); thread(name = "duo-hz") { runCatching { quick(false) } } }
-                    "show" -> { relays["v"]?.show(true); thread(name = "duo-hz") { runCatching { quick(true) } } }
+                    "hide" -> { relays["v"]?.show(false); eyes = false; thread(name = "duo-hz") { runCatching { quick(false); rest() } } }
+                    "show" -> { relays["v"]?.show(true); eyes = true; thread(name = "duo-hz") { runCatching { quick(true); beat() } } }
                     "slow" -> choke()
+                    "clock" -> tell(c, "clock ${System.nanoTime() / 1000}")   // 对表：小米拿它换算这边每一帧是几点出的
                     "end" -> { close("对面断开"); return }
                     else -> if (s.startsWith("size ")) s.split(' ').mapNotNull { it.toIntOrNull() }.let { if (it.size == 2) resize(it[0], it[1]) }
                         else if (s.startsWith("bat ")) s.drop(4).toIntOrNull()?.let { n -> thread(name = "duo-power") { runCatching { DuoPower.balance(this@DuoHost, n) { cmd === c } } } }
@@ -604,7 +617,7 @@ class DuoHost : Service() {
                 }
             }
             runCatching { c.close() }
-            if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂"); runCatching { quick(false) } }
+            if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂"); eyes = false; runCatching { quick(false); rest() } }
         }
 
         /**
@@ -638,12 +651,27 @@ class DuoHost : Service() {
         /**
          * 系统实际给的节拍。安卓在主屏关掉以后可能改用固定的 60 赫兹假节拍（SurfaceFlinger 的 synthetic），
          * 那样应用再快也只有 60 帧，是系统的上限，和传输、画质没关系。
+         * 碰上了就让组件建一块 16×16 的空屏把真节拍叫回来（duo-server/Beat.java），再量一次，前后都记下。没叫回来就拆掉，这一场不再试。
          */
-        private fun beat() {
+        @Synchronized private fun beat() {
+            if (!eyes || closed) return
+            if (!pulse() || lifted) return
+            lifted = true
+            Duo.note("三星的屏：" + DuoSh.shell("dumpsys SurfaceFlinger --displays | grep -oE '(powerMode|optimizationPolicy)=[^ ]+'").lines().joinToString(" ").take(160))
+            control(121, 1); Thread.sleep(1200)
+            if (pulse()) { control(121, 0); hz += "，空屏没解开"; Duo.note("空屏没把节拍叫回来，拆掉了") } else { hz += "，原来只有 60，已解开"; Duo.note("节拍叫回来了：$hz") }
+        }
+        @Volatile private var eyes = false   // 对面正看着画面
+        private var lifted = false
+        @Synchronized private fun rest() { if (!eyes && lifted) { control(121, 0); lifted = false } }
+
+        /** 量一次节拍，回来的是有没有被限住。 */
+        private fun pulse(): Boolean {
             val fake = Regex("app: state=.*(?:\\n.*)?").findAll(DuoSh.shell("dumpsys SurfaceFlinger --events | grep -A1 'state='")).any { it.value.contains("synthetic") }
             val r = Regex("renderRate=([\\d.]+)").findAll(DuoSh.shell("dumpsys SurfaceFlinger --scheduler | grep renderRate")).map { it.groupValues[1].toFloat().roundToInt() }.toSet()
             val s = if (fake) "主屏关着，系统限在 60 赫兹" else if (r.isEmpty()) "没读到" else r.joinToString("、") + " 赫兹"
-            if (s != hz) { hz = s; Duo.note("三星出帧节拍：$s") }
+            if (!hz.startsWith(s)) { hz = s; Duo.note("三星出帧节拍：$s") }
+            return fake
         }
 
         /** 这台的电量、上网用的那张卡是几G、几格：小米全屏时画在右上角。没插卡或读不到的写 -。 */

@@ -60,7 +60,7 @@ W, H = 1080, 2256
 class Mi:
     """当小米：连上三星，收画面，发手指。"""
     def __init__(self, port, tok):
-        self.port, self.tok = port, tok; self.sam = ""; self.n = 0; self.keep = True; self.wide = open(OUT + "/wide.raw", "wb"); self.size = (W, H); self.raw = open(OUT + "/v.raw", "wb"); self.es = open(OUT + "/v.h264", "wb")
+        self.port, self.tok = port, tok; self.sam = ""; self.n = 0; self.got = []; self.keep = True; self.wide = open(OUT + "/wide.raw", "wb"); self.size = (W, H); self.raw = open(OUT + "/v.raw", "wb"); self.es = open(OUT + "/v.h264", "wb")
         self.cmd = self.dial({"k": "open", "w": W, "h": H, "dpi": 420, "hevc": False}); r = json.loads(line(self.cmd)); say("open", r); self.sid = r["sid"]
         self.ctl = self.dial({"k": "c", "sid": self.sid}); self.v = self.dial({"k": "v", "sid": self.sid})
         for f in (self.words, self.video, self.ask): threading.Thread(target=self.run, args=(f,), daemon=True).start()
@@ -79,6 +79,7 @@ class Mi:
     def words(self):
         while True:
             t = line(self.cmd)
+            if t.startswith("clock "): say("对表", t)
             if t.startswith("sam ") and t != self.sam: self.sam = t; say("状态", t)
 
     def video(self):
@@ -90,6 +91,7 @@ class Mi:
                 (self.raw if self.keep else self.wide).write(h)
                 continue
             b = read(self.v, struct.unpack(">I", h[8:])[0])
+            self.got.append((time.monotonic(), int.from_bytes(h[:8], "big") & ((1 << 61) - 1)))
             (self.raw if self.keep else self.wide).write(h + b)
             self.es.write(b); self.es.flush(); self.raw.flush(); self.n += 1
 
@@ -149,6 +151,31 @@ code = json.loads(r["code"]); adb("forward", f"tcp:{code['port']}", f"tcp:{code[
 m = Mi(code["port"], code["t"]); time.sleep(12)
 U = W * .1875; X = lambda c: W * .125 + U * c; ROWS = round((H - .675 * W) / U) + 1; ST = (H - W * .675) / (ROWS - 1); Y = lambda r: W * .242 + ST * r
 m.look("a1-home")
+
+
+def lag(n):
+    """在设置页来回划十二下：每秒几帧、手指划开到收到下一帧隔多久、系统给应用的是不是假节拍。"""
+    lags, gaps = [], []
+    for k in range(12):
+        a, b = (H * .7, H * .4) if k % 2 == 0 else (H * .4, H * .7); m.at(0, W * .5, a); time.sleep(.12); t0 = None; k0 = len(m.got)
+        for i in range(1, 41):
+            m.at(2, W * .5, a + (b - a) * i / 40)
+            if i == 4: t0 = time.monotonic()
+            time.sleep(.008)
+        k1 = len(m.got); m.at(1, W * .5, b); g = m.got[k0:k1]; d = [x for x, _ in g if t0 and x > t0]
+        if d: lags.append((d[0] - t0) * 1000)
+        gaps += [(q[1] - p[1]) / 1000 for p, q in zip(g, g[1:])]; time.sleep(.9)
+    fake = "synthetic" in sh("dumpsys SurfaceFlinger --events | grep -A1 'state='"); gaps.sort(); lags.sort()
+    say("跟手", n, "假节拍" if fake else "真节拍", f"帧间隔中位 {gaps[len(gaps) // 2]:.1f} 毫秒，手指到收到画面中位 {lags[len(lags) // 2]:.0f} 毫秒，最长 {lags[-1]:.0f}，共 {len(gaps)} 帧" if gaps and lags else "没出帧")
+
+
+vid = re.findall(r"id=(\d+)\)", sh(f"run-as {P} cat files/duo-log.txt"))[-1]
+sh(f"am start --display {vid} -a android.settings.SETTINGS"); time.sleep(9)
+m.ctl.sendall(b"\x0a\x01"); time.sleep(3); lag("主屏亮")
+m.ctl.sendall(b"\x0a\x00"); time.sleep(3); lag("主屏关")
+m.ctl.sendall(b"\x79\x01"); time.sleep(3); lag("主屏关，加空屏"); say("空屏", sh("dumpsys SurfaceFlinger --displays | grep -iE 'beat|powerMode=|optimizationPolicy=' | head -12")); m.ctl.sendall(b"\x79\x00"); time.sleep(2); say("空屏拆了", sh("dumpsys SurfaceFlinger --displays | grep -ic beat"))
+sh("input keyevent 223"); time.sleep(4); lag("系统睡了"); m.ctl.sendall(b"\x79\x01"); time.sleep(3); lag("系统睡了，加空屏"); m.ctl.sendall(b"\x79\x00"); sh("input keyevent 224"); time.sleep(3)
+m.tell("clock"); time.sleep(1); say("记录", sh(f"run-as {P} cat files/duo-log.txt")[-1500:]); m.tell("home"); time.sleep(3)
 left = [(W * .85, H * .5), (W * .2, H * .5)]
 m.drag(left); time.sleep(1.5); m.look("a2-page2")
 m.tap(X(0), Y(0)); time.sleep(1.5); m.look("a3-folder")

@@ -118,7 +118,7 @@ class DuoView : Activity() {
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) { surface = Surface(t); if (on) DuoStay.show(surface) }
                 override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureUpdated(t: SurfaceTexture) { DuoStay.drawn.incrementAndGet(); stir(false) }
+                override fun onSurfaceTextureUpdated(t: SurfaceTexture) { DuoStay.painted(); stir(false) }
                 override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean { DuoStay.show(null); surface?.release(); surface = null; return true }
             }
         }
