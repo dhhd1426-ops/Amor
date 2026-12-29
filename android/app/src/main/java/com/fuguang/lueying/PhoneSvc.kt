@@ -81,6 +81,9 @@ class PhoneA11y : AccessibilityService() {
         } }.onFailure { busy.set(false) }
     }
 
+    /** 没有新动静也再看一眼系统设置。 */
+    fun relook() { set = true; aside() }
+
     /** 也在那条线程上看，排在 [aside] 后面。 */
     fun beside(f: () -> Unit) { runCatching { side.execute { runCatching(f) } } }
 
