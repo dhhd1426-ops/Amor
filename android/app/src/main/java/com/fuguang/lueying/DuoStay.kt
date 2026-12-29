@@ -431,7 +431,7 @@ class DuoStay : Service() {
             }
             pts = p; at = now
             if (poke != 0L) came = now
-            if (skew != Long.MIN_VALUE && now - slid < 40_000 && roads.size < 4000) roads += (now + skew - p).coerceAtLeast(0)
+            if (skew != Long.MIN_VALUE && now - slid < 40_000 && roads.size < 4000) (now + skew - p).let { if (it in -100_000..2_000_000) roads += it.coerceAtLeast(0) }   // 离谱的是钟没对上，不算
             if (busy > 20_000_000) {
                 val d = video?.cost() ?: 0
                 val run = steps.sum(); val mid = if (steps.isEmpty()) 0L else steps.sorted()[steps.size / 2]
