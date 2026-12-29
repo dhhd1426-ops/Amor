@@ -39,7 +39,7 @@ import kotlin.random.Random
 
 /**
  * 桌面沙眼的玩法从哪儿知道事情：电量、她在不在说话、光线、晃动、双机、下载、天气、铃、音乐、日子。
- * 眼睛露着才听，一藏起来全停（[on]、[off]），所以离开桌面、熄屏一点不费电。
+ * 眼睛露着才听，熄屏、藏起来全停（[on]、[off]）。在别的应用上头时（[move]）晃动、听歌、天气、过节都歇着：刷视频一直有声音，不能跟着跳个没完，也省电。
  * 离开那会儿发生的事（双机连上、下完了），回来补演一次。
  */
 internal object EyeSense {
@@ -54,17 +54,16 @@ internal object EyeSense {
     private fun eye() = DeskEye.eye()
     private fun has(n: String) = DeskEye.plays(n)
 
-    fun on(ctx: Context) {
+    private var desk = false
+    fun on(ctx: Context, home: Boolean) {
         if (live) return
         live = true; app = ctx.applicationContext; val c = app!!
         touched = SystemClock.uptimeMillis(); acted = touched
-        main.postDelayed(late, 1500)
         tire()
         if (has("电量")) c.registerReceiver(power, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { cell(it, true) } else { mood.bat = 100; mood.plug = false }
         val sm = c.getSystemService(SensorManager::class.java)
         if (has("看光")) sm?.getDefaultSensor(Sensor.TYPE_LIGHT)?.let { sm.registerListener(light, it, SensorManager.SENSOR_DELAY_NORMAL, main) }
-        if (has("摇晕")) sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(shake, it, SensorManager.SENSOR_DELAY_UI, main) }
-        if (has("听歌")) { val am = c.getSystemService(AudioManager::class.java); am.registerAudioPlaybackCallback(tune, main); hear() } else mood.song = 0
+        desk = false; mood.lite = true; if (home) move(true)
         // 界面没起来过的时候没人替 Compose 发改动通知，自己发
         poke = Snapshot.registerGlobalWriteObserver { if (told.compareAndSet(false, true)) main.post { told.set(false); Snapshot.sendApplyNotifications() } }
         watch = scope.launch {
@@ -76,15 +75,29 @@ internal object EyeSense {
         eye()?.stir()
     }
 
+    /** 到了桌面，或者去了别的应用。 */
+    fun move(home: Boolean) {
+        val c = app ?: return; if (!live || home == desk) return
+        desk = home; mood.lite = !home; val sm = c.getSystemService(SensorManager::class.java); val am = c.getSystemService(AudioManager::class.java)
+        if (home) {
+            main.postDelayed(late, 1500)
+            if (has("摇晕")) sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(shake, it, SensorManager.SENSOR_DELAY_UI, main) }
+            if (has("听歌")) { am.registerAudioPlaybackCallback(tune, main); hear() }
+        } else {
+            main.removeCallbacks(late); main.removeCallbacks(clear); main.removeCallbacks(verse); sm?.unregisterListener(shake); runCatching { am.unregisterAudioPlaybackCallback(tune) }
+            mood.sky = ""; mood.song = 0
+        }
+        eye()?.stir()
+    }
+
     fun off() {
         if (!live) return
-        live = false; val c = app ?: return
-        main.removeCallbacks(late); main.removeCallbacks(clear); main.removeCallbacks(bell); main.removeCallbacks(verse)
+        move(false); live = false; val c = app ?: return
+        main.removeCallbacks(bell)
         runCatching { c.unregisterReceiver(power) }
-        c.getSystemService(SensorManager::class.java)?.let { it.unregisterListener(light); it.unregisterListener(shake) }
-        runCatching { c.getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(tune) }
+        c.getSystemService(SensorManager::class.java)?.let { it.unregisterListener(light) }
         watch?.cancel(); watch = null; poke?.dispose(); poke = null
-        mood.sky = ""; mood.song = 0; mood.lux = -1f; mood.mind = 0
+        mood.lux = -1f; mood.mind = 0
     }
 
     private var poke: ObserverHandle? = null
@@ -163,7 +176,7 @@ internal object EyeSense {
     private fun sky() {
         val c = app ?: return
         fun put(o: JSONObject?) {
-            if (!live || o == null || System.currentTimeMillis() - o.optLong("at") > 2 * 3600_000L) return
+            if (!live || !desk || o == null || System.currentTimeMillis() - o.optLong("at") > 2 * 3600_000L) return
             val h = LocalTime.now().hour; val k = when (Wx.kind(o.optInt("c"))) { "rain" -> "rain"; "snow" -> "snow"; "sun" -> if (h in 9..16) "sun" else ""; else -> "" }
             skyAt = System.currentTimeMillis(); if (k.isEmpty()) return
             mood.sky = k; eye()?.stir(); main.removeCallbacks(clear); main.postDelayed(clear, if (k == "sun") 3500 else 9000)
@@ -201,6 +214,6 @@ internal object EyeSense {
         if (has("偷看")) l += { v.sneak() }
         if (has("养熟")) { if (days >= 3) l += { v.wink() }; if (days >= 7) l += { v.arch() }; if (days >= 15) l += { v.show(EyeView.STAR) } }
         if (l.isEmpty()) return
-        acted = now; gap = 20_000L + Random.nextLong(25_000L); l.random()()
+        acted = now; gap = (20_000L + Random.nextLong(25_000L)) * if (desk) 1 else 4; l.random()()
     }
 }

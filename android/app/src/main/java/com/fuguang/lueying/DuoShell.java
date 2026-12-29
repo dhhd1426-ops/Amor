@@ -318,6 +318,10 @@ public final class DuoShell {
 
     private static volatile boolean atHome;
     private static volatile boolean awake = true;
+    /** 别的应用里也听手指；被下拉、锁屏盖着，键盘开着时都不听。 */
+    private static volatile boolean everywhere;
+    private static volatile boolean covered;
+    private static volatile boolean typing;
 
     /**
      * 桌面沙眼（DeskEye）看手指用。单独一个进程，Amor 那头一断就退。
@@ -343,6 +347,12 @@ public final class DuoShell {
                     if (c == '0' || c == '1') {
                         awake = c == '1';
                         ring(bell[1]);
+                    } else if (c == 'a' || c == 'b') {
+                        everywhere = c == 'a';
+                        ring(bell[1]);
+                    } else if (c == 'k' || c == 'K') {
+                        typing = c == 'k';
+                        ring(bell[1]);
                     }
                 }
             } catch (IOException ignored) {
@@ -356,7 +366,7 @@ public final class DuoShell {
         boolean on = false;
         byte[] buf = new byte[24 * 64];
         while (true) {
-            boolean want = atHome && awake;
+            boolean want = awake && (atHome || everywhere && said == 0 && !covered && !typing);
             if (want != on) {
                 on = want;
                 for (Pad p : pads) {
@@ -438,7 +448,7 @@ public final class DuoShell {
                         for (String l; (l = line(in)) != null;) {
                             int i = l.indexOf("Focus entering ");
                             if (i < 0) {
-                                if (atHome && awake && fresh(l, home)) {
+                                if (awake && !covered && fresh(l, home)) {
                                     say("n");
                                 }
                                 continue;
@@ -490,6 +500,8 @@ public final class DuoShell {
     /** 1 在桌面，2 被下拉、锁屏这类系统窗口盖住，0 去了别的应用。 */
     private static synchronized void at(boolean home, boolean cover, java.io.FileDescriptor bell) {
         atHome = home;
+        covered = cover;
+        ring(bell);
         int now = home ? 1 : cover ? 2 : 0;
         if (said != now) {
             said = now;

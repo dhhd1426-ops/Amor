@@ -54,6 +54,10 @@ fr = lambda: re.findall(r"Total frames rendered: (\d+)", sh(f"dumpsys gfxinfo {P
 time.sleep(1); a = [cpu("amor_eye"), cpu(P)]; time.sleep(20); b = [cpu("amor_eye"), cpu(P)]; say("没人碰 20 秒，两个进程的 CPU 滴答", a, b)
 sh("cmd statusbar expand-notifications"); time.sleep(3); say("下拉", front(), "开着触摸屏", reading()); pic("5-shade"); sh("cmd statusbar collapse"); time.sleep(3); say("收起", reading()); pic("5-back", E)
 sh("am start -a android.settings.SETTINGS"); time.sleep(4); say("设置里", front(), "开着触摸屏", reading()); a = cpu(P); time.sleep(20); say("眼睛藏着 20 秒，Amor 的 CPU 滴答", a, cpu(P)); pic("6-app", (0, 0, W, 400))
+say("设置里的窗浓度", sh("dumpsys window windows | grep -A14 '沙眼' | grep -oE 'alpha=[0-9.]+' | head -1")); E2 = E
+mouse(60, H * .5, 1); time.sleep(.35); pic("a-设置里看左下", E2); mouse(60, H * .5, 0); time.sleep(2)
+say("右上角的搜索点得动吗", front()); sh("am start -a android.settings.APP_SEARCH_SETTINGS || true"); time.sleep(4); say("键盘", sh("dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'"), front(), "开着触摸屏", reading()); pic("a-键盘", None); sh("input keyevent 4"); time.sleep(1); sh("input keyevent 4"); time.sleep(2); say("键盘收了", sh("dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'"), front(), reading())
+sh("settings put system user_rotation 1; settings put system accelerometer_rotation 0; am start -a android.settings.SETTINGS"); time.sleep(4); pic("a-横屏", None, 700); sh("settings put system user_rotation 0"); time.sleep(3)
 sh("input keyevent 3"); time.sleep(3); sh("input keyevent 223"); time.sleep(3); say("熄屏", "开着触摸屏", reading()); sh("input keyevent 224"); time.sleep(3); say("亮屏", front(), "开着触摸屏", reading()); pic("7-lock"); sh("wm dismiss-keyguard"); time.sleep(3); say("解锁", front(), "开着触摸屏", reading()); pic("7-home", E)
 sh("pkill -f '^amor_eye'"); time.sleep(8); say("杀掉以后又起来了", sh("pidof amor_eye"), reading())
 sh(f"am force-stop {P}"); time.sleep(3); say("Amor 停掉后，读触摸屏的还在吗", sh("pidof amor_eye") or "没了", "logcat", sh("pgrep -fa input_focus ; ps -A -o PID,PPID,ARGS | grep -E 'amor_|logcat|[ ]cat' | grep -v grep") or "没了")

@@ -36,6 +36,7 @@ internal class EyeMood {
     /** 在下东西，0 到 100；-1 没有。 */ var prog = -1f
     /** rain、snow、sun，空的不管。 */ var sky = ""
     /** 1 放着歌，2 副歌。 */ var song = 0
+    /** 在别的应用上头：慢悠悠的少画几帧，充电不再一呼一吸。 */ var lite = false
 }
 
 /**
@@ -59,6 +60,10 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     /** 双击、长按出来的是什么；过节会换。 */
     var charm = HEART
 
+    /** 描一圈细黑边，白底上也看得见。 */
+    var edge = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; alpha = 120; style = Paint.Style.STROKE; strokeWidth = 11f; strokeJoin = Paint.Join.ROUND }
     private val shape = EyeShape()
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
@@ -220,7 +225,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         if (peek > 0 && t >= peek) { peek = -9f; show(HEART) }
         droop = near(droop, .46f * tired(), 5f); jolt = pop(t - shock)
         // 瞳孔：暗处、充着电、在说话、副歌放大，亮处、大太阳收成线
-        val w0 = look.wide.toFloat(); val full = if (m.plug) m.bat / 100f else 0f; val hum = if (m.bat < 100) sin(t * 2.4f) else 0f
+        val w0 = look.wide.toFloat(); val full = if (m.plug) m.bat / 100f else 0f; val hum = if (m.bat < 100 && !m.lite) sin(t * 2.4f) else 0f
         val lux = if (m.lux < 0) 0f else (50 - m.lux) / 50; val base = if (lux > 0) w0 + (150 - w0) * lux else w0 + (w0 - 12) * lux
         wideWas = wideNow; puffWas = puff; puff = near(puff, .09f * lux + full * (.10f + .012f * hum) + (if (m.mind == 2) .03f else 0f), 4f)
         wideNow = near(wideNow, (base + (150 - base) * full * (.92f + .08f * hum)) * (if (m.mind == 2) 1.25f else if (m.mind == 1) .7f else 1f) * (if (m.sky == "sun") .3f else if (m.song == 2) 1.7f + .5f * drum() else 1f), if (m.song == 2) 20f else 6f)
@@ -243,7 +248,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     private fun quick() = down || free < 1.8f || blinks.any { t - it < .42f } || love || t - beat < .85f || t - shock < .7f || peek > 0 || t - glow < .7f || t - frown < 1.8f || t - dizzy < 2.9f || t - spin < 1.7f ||
         t - ring < 3.4f || t - wink < 1.5f || t - arch < 1.5f || t - aim < .9f || pets.isNotEmpty() && t - pets.last() < 1.1f
     /** 一直在慢慢动的。 */
-    private fun slow() = mood.plug && mood.bat < 100 || mood.mind > 0 || mood.song > 0 || mood.sky == "rain" || snow.isNotEmpty() || mood.sky == "snow" || mood.prog in 0f..99.9f || doze >= 0 || sneak >= 0
+    private fun slow() = mood.plug && mood.bat < 100 && !mood.lite || mood.mind > 0 || mood.song > 0 || mood.sky == "rain" || snow.isNotEmpty() || mood.sky == "snow" || mood.prog in 0f..99.9f || doze >= 0 || sneak >= 0
     /** 还没停稳。 */
     private fun settling() = abs(vx) + abs(vy) > .002f || abs(tx - gx) + abs(ty - gy) > .002f || abs(droop - .46f * tired()) > .002f || abs(wideNow - wideWas) + abs(puff - puffWas) * 99 > .05f || abs(hop) > .05f || abs(lid - lidTo) > .002f || knit > .01f || over > .01f
 
@@ -251,10 +256,10 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     private fun kick() { if (live && !running) { running = true; last = 0L; main.removeCallbacks(alarm); Choreographer.getInstance().postFrameCallback(this) } }
     override fun doFrame(now: Long) {
         if (!live) { running = false; return }
-        step(if (last == 0L) 1 / 120f else ((now - last) / 1e9f).coerceIn(0f, .05f)); last = now; if (!live) return
+        step(if (last == 0L) 1 / 120f else ((now - last) / 1e9f).coerceIn(0f, .1f)); last = now; if (!live) return
         invalidate()
         if (quick()) Choreographer.getInstance().postFrameCallback(this)
-        else if (slow()) Choreographer.getInstance().postFrameCallbackDelayed(this, 26)
+        else if (slow()) Choreographer.getInstance().postFrameCallbackDelayed(this, if (mood.lite) 60 else 26)
         else if (settling()) Choreographer.getInstance().postFrameCallback(this)
         else { running = false; main.removeCallbacks(alarm); main.postDelayed(alarm, (max(0f, next - t) * 1000).toLong()) }
     }
@@ -271,6 +276,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         val e = shape; e.set(open, gx, gy, look.far + 30 * jolt - 14 * droop - 8 * (1 - min(1f, lid)) - 15 * knit + hop, look.fat / 100f, roll, wideNow * (1 - .55f * jolt), puff - .05f * jolt, over)
         val k = size / EyeShape.WIDE
         c.translate(w / 2f, h / 2f); c.scale(k, k); c.translate(-EyeShape.X0 - EyeShape.WIDE / 2, -EyeShape.Y0 - EyeShape.TALL / 2)
+        if (edge) { c.drawPath(e.eye, rim); c.drawPath(e.line, rim); c.drawPath(e.lash, rim); c.save(); c.rotate(-9 * knit, 60f, -90f); c.drawPath(e.brow, rim); c.restore() }
         val lit = pop(t - glow); if (lit > 0) white.setShadowLayer(26 * lit, 0f, 0f, Color.WHITE)
         // 在下东西时眼白淡下去，像水一样从下往上涨满
         val p = mood.prog
