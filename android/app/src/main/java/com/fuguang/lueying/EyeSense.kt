@@ -116,8 +116,7 @@ internal object EyeSense {
     private val light = object : SensorEventListener {
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         override fun onSensorChanged(e: SensorEvent) {
-            val v = (50 + 25 * log10(max(1f, e.values[0]) / 300)).coerceIn(0f, 100f); val to = if (mood.lux < 0) v else mood.lux + (v - mood.lux) * .4f
-            if (mood.lux < 0 || abs(to - mood.lux) > 1.5f) { mood.lux = to; eye()?.stir() }
+            val v = (50 + 25 * log10(max(1f, e.values[0]) / 300)).coerceIn(0f, 100f); if (mood.lux < 0 || abs(v - mood.lux) > 3) { mood.lux = v; eye()?.stir() }
         }
     }
 

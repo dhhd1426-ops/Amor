@@ -60,10 +60,13 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     /** 双击、长按出来的是什么；过节会换。 */
     var charm = HEART
 
-    /** 描一圈细黑边，白底上也看得见。 */
-    var edge = false
-        set(v) { if (field != v) { field = v; invalidate() } }
-    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; alpha = 120; style = Paint.Style.STROKE; strokeWidth = 11f; strokeJoin = Paint.Join.ROUND }
+    /** 底下是浅色页面（状态栏的字也变黑了）：睫毛、眼线、眉毛换成黑的，眼白照旧。趁眨眼闭上的那一下换。 */
+    var dark = false
+        set(v) { if (field == v) return; field = v; if (live && visibility == VISIBLE) { if (blinks.none { t - it < .1f }) blink(); kick() } else ink(v) }
+    private var inked = false
+    private fun ink(v: Boolean) { inked = v; line.color = if (v) Color.BLACK else Color.WHITE; invalidate() }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
     private val shape = EyeShape()
     private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val black = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
@@ -93,7 +96,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
     init { gx = EyeShape.rest(.6f + .5f * .8f); tx = gx; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
     /** 露面，从平时的样子开始。 */
-    fun wake() { if (live) return; live = true; kind = if (look.slit) SLIT else ROUND; wideNow = look.wide.toFloat(); wideWas = wideNow; rainAt = t; kick() }
+    fun wake() { if (live) return; live = true; if (inked != dark) ink(dark); kind = if (look.slit) SLIT else ROUND; wideNow = look.wide.toFloat(); wideWas = wideNow; rainAt = t; kick() }
     /** 藏起来：一帧都不画，也不定时。 */
     fun rest() {
         live = false; running = false; Choreographer.getInstance().removeFrameCallback(this); main.removeCallbacks(alarm); main.removeCallbacks(hold); main.removeCallbacks(calm)
@@ -221,7 +224,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         repeat(n) { vx += ((tx - gx) * w * w - 2 * z * w * vx) * d; vy += ((ty - gy) * w * w - 2 * z * w * vy) * d; gx += vx * d; gy += vy * d }
         if (love && t > loveEnd && !down) { love = false; turn(if (look.slit) SLIT else ROUND) }
         if (t > next && !love) { blink(if (r() < .2f) 2 else 1); idle?.invoke() }
-        while (swaps.isNotEmpty() && t >= swaps[0]) { swaps.removeAt(0); if (then >= 0) { kind = then; then = -1 } }
+        while (swaps.isNotEmpty() && t >= swaps[0]) { swaps.removeAt(0); if (inked != dark) ink(dark); if (then >= 0) { kind = then; then = -1 } }
         if (peek > 0 && t >= peek) { peek = -9f; show(HEART) }
         droop = near(droop, .46f * tired(), 5f); jolt = pop(t - shock)
         // 瞳孔：暗处、充着电、在说话、副歌放大，亮处、大太阳收成线
@@ -276,8 +279,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         val e = shape; e.set(open, gx, gy, look.far + 30 * jolt - 14 * droop - 8 * (1 - min(1f, lid)) - 15 * knit + hop, look.fat / 100f, roll, wideNow * (1 - .55f * jolt), puff - .05f * jolt, over)
         val k = size / EyeShape.WIDE
         c.translate(w / 2f, h / 2f); c.scale(k, k); c.translate(-EyeShape.X0 - EyeShape.WIDE / 2, -EyeShape.Y0 - EyeShape.TALL / 2)
-        if (edge) { c.drawPath(e.eye, rim); c.drawPath(e.line, rim); c.drawPath(e.lash, rim); c.save(); c.rotate(-9 * knit, 60f, -90f); c.drawPath(e.brow, rim); c.restore() }
-        val lit = pop(t - glow); if (lit > 0) white.setShadowLayer(26 * lit, 0f, 0f, Color.WHITE)
+        val lit = pop(t - glow); if (lit > 0) { white.setShadowLayer(26 * lit, 0f, 0f, Color.WHITE); line.setShadowLayer(26 * lit, 0f, 0f, line.color) }
         // 在下东西时眼白淡下去，像水一样从下往上涨满
         val p = mood.prog
         if (p > 0 && p < 100) {
@@ -288,11 +290,11 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         } else c.drawPath(e.eye, white)
         c.drawPath(e.iris, black)
         if (kind == SLIT) c.drawPath(e.slit, white)
-        c.drawPath(e.gap, black); c.drawPath(e.line, white); c.drawPath(e.lash, white)
-        c.save(); c.rotate(-9 * knit, 60f, -90f); c.drawPath(e.brow, white); c.restore()
-        if (lit > 0) white.clearShadowLayer()
+        c.drawPath(e.gap, black); c.drawPath(e.line, line); c.drawPath(e.lash, line)
+        c.save(); c.rotate(-9 * knit, 60f, -90f); c.drawPath(e.brow, line); c.restore()
+        if (lit > 0) { white.clearShadowLayer(); line.clearShadowLayer() }
         if (mood.sky == "rain") tear(c)
-        for (f in snow) c.drawCircle(f.x, f.y, f.r, white)
+        for (f in snow) c.drawCircle(f.x, f.y, f.r, line)
         if (e.iris.isEmpty) return
         if (kind == ROUND && e.hr > 0) c.drawCircle(e.hx, e.hy, e.hr, white)
         if (kind >= HEART) {
@@ -307,7 +309,7 @@ internal class EyeView(ctx: Context) : View(ctx), Choreographer.FrameCallback {
         val p = (t - rainAt) % 2.8f; val f = max(0f, p - 1.1f); val y = 54 + 4 * min(1f, p / 1.1f) + 150 * f * f; val x = -186f
         val r = 9 * ease(min(1f, p / 1.1f)) * (if (f > .75f) max(0f, 1 - (f - .75f) * 5) else 1f); val l = 1.9f + min(1.2f, f * 2.2f); if (r < .4f) return
         wet.rewind(); wet.moveTo(x, y - r * l); wet.cubicTo(x + r * .35f, y - r * .9f, x + r, y - r * .35f, x + r, y); wet.arcTo(x - r, y - r, x + r, y + r, 0f, 180f, false)
-        wet.cubicTo(x - r, y - r * .35f, x - r * .35f, y - r * .9f, x, y - r * l); wet.close(); c.drawPath(wet, white)
+        wet.cubicTo(x - r, y - r * .35f, x - r * .35f, y - r * .9f, x, y - r * l); wet.close(); c.drawPath(wet, line)
     }
 
     /** 设置里点一个玩法，当场演一遍。 */

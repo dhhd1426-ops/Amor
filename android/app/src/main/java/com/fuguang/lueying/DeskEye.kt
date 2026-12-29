@@ -70,7 +70,7 @@ import kotlin.math.roundToInt
  *
  * - 一个不接触摸的悬浮窗，在状态栏、通知栏的下面一层，下拉照常。形状在 EyeShape，动作在 EyeView。
  * - 悬浮窗收不到别的应用上的手指（系统抹成 0），所以靠授权进程里单跑的 DuoShell eye：它盯着最前面是谁，在桌面时才打开触摸屏旁听；[follow] 开着时别的应用里也听，下拉、锁屏、键盘出来就关。
- *   别的应用在前面时浓度压在 0.8，不然底下右上角的按钮点不动；眼睛加一圈细黑边，白底上也看得见。
+ *   别的应用在前面时浓度压在 0.8，不然底下右上角的按钮点不动；页面是浅色的（状态栏的字变黑了）就把线条换成黑的。
  *   这边只拿位置来转眼珠，不记、不存、不往外传，诊断里也不写。
  * - 没授权或断着时，开着 Amor 无障碍就靠它认桌面，只眨眼、不跟手指。
  * - 十七个玩法：眼睛怎么动在 EyeView，从哪儿知道事情在 EyeSense，认人在 EyeEar，散成沙在 EyeSand。
@@ -104,6 +104,8 @@ internal object DeskEye {
     /** 别的应用里也跟着手指转。 */
     private var follow = true
     private var typing = false
+    /** 前面那个应用的页面是浅色的。 */
+    private var pale = false
     /** 正开着设置：在 Amor 里也露出来，好看着调。 */
     private var tuning = false
 
@@ -201,7 +203,7 @@ internal object DeskEye {
 
     private fun build(): EyeView? {
         view?.let { return it }
-        val v = EyeView(app); v.look = look; v.mood = EyeSense.mood; v.idle = { EyeSense.idle() }; v.edge = !desk
+        val v = EyeView(app); v.look = look; v.mood = EyeSense.mood; v.idle = { EyeSense.idle() }; v.dark = pale && !desk
         if (Build.VERSION.SDK_INT >= 30) v.setOnApplyWindowInsetsListener { _, i -> val k = i.isVisible(android.view.WindowInsets.Type.ime()); if (k != typing) { typing = k; tell(if (k) 'k' else 'K'); if (k) v.lift() }; i }
         v.visibility = View.GONE
         @SuppressLint("InlinedApi")
@@ -224,7 +226,7 @@ internal object DeskEye {
         val want = on && DeskPet.canDraw(app) && screenOn && (tuning || home || !only) && !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         if (want == shown) { if (shown && was != desk) shift(); return }
         val v = (if (want) build() else view) ?: return
-        shown = want; v.animate().cancel(); val busy = sand != null; blow(); v.edge = !desk
+        shown = want; v.animate().cancel(); val busy = sand != null; blow(); v.dark = pale && !desk
         if (want) {
             place()
             if (scattered && !busy && plays("沙化")) { v.visibility = View.INVISIBLE; v.alpha = 1f; v.wake(); EyeSense.on(app, desk); if (!drift(v, true)) v.visibility = View.VISIBLE }
@@ -246,7 +248,7 @@ internal object DeskEye {
         val v = view ?: return; val now = android.os.SystemClock.uptimeMillis()
         place(); EyeSense.move(desk)
         if (!desk && sand == null && plays("沙化") && now - blewAt > 20_000 && drift(v, false)) blewAt = now
-        v.edge = !desk
+        if (desk) v.dark = false
     }
 
     private var soft = false; private var scattered = false; private var sand: EyeSand? = null
@@ -261,7 +263,10 @@ internal object DeskEye {
             if (sand === me) { if (back && shown) { v.visibility = View.VISIBLE; v.blink(); main.postDelayed({ if (sand === me) blow() }, 40) } else { blow(); if (!back && shown && !drift(v, true)) v.visibility = View.VISIBLE } }
         } }.getOrElse { return false }
         val ok = runCatching { wm!!.addView(me, q) }; if (ok.isFailure) { log("沙子的窗加不上：" + ok.exceptionOrNull()?.message.orEmpty()); return false }
-        sand = me; return true
+        sand = me
+        // 有的页面（系统设置、银行）不许别人浮在上面，窗被藏着就一直画不出下一帧，到点自己收
+        main.postDelayed({ if (sand === me) { blow(); if (!shown) { v.rest(); v.visibility = View.GONE } } }, 1900)
+        return true
     }
 
     private fun stop() {
@@ -324,6 +329,7 @@ internal object DeskEye {
             "n" -> if (plays("消息") && !(people.isNotBlank() && EyeEar.can(app))) news(false)
             "d", "m" -> { val x = p.getOrNull(1)?.toIntOrNull() ?: return; val y = p.getOrNull(2)?.toIntOrNull() ?: return; felt = true; if (shown) finger(p[0] == "d", x / 10000f, y / 10000f) }
             "u" -> up()
+            "c" -> { pale = p.getOrNull(1) == "1"; view?.dark = pale && !desk }
             else -> log(l.take(160))
         }
     }

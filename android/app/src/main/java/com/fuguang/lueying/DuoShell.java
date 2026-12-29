@@ -474,11 +474,11 @@ public final class DuoShell {
     private static int said = -1;
 
     /**
-     * 是不是刚来的一条通知：「[uid,pid,包名,id,tag,用户,Notification(… flags=…),0]」，末尾 0 是新来的，1 是改旧的。
+     * 是不是刚来的一条通知：「[uid,pid,包名,id,tag,用户,Notification(… flags=…),0,1]」，括号后面那个 0 是新来的，1 是改旧的（老系统没有最后一项）。
      * 常驻的、一组里当头的、桌面和系统自己的都不算。只回「来了」，包名、内容都不往外说。
      */
     private static boolean fresh(String l, String home) {
-        if (!l.matches("^\\[?\\d+,\\d+,.*,0\\]?$")) {
+        if (!l.matches("^\\[?\\d+,\\d+,.*\\),0(,\\d+)?\\]?$")) {
             return false;
         }
         String who = l.split(",", 4)[2];
@@ -505,8 +505,54 @@ public final class DuoShell {
         int now = home ? 1 : cover ? 2 : 0;
         if (said != now) {
             said = now;
+            tint = -1;
             say("h " + said);
             ring(bell);
+        }
+        if (now == 0) {
+            look(600);
+        }
+    }
+
+    private static final java.util.concurrent.ScheduledExecutorService eyes = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "tint");
+        t.setDaemon(true);
+        return t;
+    });
+    private static java.util.concurrent.ScheduledFuture<?> next;
+    private static long looked;
+    private static int tint = -1;
+
+    /** 前面那个应用把状态栏的字弄成黑的没有：黑的就是浅色页面。换应用、手指抬起后各看一次，后一种五秒里最多一次。 */
+    private static synchronized void look(long wait) {
+        if (next != null && !next.isDone()) {
+            if (wait > 600) {
+                return;
+            }
+            next.cancel(false);
+        }
+        next = eyes.schedule(() -> {
+            if (said != 0 || !awake) {
+                return;
+            }
+            looked = android.os.SystemClock.uptimeMillis();
+            try {
+                String s = tell("dumpsys window displays | grep -m 1 mLastAppearance=");
+                int now = s.contains("LIGHT_STATUS_BARS") ? 1 : 0;
+                if (now != tint) {
+                    tint = now;
+                    say("c " + now);
+                }
+            } catch (Exception ignored) {
+                // 下次再看
+            }
+        }, wait, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** 手指抬起来了，页面可能换了。 */
+    private static void settle() {
+        if (said == 0 && android.os.SystemClock.uptimeMillis() - looked > 5000) {
+            look(900);
         }
     }
 
@@ -638,6 +684,7 @@ public final class DuoShell {
                 if (k < 0) {
                     if (!fresh) {
                         say("u");
+                        settle();
                     }
                     now = -1;
                     return;
