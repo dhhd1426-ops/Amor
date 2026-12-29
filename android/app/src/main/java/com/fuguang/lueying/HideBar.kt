@@ -2,6 +2,11 @@ package com.fuguang.lueying
 
 import android.Manifest
 import android.app.Activity
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -26,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,7 +47,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +83,7 @@ internal object HideBar {
 
     private lateinit var app: Context
     private const val HIDE = "cmd statusbar send-disable-flag system-icons clock notification-icons"
+    private const val BARLOG = "/data/local/tmp/amor-bar.log"
     private const val SHOW = "cmd statusbar send-disable-flag none"
     // 时间、系统图标、通知图标三位（StatusBarManager 的 DISABLE_CLOCK、DISABLE_SYSTEM_INFO、DISABLE_NOTIFICATION_ICONS）
     private const val BITS = 0x920000L
@@ -98,14 +107,33 @@ internal object HideBar {
     }
 
     /** 打开 Amor、开机时：该藏没藏、该还没还的补上。 */
-    fun sync(ctx: Context) { if (!here) return; init(ctx); if (due()) thread(name = "bar-sync") { run() } }
+    fun sync(ctx: Context) { if (!here) return; init(ctx); BarJob.plan(app, on); thread(name = "bar-sync") { mend() } }
 
-    fun set(v: Boolean) { on = v; note = ""; Duo.put("bar-off", if (v) "" else "1"); thread(name = "bar-set") { run() } }
+    private var mendAt = 0L
+    /** 该补的补上；以为藏着的也去核一遍：系统那边的标记可能被清掉，常驻进程可能被杀。会卡住，在后台线程里调。 */
+    fun mend() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (on && !due() && granted && (mendAt == 0L || now - mendAt > 300_000)) {
+            runCatching { DuoGate.start(); DuoGate.await(DuoGate.patience) }
+            if (DuoGate.ready) runCatching {
+                mendAt = now
+                val s = DuoSh.shell("echo pid=$(pidof amor_bar); dumpsys statusbar | grep mDisabled1")
+                val bits = Regex("mDisabled1=0x([0-9a-fA-F]+)").find(s)?.groupValues?.get(1)?.toLongOrNull(16)
+                if (s.contains("pid=") && !Regex("pid=\\d").containsMatchIn(s)) { log("常驻进程没了，重新拉"); Duo.put("bar-lock", "") }
+                if (bits != null && bits and BITS != BITS) { log("系统把标记清了，重新藏"); wide = false; Duo.put("bar-boot", "") }
+            }
+        }
+        run()
+    }
+
+    fun set(v: Boolean) { on = v; note = ""; Duo.put("bar-off", if (v) "" else "1"); BarJob.plan(app, v); thread(name = "bar-set") { run() } }
 
     private fun boot() = runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT).toString() }.getOrDefault("")
 
     /** 锁屏那个开关这次开机发过了没有。旧版升上来的只发过第一条，也要补。 */
-    private fun due() = on != wide || on && Duo.get("bar-lock") != boot()
+    private fun due() = on != wide || on && Duo.get("bar-lock") != boot() + LOCK
+    // 常驻进程的活变了就加一，升级后换掉还在跑的旧的
+    private const val LOCK = "#2"
 
     /** 把系统那边改成和开关一样。会卡住，在后台线程里调。 */
     @Synchronized fun run() {
@@ -120,13 +148,15 @@ internal object HideBar {
         busy = true
         try {
             DuoSh.ensure(app)
+            // 关的时候先停常驻的，不然它正好在重藏，会把刚还原的又藏回去
+            if (!want) lock(false)
             val said = DuoSh.shell(if (want) HIDE else SHOW)
             // 命令成了不会说话，回头读一遍系统记着的
             val got = Regex("mDisabled1=0x([0-9a-fA-F]+)").find(DuoSh.shell("dumpsys statusbar | grep mDisabled1"))?.groupValues?.get(1)?.toLongOrNull(16)
             log("${if (want) "藏" else "还原"}：${said.ifEmpty { "没报错" }}，系统记着 ${got?.let { "0x%x".format(it) } ?: "没读到"}")
             val ok = if (got != null) (got and BITS == BITS) == want else said.isEmpty()
             if (!ok) throw java.io.IOException("系统没收这条命令" + said.lines().first().take(80).let { if (it.isEmpty()) "" else "：$it" })
-            lock(want)
+            if (want) lock(true)
             extra(want)
             wide = want; note = ""
             Duo.put("bar-boot", if (want) boot() else "")
@@ -143,9 +173,42 @@ internal object HideBar {
      * 安卓原版的锁屏还认第二个开关，一起发；澎湃认不认要看真机。成不成都只记一次，不反复试。
      */
     private fun lock(want: Boolean) {
-        val said = DuoSh.shell("pkill -f '^amor_bar'; " + if (want) "trap '' HUP; CLASSPATH='${app.applicationInfo.sourceDir}' nohup setsid app_process /system/bin --nice-name=amor_bar ${DuoShell::class.java.name} bar </dev/null >/data/local/tmp/amor-bar.log 2>&1 & sleep 2; head -c 300 /data/local/tmp/amor-bar.log; dumpsys statusbar | grep mDisabled2" else "echo ok")
+        val said = DuoSh.shell("pkill -f '^amor_bar'; " + if (want) "trap '' HUP; CLASSPATH='${app.applicationInfo.sourceDir}' nohup setsid app_process /system/bin --nice-name=amor_bar ${DuoShell::class.java.name} bar </dev/null >$BARLOG 2>&1 & sleep 2; head -c 300 $BARLOG; dumpsys statusbar | grep mDisabled2" else "echo ok")
         log("锁屏开关${if (want) "开" else "关"}：${said.replace('\n', ' ').take(200)}")
-        Duo.put("bar-lock", if (want) boot() else "")
+        Duo.put("bar-lock", if (want) boot() + LOCK else "")
+    }
+
+    /** 常驻进程这阵子做了什么，给诊断用。会卡一下，在后台线程里调。 */
+    fun tail(): String = if (!wide || !DuoGate.ready) "" else runCatching { DuoSh.shell("tail -n 14 $BARLOG", 3) }.getOrDefault("")
+
+    // ---- 收起控制中心后又冒出来的 ----
+
+    private val ICON = Regex("battery|wifi|mobile|signal|clock|network_speed", RegexOption.IGNORE_CASE)
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var tries = 0
+    private val check = Runnable { PhoneA11y.live?.let { s -> s.beside { left(s) } } }
+
+    /** 系统界面有动静：等它停下 0.8 秒再看一眼。常驻进程先藏，这里只补它没藏住的。 */
+    fun stir() { if (here && wide) { main.removeCallbacks(check); main.postDelayed(check, 800) } }
+
+    private fun left(s: PhoneA11y) {
+        if (!wide || s.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != false) return
+        val h = s.resources.getIdentifier("status_bar_height", "dimen", "android").let { if (it > 0) s.resources.getDimensionPixelSize(it) else return }
+        val box = android.graphics.Rect(); val seen = LinkedHashSet<String>()
+        for (w in runCatching { s.windows }.getOrDefault(emptyList())) {
+            val r = w.root ?: continue
+            if (r.packageName != "com.android.systemui") continue
+            w.getBoundsInScreen(box)
+            // 通知栏或控制中心还拉开着
+            if (box.height() > s.resources.displayMetrics.heightPixels / 2) { tries = 0; return }
+            if (box.top > 0 || box.height() > h * 2) continue
+            val all = ArrayList<AccessibilityNodeInfo>(); walk(r, all)
+            for (n in all) { val id = n.viewIdResourceName?.substringAfter('/') ?: continue; n.getBoundsInScreen(box); if (n.childCount == 0 && n.isVisibleToUser && !box.isEmpty && ICON.containsMatchIn(id)) seen += id }
+        }
+        // 每收起一次最多补两回：有的系统藏了也报看得见，不能没完没了
+        if (seen.isEmpty() || tries >= 2 || !DuoGate.ready) return
+        tries++; log("又冒出来：${seen.joinToString("、").take(120)}，再藏一遍")
+        thread(name = "bar-again") { runCatching { DuoSh.open("localabstract:amor_bar").close() }.onFailure { log("没敲开常驻进程：" + DuoHost.raw(it)) }; main.postDelayed(check, 1200) }
     }
 
     private var sawAt = 0L
@@ -163,6 +226,8 @@ internal object HideBar {
         }
         if (seen.isEmpty()) return
         sawAt = now; log("锁屏顶上还有：" + seen.joinToString("、").take(300))
+        // 前两招没藏住锁屏：第三招自己加上，不用人点
+        if (!hasMore && seen.any { ICON.containsMatchIn(it) }) more()
     }
 
     /** DuoHost 配对成了：马上发命令。返回给通知上写的那句。 */
@@ -326,6 +391,7 @@ private fun HideBarSheet(diag: Boolean) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) go() else HideBar.note = "要允许通知，配对码在通知里填" }
     // 开着这层时授权成了：看一眼结果就收
     val was = remember { HideBar.wide }
+    val more by produceState("", HideBar.wide) { if (diag) value = withContext(Dispatchers.IO) { HideBar.tail() } }
     LaunchedEffect(HideBar.wide) { if (HideBar.wide && !was && !diag) { delay(900); AppSheet.close() } }
     var again by remember { mutableStateOf(false) }
     val eyes = remember(Keep.ver) { PhoneA11y.live != null }
@@ -367,6 +433,29 @@ private fun HideBarSheet(diag: Boolean) {
                 Txt(low, Page.muted, 14.5.sp, Modifier.align(Alignment.Center))
             }
         }
-        if (diag) { Spacer(Modifier.height(18.dp)); DiagBox(HideBar.diag()) }
+        if (diag) { Spacer(Modifier.height(18.dp)); DiagBox(HideBar.diag() + if (more.isEmpty()) "" else "\n常驻进程：\n$more") }
+    }
+}
+
+/**
+ * 重启后靠它补：要连着 Wi-Fi 才开得起无线调试，开机那一下往往还没连上，进程又可能不在。
+ * 每小时在连着 Wi-Fi 时看一眼，好着就只花一条命令。重启后系统会接着排。
+ */
+class BarJob : JobService() {
+    override fun onStartJob(p: JobParameters): Boolean {
+        HideBar.init(this)
+        thread(name = "bar-job") { runCatching { HideBar.mend() }; jobFinished(p, false) }
+        return true
+    }
+    override fun onStopJob(p: JobParameters) = false
+
+    companion object {
+        private const val ID = 7317
+        fun plan(ctx: Context, on: Boolean) = runCatching {
+            val js = ctx.getSystemService(JobScheduler::class.java)
+            if (!on) js.cancel(ID)
+            else if (js.getPendingJob(ID) == null) js.schedule(JobInfo.Builder(ID, ComponentName(ctx, BarJob::class.java)).setPeriodic(3600_000L).setPersisted(true)
+                .setRequiredNetwork(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()).build())
+        }
     }
 }

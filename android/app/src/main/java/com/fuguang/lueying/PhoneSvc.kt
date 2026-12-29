@@ -45,6 +45,7 @@ class PhoneA11y : AccessibilityService() {
         Phone.init(this)
         live = this
         Phone.note("无障碍服务连上了")
+        HideBar.sync(this)   // 开机后系统会先拉起无障碍，趁这时等 Wi-Fi 补发
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
             else registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
@@ -56,12 +57,15 @@ class PhoneA11y : AccessibilityService() {
         if (e != null && e.packageName == "com.android.settings") Adb.inSettings = System.currentTimeMillis()
         if (e?.packageName == "com.android.settings") set = true
         if (HideBar.asking || Adb.asking || HideBar.wide && e?.packageName == "com.android.systemui") aside()
+        if (HideBar.wide && e?.packageName == "com.android.systemui") HideBar.stir()
     }
 
     private val side = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "a11y-look").apply { isDaemon = true } }
     private val busy = java.util.concurrent.atomic.AtomicBoolean()
     @Volatile private var more = false
     @Volatile private var set = false
+    /** 要看别的窗口的活，都排到这条线程上。 */
+    fun beside(go: () -> Unit) { runCatching { side.execute { runCatching(go) } } }
     /**
      * 看别的窗口要问那个应用，它停着不动时每个窗口最多等 5 秒，所以不在界面线程上看（小窗里没响应那次查出来的）。
      * 正看着又来了新的就记一笔，看完再看一遍，不排长队。

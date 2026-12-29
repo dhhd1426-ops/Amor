@@ -83,5 +83,10 @@ W = int(re.search(r"(\d+)x\d+", sh("wm size"))[1]); D = int(re.findall(r"\d+", s
 sh(f"input tap {W // 2} {int((24 + 6 + 24) * D)}"); time.sleep(1.5); pic("b3-pad")
 sh("settings put global adb_wifi_enabled 1"); time.sleep(5); pic("b4-wait"); result("二")
 sh("input keyevent 3"); time.sleep(3); pic("b5-home")
+# 图标没冒出来时，无障碍那边不该误报；停掉再放出图标，它该看得见
+for _ in range(2): sh("cmd statusbar expand-notifications"); time.sleep(3); sh("cmd statusbar collapse"); time.sleep(4)
+say("收起后的记录", re.findall(r"又冒出来[^&]*", prefs()), "\n" + sh("cat /data/local/tmp/amor-bar.log")[-700:], flags())
+sh("cmd statusbar send-disable-flag none; cmd statusbar expand-notifications"); time.sleep(3); sh("cmd statusbar collapse"); time.sleep(6)
+say("放出图标后", re.findall(r"又冒出来[^&]*", prefs()), flags()); pic("b5-shown")
 sh("input keyevent 223"); time.sleep(3); sh("input keyevent 224"); time.sleep(4); pic("b6-lock"); say("锁屏后", flags()); sh("wm dismiss-keyguard"); time.sleep(2)
 sh(f"am start -n {P}/.MainActivity"); time.sleep(5); pic("b7-again"); say("锁屏记录", re.findall(r"锁屏.*", prefs())[-3:])
