@@ -4,7 +4,7 @@ name: Duo probe
 on:
   push:
     branches: [claude/project-thread-rh0u9s, claude/project-thread-v83fhz]
-    paths: ["android/duo-probe/**", "android/app/src/main/java/com/fuguang/lueying/Duo*.kt", ".github/workflows/duo-probe.yml"]
+    paths: ["android/duo-probe/**", "android/duo-server/**", "android/app/src/main/java/com/fuguang/lueying/Duo*.kt", ".github/workflows/duo-probe.yml"]
 
 permissions:
   contents: read
@@ -84,9 +84,9 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -vsync-rate 120
           disable-animations: false
-          script: timeout 1500 python3 /tmp/duo-probe/desk.py /tmp/apk/a.apk
+          script: timeout 2100 python3 /tmp/duo-probe/desk.py /tmp/apk/a.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

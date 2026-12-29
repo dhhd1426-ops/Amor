@@ -18,7 +18,7 @@ internal object DuoPower {
     private var last = 0L
 
     fun level(ctx: Context) = ctx.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-    fun reset() { no = false; last = 0; way = "" }
+    fun reset() { no = false; last = 0; way = ""; synchronized(eaten) { eaten.clear(); was = null } }
 
     private class Port(val id: String, val source: Boolean, val can: Boolean)
 
@@ -60,6 +60,20 @@ internal object DuoPower {
     @Volatile private var from: Pair<Long, Int>? = null
     /** 从这会儿起算每小时掉多少。 */
     fun mark(ctx: Context) { from = System.currentTimeMillis() to level(ctx) }
+
+    // 对面看着的时候，空屏在和不在各用了多少：小时数、掉的百分点（按电量计的毫安时算，比整数百分比细）
+    private val eaten = LinkedHashMap<String, FloatArray>()
+    private var was: Triple<String, Long, Int>? = null
+    /** 主机每十秒来一次。[kind] 是 null、或者正在充电，就不算。 */
+    fun taste(ctx: Context, kind: String?) = synchronized(eaten) {
+        val b = ctx.getSystemService(BatteryManager::class.java); val c = b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER); val now = android.os.SystemClock.elapsedRealtime()
+        val old = was; was = if (kind == null || b.isCharging || c <= 0) null else Triple(kind, now, c)
+        if (old == null || was == null || old.first != kind) return@synchronized
+        val e = eaten.getOrPut(old.first) { FloatArray(2) }
+        e[0] += (now - old.second) / 3600_000f; e[1] += (old.third - c) * level(ctx) / c.toFloat()
+    }
+    /** 不到十分钟的不准，不报。 */
+    fun split(): String = synchronized(eaten) { eaten.filter { it.value[0] > .16f }.map { (k, v) -> "$k 每小时掉 ${"%.1f".format(v[1] / v[0])}%（量了 ${(v[0] * 60).toInt()} 分钟）" }.joinToString("，") }
 
     fun line(ctx: Context): String {
         val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))!!

@@ -11,21 +11,30 @@ index a7b741f..7bb424e 100644
  
  }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
-index 777873b..2ab6d34 100644
+index 777873b..0551780 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java
-@@ -30,6 +30,7 @@ public final class ControlMessage {
+@@ -30,6 +30,8 @@ public final class ControlMessage {
      public static final int TYPE_CAMERA_ZOOM_OUT = 20;
      public static final int TYPE_RESIZE_DISPLAY = 21;
      public static final int TYPE_SCAN_FILE = 22;
 +    public static final int TYPE_SET_VIDEO_BIT_RATE = 120; // Amor: followed by one byte, in Mbps
++    public static final int TYPE_SET_BEAT = 121; // Amor: followed by one byte, see Beat
  
      public static final long SEQUENCE_INVALID = 0;
  
-@@ -74,6 +75,14 @@ public final class ControlMessage {
+@@ -74,6 +76,22 @@ public final class ControlMessage {
          return msg;
      }
  
++    // Amor
++    public static ControlMessage createSetBeat(int level) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_SET_BEAT;
++        msg.id = level;
++        return msg;
++    }
++
 +    // Amor
 +    public static ControlMessage createSetVideoBitRate(int mbps) {
 +        ControlMessage msg = new ControlMessage();
@@ -38,23 +47,41 @@ index 777873b..2ab6d34 100644
          ControlMessage msg = new ControlMessage();
          msg.type = TYPE_INJECT_TEXT;
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
-index b2591d6..cbc6d89 100644
+index b2591d6..7478947 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
-@@ -64,6 +64,8 @@ public class ControlMessageReader {
+@@ -64,6 +64,10 @@ public class ControlMessageReader {
                  return parseResizeDisplay();
              case ControlMessage.TYPE_SCAN_FILE:
                  return parseScanFile();
 +            case ControlMessage.TYPE_SET_VIDEO_BIT_RATE:
 +                return ControlMessage.createSetVideoBitRate(dis.readUnsignedByte());
++            case ControlMessage.TYPE_SET_BEAT:
++                return ControlMessage.createSetBeat(dis.readUnsignedByte());
              default:
                  throw new ControlProtocolException("Unknown event type: " + type);
          }
 diff --git a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-index 55d6e11..8c107fe 100644
+index 55d6e11..f2bff98 100644
 --- a/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
 +++ b/server/src/main/java/com/genymobile/scrcpy/control/Controller.java
-@@ -337,6 +337,11 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+@@ -18,6 +18,7 @@ import com.genymobile.scrcpy.video.NewDisplayCapture;
+ import com.genymobile.scrcpy.video.SurfaceCapture;
+ import com.genymobile.scrcpy.video.VideoSource;
+ import com.genymobile.scrcpy.video.VirtualDisplayListener;
++import com.genymobile.scrcpy.wrappers.Beat;
+ import com.genymobile.scrcpy.wrappers.ClipboardManager;
+ import com.genymobile.scrcpy.wrappers.InputManager;
+ import com.genymobile.scrcpy.wrappers.ServiceManager;
+@@ -297,6 +298,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
+ 
+     @Override
+     public void stop() {
++        Beat.set(0); // Amor
+         if (keepActiveThread != null) {
+             keepActiveThread.interrupt();
+         }
+@@ -337,6 +339,15 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener {
              case ControlMessage.TYPE_RESET_VIDEO:
                  resetVideo();
                  return true;
@@ -62,6 +89,10 @@ index 55d6e11..8c107fe 100644
 +                if (surfaceCapture != null) {
 +                    surfaceCapture.getCaptureControl().setBitRate(msg.getId() * 1000000);
 +                }
++                return true;
++            case ControlMessage.TYPE_SET_BEAT:
++                int level = msg.getId();
++                new Thread(() -> Beat.set(level), "beat").start(); // must not delay the touches
 +                return true;
              default:
                  // fall through
@@ -209,3 +240,19 @@ index 12255fb..d15a10b 100644
  
                  Surface surface = null;
                  boolean mediaCodecStarted = false;
+diff --git a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayControl.java b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayControl.java
+index 88ca3d3..0c6b860 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayControl.java
++++ b/server/src/main/java/com/genymobile/scrcpy/wrappers/DisplayControl.java
+@@ -46,6 +46,11 @@ public final class DisplayControl {
+         // only static methods
+     }
+ 
++    // Amor
++    static Class<?> type() {
++        return CLASS;
++    }
++
+     private static Method getGetPhysicalDisplayTokenMethod() throws NoSuchMethodException {
+         if (getPhysicalDisplayTokenMethod == null) {
+             getPhysicalDisplayTokenMethod = CLASS.getMethod("getPhysicalDisplayToken", long.class);
