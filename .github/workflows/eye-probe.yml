@@ -49,6 +49,12 @@ jobs:
           # 只在这里改：探测用的包当自己是小米
           F=app/src/main/java/com/fuguang/lueying/HideBar.kt
           sed -i 's/val here: Boolean = .*/val here: Boolean = true/' $F; grep -c 'Boolean = true' $F
+          # 和：发一条广播就在桌面上演一个玩法
+          python3 - <<'P'
+          f='app/src/main/java/com/fuguang/lueying/DeskEye.kt';s=open(f).read();a='        HideBar.init(app); Duo.init(app)\n';assert s.count(a)==1
+          s=s.replace(a,a+'        app.registerReceiver(object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { val n = i.getStringExtra("n").orEmpty(); if (n == "sheet") open() else view?.demo(n) } }, IntentFilter("eye.demo"), Context.RECEIVER_EXPORTED)\n')
+          open(f,'w').write(s)
+          P
           # 拉模型偶尔 503，隔一会儿再来一次
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain -q > /dev/null 2>&1 || sleep 60
           ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain 2>&1 | tee build.log || { { grep -E "^e: " build.log | head -8; grep -A 12 "What went wrong" build.log | head -2; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
@@ -70,7 +76,7 @@ jobs:
           name: probe-apk
           path: /tmp/apk
       - run: |
-          cp android/eye-probe/*.py /tmp/; pip install -q pillow
+          cp android/eye-probe/*.py /tmp/; pip install -q pillow; which ffmpeg || sudo apt-get install -y -q ffmpeg
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -81,4 +87,4 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: timeout 900 python3 /tmp/probe.py /tmp/apk/a.apk
+          script: timeout 1300 python3 /tmp/probe.py /tmp/apk/a.apk

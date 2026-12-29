@@ -128,8 +128,8 @@ public final class DuoShell {
      * 读 input_focus 的 logcat。它不会跟着我们退（我们被杀、口子断了它都还在，越攒越多），
      * 所以旁边留一个 cat 守着我们递过去的管道：我们一没，管道就断，它把 logcat 带走。
      */
-    private static Process focusLog() throws IOException {
-        return new ProcessBuilder("sh", "-c", "exec 3<&0; (cat <&3; kill $$) >/dev/null 2>&1 & exec logcat -b events -v raw -T 1 -s input_focus 3<&-").redirectErrorStream(true).start();
+    private static Process focusLog(String tags) throws IOException {
+        return new ProcessBuilder("sh", "-c", "exec 3<&0; (cat <&3; kill $$) >/dev/null 2>&1 & exec logcat -b events -v raw -T 1 -s " + tags + " 3<&-").redirectErrorStream(true).start();
     }
 
     /**
@@ -137,7 +137,7 @@ public final class DuoShell {
      * 控制中心单独一个窗口就只管它；没见过这个窗口的机器上，控制中心可能画在通知栏那个窗口里，就通知栏收起也重藏。
      */
     private static void watch(java.util.concurrent.ScheduledExecutorService hand, Runnable again) throws IOException {
-        Process p = focusLog();
+        Process p = focusLog("input_focus");
         java.util.concurrent.ScheduledFuture<?> next = null;
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         boolean center = false;
@@ -423,7 +423,7 @@ public final class DuoShell {
                     // 刚接上时还没有新的一行，自己问一次现在是谁
                     String s = tell("dumpsys window displays | grep -m 1 mCurrentFocus");
                     if (!heard[0]) {
-                        at(s.contains(" " + home + "/"), bell);
+                        at(s.contains(" " + home + "/"), false, bell);
                     }
                 } catch (Exception ignored) {
                     // 等下一次焦点变化
@@ -433,15 +433,19 @@ public final class DuoShell {
             first.start();
             while (true) {
                 try {
-                    Process p = focusLog();
+                    Process p = focusLog("input_focus notification_enqueue");
                     try (InputStream in = p.getInputStream()) {
                         for (String l; (l = line(in)) != null;) {
                             int i = l.indexOf("Focus entering ");
                             if (i < 0) {
+                                if (atHome && awake && fresh(l, home)) {
+                                    say("n");
+                                }
                                 continue;
                             }
                             heard[0] = true;
-                            at(l.substring(i + 15).replaceFirst("^\\S+ ", "").startsWith(home + "/"), bell);
+                            String who = l.substring(i + 15).replaceFirst("^\\S+ ", "");
+                            at(who.startsWith(home + "/"), !who.contains("/"), bell);
                         }
                     } finally {
                         p.destroy();
@@ -459,10 +463,36 @@ public final class DuoShell {
 
     private static int said = -1;
 
-    private static synchronized void at(boolean home, java.io.FileDescriptor bell) {
+    /**
+     * 是不是刚来的一条通知：「[uid,pid,包名,id,tag,用户,Notification(… flags=…),0]」，末尾 0 是新来的，1 是改旧的。
+     * 常驻的、一组里当头的、桌面和系统自己的都不算。只回「来了」，包名、内容都不往外说。
+     */
+    private static boolean fresh(String l, String home) {
+        if (!l.matches("^\\[?\\d+,\\d+,.*,0\\]?$")) {
+            return false;
+        }
+        String who = l.split(",", 4)[2];
+        if (who.equals("android") || who.equals("com.android.systemui") || who.equals("com.fuguang.lueying") || who.equals(home)) {
+            return false;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("flags=(\\S+)").matcher(l);
+        if (!m.find()) {
+            return true;
+        }
+        String f = m.group(1);
+        if (f.startsWith("0x")) {
+            // 常驻 0x2、前台服务 0x40、一组的头 0x200
+            return (Long.parseLong(f.substring(2).replaceAll("[^0-9a-fA-F].*$", ""), 16) & 0x242) == 0;
+        }
+        return !f.contains("ONGOING") && !f.contains("FOREGROUND") && !f.contains("GROUP_SUMMARY");
+    }
+
+    /** 1 在桌面，2 被下拉、锁屏这类系统窗口盖住，0 去了别的应用。 */
+    private static synchronized void at(boolean home, boolean cover, java.io.FileDescriptor bell) {
         atHome = home;
-        if (said != (home ? 1 : 0)) {
-            said = home ? 1 : 0;
+        int now = home ? 1 : cover ? 2 : 0;
+        if (said != now) {
+            said = now;
             say("h " + said);
             ring(bell);
         }

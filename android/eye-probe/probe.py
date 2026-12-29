@@ -34,6 +34,22 @@ sh("input keyevent 3"); time.sleep(2)
 x, y = W * .5, H * .42
 for v in (1, 0, 1, 0): mouse(x, y, v); time.sleep(.06)
 time.sleep(.75); pic("4-heart", E); time.sleep(3)
+sh("dumpsys battery unplug; dumpsys battery set level 6"); time.sleep(1.5); pic("p-电量6", E); sh("dumpsys battery set level 60; dumpsys battery set ac 1"); time.sleep(1.5); pic("p-充电", E); sh("dumpsys battery reset; dumpsys battery unplug; dumpsys battery set level 80"); time.sleep(3)
+sh("cmd notification post -S bigtext -t Hi tag1 hello"); time.sleep(.1); pic("p-消息", E); say("通知那一行", sh("logcat -d -b events -v raw -s notification_enqueue | tail -2")[-500:]); time.sleep(3)
+subprocess.run(["adb", "emu", "sensor", "set", "light", "2"]); time.sleep(1.5); pic("p-暗", E); subprocess.run(["adb", "emu", "sensor", "set", "light", "20000"]); time.sleep(2.5); pic("p-亮", E); subprocess.run(["adb", "emu", "sensor", "set", "light", "300"])
+for k in range(8): subprocess.run(["adb", "emu", "sensor", "set", "acceleration", "30:30:9" if k % 2 else "-30:-30:9"], capture_output=True); time.sleep(.08)
+subprocess.run(["adb", "emu", "sensor", "set", "acceleration", "0:9.8:0"], capture_output=True); pic("p-摇", E); time.sleep(3.5)
+for k in range(4): mouse(W - 25 * D, 22 * D, 1); time.sleep(.05); mouse(W - 25 * D, 22 * D, 0); time.sleep(.25)
+time.sleep(.15); pic("p-摸四下", E); time.sleep(3)
+def burst(c, n, k, t0=0.0):
+    b = subprocess.Popen(["adb", "shell", f"screenrecord --time-limit 4 --bit-rate 12000000 /data/local/tmp/{n}.mp4"]); time.sleep(1.2); sh(c); b.wait(); time.sleep(.6)
+    subprocess.run(["adb", "pull", f"/data/local/tmp/{n}.mp4", f"/tmp/{n}.mp4"], capture_output=True); subprocess.run(f"rm -rf /tmp/f; mkdir /tmp/f; ffmpeg -loglevel error -i /tmp/{n}.mp4 -vf 'fps=12,crop=iw*.55:ih*.09:iw*.45:0,scale=420:-1,tile=3x{k}' -frames:v 1 /tmp/f/a.jpg", shell=True)
+    b = open("/tmp/f/a.jpg", "rb").read(); t = base64.b64encode(b).decode()
+    for i in range(0, len(t), 4000): print(f"PIC {n} {t[i:i + 4000]}", flush=True)
+try:
+    burst("am start -a android.settings.SETTINGS", "s-散", 14); time.sleep(1); burst("input keyevent 3", "s-聚", 14)
+except Exception as e: say("录屏没成", e)
+time.sleep(10)
 fr = lambda: re.findall(r"Total frames rendered: (\d+)", sh(f"dumpsys gfxinfo {P}")); f0 = fr(); time.sleep(20); say("20 秒里 Amor 画了几帧", f0, fr())
 time.sleep(1); a = [cpu("amor_eye"), cpu(P)]; time.sleep(20); b = [cpu("amor_eye"), cpu(P)]; say("没人碰 20 秒，两个进程的 CPU 滴答", a, b)
 sh("cmd statusbar expand-notifications"); time.sleep(3); say("下拉", front(), "开着触摸屏", reading()); pic("5-shade"); sh("cmd statusbar collapse"); time.sleep(3); say("收起", reading()); pic("5-back", E)
@@ -47,3 +63,10 @@ import xml.etree.ElementTree as X
 say("闪退", sh("logcat -d -b crash | head -40") or "没有")
 for n, w, h, d in (("open", 1866, 1408, 320), ("fold", 1080, 1707, 364)):
     sh(f"wm size {w}x{h}; wm density {d}"); time.sleep(5); sh("input keyevent 3"); time.sleep(5); pic("8-" + n, None, 700); say(n, front(), reading())
+
+sh("wm size 884x1920; wm density 354"); time.sleep(5); sh("input keyevent 3"); time.sleep(4)
+for n in ("助理", "会困", "偷看", "双机", "进度", "天气", "到点", "听歌", "养熟", "节日"):
+    sh(f"am broadcast -a eye.demo --es n {n}"); time.sleep(2.2 if n in ("会困", "天气") else .35 if n in ("双机", "养熟") else .9); pic("d-" + n, E); time.sleep(4.5)
+sh(f"am start -n {P}/.MainActivity"); time.sleep(4); sh("am broadcast -a eye.demo --es n sheet"); time.sleep(3); pic("9-设置", None, 700)
+for n, w, h, d in (("9-展开", 1866, 1408, 320), ("9-合上", 1080, 1707, 364)): sh(f"wm size {w}x{h}; wm density {d}"); time.sleep(6); sh("am broadcast -a eye.demo --es n sheet"); time.sleep(2); pic(n, None, 700)
+say("最后再看闪退", sh("logcat -d -b crash | head -40") or "没有")

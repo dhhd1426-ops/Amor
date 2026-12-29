@@ -296,6 +296,16 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|uiMode"
             android:theme="@style/Theme.Fuguang" />
 
+        <!-- 桌面沙眼认「重要的人」（EyeEar.kt）：写了名字、他自己允许了才读得到 -->
+        <service
+            android:name=".EyeEar"
+            android:exported="true"
+            android:label="桌面沙眼"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <!-- 手机操控（PhoneSvc.kt）：读屏幕上的控件、替人点按输入。要用户自己去系统「无障碍」里打开 -->
         <service
             android:name=".PhoneA11y"

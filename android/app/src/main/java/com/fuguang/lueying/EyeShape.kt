@@ -33,12 +33,14 @@ internal class EyeShape {
 
     /**
      * [open] 睁多大（1 平时，0 闭上，往上看能到 1.24）；[x]、[y] 看哪，-1 到 1；
-     * [far] 眉距，[fat] 眉毛粗细，[roll] 眼珠滚多远，[wide] 竖瞳多宽。
+     * [far] 眉距，[fat] 眉毛粗细，[roll] 眼珠滚多远，[wide] 竖瞳多宽；
+     * [big] 眼珠放大几成，[over] 翻白眼往上翻多少。
      */
-    fun set(open: Float, x: Float, y: Float, far: Float, fat: Float, roll: Float, wide: Float) {
+    fun set(open: Float, x: Float, y: Float, far: Float, fat: Float, roll: Float, wide: Float, big: Float = 0f, over: Float = 0f) {
+        val R = EYE * (1 + big)
         val gy = y.coerceIn(-1f, 1f); val s = 1 - open; val r0 = min(1f, roll)
         // 往左最远到 LEFT，用户截图定的，拉满也不越过；正对着手指时在眼眶正中 600；没人碰时回到 480
-        val ix = max(LEFT, 600 + x * (if (x > 0) 390 * roll - 120 else leftOf(roll)))
+        val ix = max(LEFT + EYE * big, 600 + x * (if (x > 0) 390 * roll - 120 else leftOf(roll)))
         val rx = R * (1 - .13f * min(1f, max(0f, (ix - 480) / 390)).pow(2))
         // 眼皮：角膜鼓起来的地方把上眼皮顶高一点，跟着眼珠走；往下看时下眼皮跟着坠一点
         val bk = max(0f, 1 - abs(s) * 1.5f); val sk = 30 * max(0f, gy) * max(0f, 1 - s * 1.2f)
@@ -65,7 +67,7 @@ internal class EyeShape {
 
         // 眼珠最多被下眼皮切掉一点点（26，往下看到底时 34），再低就整个往上让，不然下半边切平了不像圆的
         fun axis(v: Float) = (U(v) + D(v)) / 2
-        var iy = 388 + (axis(ix) - axis(480f)) * .55f + gy * (if (gy > 0) 80 else 135) * r0
+        var iy = 388 + (axis(ix) - axis(480f)) * .55f + gy * (if (gy > 0) 80 else 135) * r0 - 120 * over
         for (i in 3 until 30) { val t = i / 32.0 * PI; val v = ix - rx * cos(t).toFloat(); if (v > 60 && v < 1040) iy = min(iy, D(v) + sag(v) + 26 + 8 * max(0f, gy) - R * sin(t).toFloat()) }
         var n = 0
         for (i in 0..80) {
@@ -137,7 +139,7 @@ internal class EyeShape {
     companion object {
         /** 整只眼画出来多宽、多高，左上角在哪。 */
         const val WIDE = 420f; const val TALL = 325.5f; const val X0 = -212f; const val Y0 = -164f
-        private const val K = .256f; private const val R = 198f; private const val LEFT = 450f; private const val GAP = 11f; private const val N = 101
+        private const val K = .256f; private const val EYE = 198f; private const val LEFT = 450f; private const val GAP = 11f; private const val N = 101
         private val COS = cos(.14f); private val SIN = sin(.14f)
         private fun px(x: Float) = (x - 805) * K
         private fun py(y: Float) = (y - 418) * K
@@ -188,6 +190,10 @@ internal class EyeShape {
         ))
         // 眉毛那片刀的轮廓
         private val LONG = floatArrayOf(-128f, -18f, -98f, -62f, -46f, -91f, 6f, -98f, 62f, -104f, 108f, -117f, 148f, -146f, 126f, -108f, 84f, -85f, 30f, -80f, -30f, -75f, -84f, -54f, -128f, -18f)
-        val HEART = floatArrayOf(-11f, 14f, -27f, 4f, -27f, -9f, -27f, -19f, -20f, -24f, -13f, -24f, -7f, -24f, -2f, -20f, 0f, -14f, 2f, -20f, 7f, -24f, 13f, -24f, 20f, -24f, 27f, -19f, 27f, -9f, 27f, 4f, 11f, 14f, 0f, 24f)
+/** 眼珠里能换上的几样，网页里那几条 SVG 路径原样。 */
+        const val HEART = "M0,24C-11,14 -27,4 -27,-9C-27,-19 -20,-24 -13,-24C-7,-24 -2,-20 0,-14C2,-20 7,-24 13,-24C20,-24 27,-19 27,-9C27,4 11,14 0,24Z"
+        const val STAR = "M0.0,-27.0L6.8,-9.3L25.7,-8.3L10.9,3.6L15.9,21.8L0.0,11.5L-15.9,21.8L-10.9,3.6L-25.7,-8.3L-6.8,-9.3Z"
+        const val FIRE = "M10.0,0.0L22.0,-3.6L27.0,0.0L22.0,3.6ZM6.4,6.4L12.4,7.4L13.4,13.4L7.4,12.4ZM0.0,10.0L3.6,22.0L0.0,27.0L-3.6,22.0ZM-6.4,6.4L-7.4,12.4L-13.4,13.4L-12.4,7.4ZM-10.0,0.0L-22.0,3.6L-27.0,0.0L-22.0,-3.6ZM-6.4,-6.4L-12.4,-7.4L-13.4,-13.4L-7.4,-12.4ZM-0.0,-10.0L-3.6,-22.0L-0.0,-27.0L3.6,-22.0ZM6.4,-6.4L7.4,-12.4L13.4,-13.4L12.4,-7.4ZM-4.5,0A4.5,4.5 0 1 0 4.5,0A4.5,4.5 0 1 0 -4.5,0Z"
+        const val CAKE = "M-23,24H23V7C19,12 15,12 11.5,7C8,12 4,12 0,7C-4,12 -8,12 -11.500,7C-15,12 -19,12 -23,7ZM-15,2C-11,6 -7,6 -4,2C-2,5 2,5 4,2C7,6 11,6 15,2V-9H-15ZM-2,-12H2V-20H-2ZM0,-30C4,-26 3,-22 0,-22C-3,-22 -4,-26 0,-30Z"
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -69,6 +72,7 @@ import kotlin.math.roundToInt
  * - 悬浮窗收不到别的应用上的手指（系统抹成 0），所以靠授权进程里单跑的 DuoShell eye：它盯着最前面是不是桌面，是才打开触摸屏旁听。
  *   这边只拿位置来转眼珠，不记、不存、不往外传，诊断里也不写。
  * - 没授权或断着时，开着 Amor 无障碍就靠它认桌面，只眨眼、不跟手指。
+ * - 十七个玩法：眼睛怎么动在 EyeView，从哪儿知道事情在 EyeSense，认人在 EyeEar，散成沙在 EyeSand。
  * - 三种屏（小米、展开、合上）各记各的位置和大小，默认值照网页里定的。
  */
 internal object DeskEye {
@@ -94,6 +98,26 @@ internal object DeskEye {
     /** 正开着设置：在 Amor 里也露出来，好看着调。 */
     private var tuning = false
 
+    // ---- 玩法：默认全开，关掉的记着 ----
+    private var shut by mutableStateOf(emptySet<String>())
+    fun plays(n: String) = n !in shut
+    fun play(n: String, v: Boolean) { shut = if (v) shut - n else shut + n; sp().edit().putStringSet("shut", shut).apply(); if (shown) { EyeSense.off(); EyeSense.on(app) } }
+    /** 重要的人的名字，几个用逗号隔开；生日，月-日。 */
+    var people by mutableStateOf("")
+        private set
+    var birthday by mutableStateOf("")
+        private set
+    fun name(v: String) { people = v; sp().edit().putString("people", v).apply() }
+    fun born(v: String) { birthday = Regex("(\\d{1,2})\\D+(\\d{1,2})").find(v)?.let { "${it.groupValues[1].toInt()}-${it.groupValues[2].toInt()}" }.orEmpty(); sp().edit().putString("born", birthday).apply() }
+    /** 从哪天开始养的。 */
+    var since = 0L
+        private set
+    fun eye(): EyeView? = if (shown) view else null
+    fun refresh() { tick++ }
+    private var newsAt = 0L
+    /** 来消息了。只在桌面上露着时看一眼，三秒里来几条算一次。 */
+    fun news(vip: Boolean) = main.post { val now = android.os.SystemClock.uptimeMillis(); if (shown && home && (vip || now - newsAt > 3000)) { newsAt = now; view?.news(vip) } }
+
     private fun sp() = app.getSharedPreferences("eye", Context.MODE_PRIVATE)
 
     fun init(ctx: Context) {
@@ -105,6 +129,8 @@ internal object DeskEye {
         on = s.getBoolean("on", HideBar.here)
         val d = EyeLook()
         look = EyeLook(s.getInt("far", d.far), s.getInt("fat", d.fat), s.getInt("live", d.live), s.getBoolean("slit", d.slit), s.getInt("wide", d.wide))
+        shut = s.getStringSet("shut", null)?.toSet() ?: emptySet(); people = s.getString("people", "").orEmpty(); birthday = s.getString("born", "").orEmpty()
+        since = s.getLong("since", 0L).takeIf { it > 0 } ?: java.time.LocalDate.now().toEpochDay().also { s.edit().putLong("since", it).apply() }
         screenOn = app.getSystemService(PowerManager::class.java).isInteractive
         app.registerComponentCallbacks(object : ComponentCallbacks {
             override fun onConfigurationChanged(c: Configuration) { main.post { place(); tick++ } }
@@ -162,7 +188,7 @@ internal object DeskEye {
 
     private fun build(): EyeView? {
         view?.let { return it }
-        val v = EyeView(app); v.look = look; v.visibility = View.GONE
+        val v = EyeView(app); v.look = look; v.mood = EyeSense.mood; v.idle = { EyeSense.idle() }; v.visibility = View.GONE
         @SuppressLint("InlinedApi")
         val p = WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -182,17 +208,41 @@ internal object DeskEye {
         val want = on && DeskPet.canDraw(app) && screenOn && (tuning || home && !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
         if (want == shown) return
         val v = (if (want) build() else view) ?: return
-        shown = want; v.animate().cancel()
-        if (want) { place(); v.alpha = 0f; v.visibility = View.VISIBLE; v.wake(); v.animate().alpha(1f).setDuration(220).start() }
-        else if (!screenOn) { v.rest(); v.visibility = View.GONE }
+        shown = want; v.animate().cancel(); val busy = sand != null; blow()
+        if (want) {
+            place()
+            if (scattered && !busy && plays("沙化")) { v.visibility = View.INVISIBLE; v.alpha = 1f; v.wake(); EyeSense.on(app); if (!drift(v, true)) v.visibility = View.VISIBLE }
+            else { v.alpha = 0f; v.visibility = View.VISIBLE; v.wake(); v.animate().alpha(1f).setDuration(220).start(); EyeSense.on(app) }
+            scattered = false
+            return
+        }
+        EyeSense.off()
+        if (!screenOn) { v.rest(); v.visibility = View.GONE }
+        // 下拉、锁屏只是盖住了，淡出就好；真去了别的地方才散成沙
+        else if (!soft && !busy && plays("沙化") && drift(v, false)) scattered = true
         else v.animate().alpha(0f).setDuration(120).withEndAction { if (!shown) { v.rest(); v.visibility = View.GONE } }.start()
+    }
+
+    private var soft = false; private var scattered = false; private var sand: EyeSand? = null
+    private fun blow() { sand?.let { runCatching { wm?.removeView(it) } }; sand = null }
+    /** 散开或聚回来：另开一扇大一点的窗演，演完就撤。只露一秒多，不接触摸，浓度压在 0.8，不挡底下。 */
+    private fun drift(v: EyeView, back: Boolean): Boolean {
+        val p = lp ?: return false; val w = p.width; val h = p.height; if (w < 8 || h < 8) return false
+        val l = (125 * d).roundToInt(); val top = min(p.y, (30 * d).roundToInt()).coerceAtLeast(0)
+        val q = WindowManager.LayoutParams().apply { copyFrom(p); title = "Amor 沙"; width = l + w + (12 * d).roundToInt(); height = top + h + (90 * d).roundToInt(); x = p.x - l; y = p.y - top; alpha = min(p.alpha, .8f) }
+        lateinit var me: EyeSand
+        me = runCatching { EyeSand(app, v.snap(w, h), l, top, v.size, back, { if (!back && !shown) { v.rest(); v.visibility = View.GONE } }) {
+            if (sand === me) { if (back && shown) { v.visibility = View.VISIBLE; v.blink(); main.postDelayed({ if (sand === me) blow() }, 40) } else blow() }
+        } }.getOrElse { return false }
+        val ok = runCatching { wm!!.addView(me, q) }; if (ok.isFailure) { log("沙子的窗加不上：" + ok.exceptionOrNull()?.message.orEmpty()); return false }
+        sand = me; return true
     }
 
     private fun stop() {
         run++; linked = false; home = false; nudge()
         val p = pipe; pipe = null; if (p != null) thread(name = "eye-end") { p.close() }
         val v = view ?: return
-        shown = false; v.rest(); runCatching { wm?.removeView(v) }; view = null; lp = null
+        shown = false; EyeSense.off(); blow(); scattered = false; v.rest(); runCatching { wm?.removeView(v) }; view = null; lp = null
     }
 
     // ---- 授权进程那头 ----
@@ -229,7 +279,7 @@ internal object DeskEye {
                     throw IOException("那头断了")
                 } catch (e: Exception) { val s = DuoHost.raw(e); if (my == run && s != why) { why = s; log("没接上：$s") } }
                 pipe?.close(); pipe = null
-                main.post { if (my == run && linked) { linked = false; home = false; view?.lift(); show() } }
+                main.post { if (my == run && linked) { linked = false; soft = true; home = false; view?.lift(); show() } }
                 // 越等越久，最多十分钟；亮屏、连上 Wi-Fi、刚授权会提前叫醒。熄着屏不试
                 if (my == run) synchronized(bell) { runCatching { bell.wait(if (screenOn) min(600_000L, 3000L shl min(miss++, 8)) else 600_000L) } }
             }
@@ -243,9 +293,11 @@ internal object DeskEye {
         val p = l.split(" ")
         when (p[0]) {
             "ok" -> { pads = p.getOrNull(1)?.toIntOrNull() ?: 0; desk = p.getOrNull(2).orEmpty(); linked = true; log("接上了：触摸屏 $pads 块，桌面 ${desk.ifEmpty { "没认出来" }}") }
-            "h" -> { home = p.getOrNull(1) == "1"; if (!home) view?.lift(); show() }
+            "h" -> { home = p.getOrNull(1) == "1"; soft = p.getOrNull(1) == "2"; if (!home) view?.lift(); show() }
+            // 来了条通知，只说来了，不说是谁的；开了认人就由 EyeEar 管
+            "n" -> if (plays("消息") && !(people.isNotBlank() && EyeEar.can(app))) news(false)
             "d", "m" -> { val x = p.getOrNull(1)?.toIntOrNull() ?: return; val y = p.getOrNull(2)?.toIntOrNull() ?: return; felt = true; if (shown && home) finger(p[0] == "d", x / 10000f, y / 10000f) }
-            "u" -> view?.lift()
+            "u" -> up()
             else -> log(l.take(160))
         }
     }
@@ -257,7 +309,20 @@ internal object DeskEye {
         val fx = when (turn) { Surface.ROTATION_90 -> y; Surface.ROTATION_180 -> 1 - x; Surface.ROTATION_270 -> 1 - y; else -> x }
         val fy = when (turn) { Surface.ROTATION_90 -> 1 - x; Surface.ROTATION_180 -> 1 - y; Surface.ROTATION_270 -> x; else -> y }
         val dx = fx * w - (w - at[0]); val dy = fy * h - at[1]
+        EyeSense.touch()
+        // 摸在眼睛上不算看哪儿
+        if (first) { onEye = plays("摸它") && abs(dx) < at[2] / 2f + 6 && abs(dy) < at[2] * .39f + 8; downAt = android.os.SystemClock.uptimeMillis(); fromX = dx; fromY = dy; moved = false }
+        if (hypot(dx - fromX, dy - fromY) > 12) moved = true
+        if (onEye) return
         view?.touch(first, dx, dy, if (dx < 0) w - at[0] - 12 else max(24f, at[0].toFloat()), if (dy < 0) max(24f, at[1].toFloat()) else min(h - at[1], w * 1.3f))
+    }
+
+    private var onEye = false; private var moved = false; private var downAt = 0L; private var fromX = 0f; private var fromY = 0f
+    private fun up() {
+        if (onEye) { onEye = false; if (!moved) view?.pet(); return }
+        // 点一下图标：眼睛先盯过去。点得快、没挪才算
+        if (plays("图标") && !moved && android.os.SystemClock.uptimeMillis() - downAt < 300) view?.aim()
+        view?.lift()
     }
 
     // ---- 没授权时靠无障碍认桌面 ----
@@ -268,7 +333,7 @@ internal object DeskEye {
         val who = e.packageName?.toString() ?: return; val cls = e.className?.toString().orEmpty()
         if (who == "com.android.systemui" || cls.startsWith("android.widget.") || cls.startsWith("android.inputmethodservice.")) return
         val l = launcher ?: (runCatching { app.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName }.getOrNull().orEmpty()).also { launcher = it }
-        val now = who == l; if (now != home) { home = now; show() }
+        val now = who == l; if (now != home) { home = now; soft = false; show() }
     }
 
     // ---- 诊断 ----
@@ -281,6 +346,7 @@ internal object DeskEye {
         val (w, h) = screen(); val at = spot()
         return "机型：${Build.MANUFACTURER} ${Build.MODEL} · 安卓 ${Build.VERSION.RELEASE} · ${Build.DISPLAY}\n屏幕：$w×$h，密度 $d，${kind()}，离右 ${at[0]} 离顶 ${at[1]} 大小 ${at[2]}\n" +
             "悬浮窗：${if (DeskPet.canDraw(ctx)) "允许" else "没允许"}，授权进程：${if (DuoGate.ready) "连着" else "没连着"}，看手指：${if (linked) (if (pads == 0) "没找到触摸屏" else if (felt) "收到过" else "还没收到") else "没接上"}，无障碍：${if (PhoneA11y.live != null) "开着" else "关着"}\n" +
+            "玩法：${if (shut.isEmpty()) "全开" else "关了 " + shut.joinToString("、")}，读通知：${if (EyeEar.can(ctx)) "允许" else "没允许"}，此刻：电量 ${EyeSense.mood.bat}${if (EyeSense.mood.plug) " 充着" else ""}，光 ${EyeSense.mood.lux.roundToInt()}，困 ${(EyeSense.mood.night * 100).roundToInt()}%\n" +
             synchronized(lines) { lines.joinToString("\n") }
     }
 
@@ -288,6 +354,7 @@ internal object DeskEye {
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun DeskEyeSheet() {
     val ctx = LocalContext.current
     val can = remember(Keep.ver) { DeskPet.canDraw(ctx) }
@@ -322,6 +389,23 @@ private fun DeskEyeSheet() {
                     Txt(t, if (s.slit == v) Skin.onAccent else Page.ink, 15.sp, Modifier.align(Alignment.Center), weight = if (s.slit == v) FontWeight.Medium else FontWeight.Normal)
                 }
             }
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            EyeSense.NAMES.forEach { n ->
+                val on = DeskEye.plays(n)
+                PressSurface({ DeskEye.play(n, !on); if (!on) eye?.demo(n) }, Modifier.height(36.dp), shape = RoundedCornerShape(12.dp), fill = if (on) Skin.accent else CardBlock, label = n) {
+                    Txt(n, if (on) Skin.onAccent else Page.ink, 14.sp, Modifier.align(Alignment.Center).padding(horizontal = 13.dp), maxLines = 1)
+                }
+            }
+        }
+        if (DeskEye.plays("消息")) {
+            var who by remember { mutableStateOf(DeskEye.people) }
+            CardField(who, { who = it; DeskEye.name(it) }, "重要的人，几个名字用逗号隔开", Modifier.padding(bottom = 8.dp))
+            if (who.isNotBlank() && !remember(Keep.ver, DeskEye.tick) { EyeEar.can(ctx) }) Go("允许读通知，才认得出是谁") { EyeEar.ask(ctx) }
+        }
+        if (DeskEye.plays("节日")) {
+            var day by remember { mutableStateOf(DeskEye.birthday) }
+            CardField(day, { day = it; DeskEye.born(it) }, "生日，比如 3-14", Modifier.padding(bottom = 8.dp))
         }
         if (s.slit) Tune("瞳宽", s.wide, 20, 140) { DeskEye.style(DeskEye.look.copy(wide = it)) }
         Tune("眉距", s.far, 0, 60) { DeskEye.style(DeskEye.look.copy(far = it)) }
