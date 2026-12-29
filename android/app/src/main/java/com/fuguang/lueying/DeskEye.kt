@@ -103,7 +103,7 @@ internal object DeskEye {
         private set
     /** 别的应用里也跟着手指转。 */
     private var follow = true
-    private var typing = false
+    private var typing = false; private var keys = false
     /** 前面那个应用的页面是浅色的。 */
     private var pale = false
     /** 正开着设置：在 Amor 里也露出来，好看着调。 */
@@ -323,12 +323,13 @@ internal object DeskEye {
     private fun hear(l: String) {
         val p = l.split(" ")
         when (p[0]) {
-            "ok" -> { pads = p.getOrNull(1)?.toIntOrNull() ?: 0; launch = p.getOrNull(2).orEmpty(); linked = true; log("接上了：触摸屏 $pads 块，桌面 ${launch.ifEmpty { "没认出来" }}") }
+            "ok" -> { keys = false; pads = p.getOrNull(1)?.toIntOrNull() ?: 0; launch = p.getOrNull(2).orEmpty(); linked = true; log("接上了：触摸屏 $pads 块，桌面 ${launch.ifEmpty { "没认出来" }}") }
             "h" -> { home = p.getOrNull(1) == "1"; soft = p.getOrNull(1) == "2"; if (!home) view?.lift(); show() }
             // 来了条通知，只说来了，不说是谁的；开了认人就由 EyeEar 管
             "n" -> if (plays("消息") && !(people.isNotBlank() && EyeEar.can(app))) news(false)
             "d", "m" -> { val x = p.getOrNull(1)?.toIntOrNull() ?: return; val y = p.getOrNull(2)?.toIntOrNull() ?: return; felt = true; if (shown) finger(p[0] == "d", x / 10000f, y / 10000f) }
             "u" -> up()
+            "k" -> { keys = p.getOrNull(1) == "1"; if (keys) view?.lift() }
             "c" -> { pale = p.getOrNull(1) == "1"; view?.dark = pale && !desk }
             else -> log(l.take(160))
         }
@@ -377,7 +378,7 @@ internal object DeskEye {
     fun diag(ctx: Context): String {
         val (w, h) = screen(); val at = spot()
         return "机型：${Build.MANUFACTURER} ${Build.MODEL} · 安卓 ${Build.VERSION.RELEASE} · ${Build.DISPLAY}\n屏幕：$w×$h，密度 $d，${kind()}，离右 ${at[0]} 离顶 ${at[1]} 大小 ${at[2]}\n" +
-            "悬浮窗：${if (DeskPet.canDraw(ctx)) "允许" else "没允许"}，授权进程：${if (DuoGate.ready) "连着" else "没连着"}，看手指：${if (linked) (if (pads == 0) "没找到触摸屏" else if (felt) "收到过" else "还没收到") else "没接上"}，无障碍：${if (PhoneA11y.live != null) "开着" else "关着"}，${if (only) "只在桌面" else "到处都在"}，此刻在${if (desk) "桌面" else "别处"}，键盘${if (typing) "开着" else "没开"}\n" +
+            "悬浮窗：${if (DeskPet.canDraw(ctx)) "允许" else "没允许"}，授权进程：${if (DuoGate.ready) "连着" else "没连着"}，看手指：${if (linked) (if (pads == 0) "没找到触摸屏" else if (felt) "收到过" else "还没收到") else "没接上"}，无障碍：${if (PhoneA11y.live != null) "开着" else "关着"}，${if (only) "只在桌面" else "到处都在"}，此刻在${if (desk) "桌面" else "别处"}，键盘${if (typing) "开着" else if (keys) "开着（授权进程看到的）" else "没开"}\n" +
             "玩法：${if (shut.isEmpty()) "全开" else "关了 " + shut.joinToString("、")}，读通知：${if (EyeEar.can(ctx)) "允许" else "没允许"}，此刻：电量 ${EyeSense.mood.bat}${if (EyeSense.mood.plug) " 充着" else ""}，光 ${EyeSense.mood.lux.roundToInt()}，困 ${(EyeSense.mood.night * 100).roundToInt()}%\n" +
             synchronized(lines) { lines.joinToString("\n") }
     }

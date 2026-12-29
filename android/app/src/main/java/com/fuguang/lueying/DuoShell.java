@@ -321,7 +321,12 @@ public final class DuoShell {
     /** 别的应用里也听手指；被下拉、锁屏盖着，键盘开着时都不听。 */
     private static volatile boolean everywhere;
     private static volatile boolean covered;
+    /** Amor 的浮窗说键盘开着。 */
     private static volatile boolean typing;
+    /** 自己问系统，键盘开着。 */
+    private static volatile boolean keys;
+    /** 浮窗报过一次键盘，说明它听得到，就不用自己问了。 */
+    private static volatile boolean hears;
 
     /**
      * 桌面沙眼（DeskEye）看手指用。单独一个进程，Amor 那头一断就退。
@@ -340,18 +345,26 @@ public final class DuoShell {
         java.util.List<Pad> pads = pads(tell("timeout 5 getevent -p 2>/dev/null"));
         java.io.FileDescriptor[] bell = android.system.Os.pipe();
         say("ok " + pads.size() + " " + home);
+        door = bell[1];
         front(home, bell[1]);
         Thread ear = new Thread(() -> {
             try {
                 for (int c; (c = System.in.read()) >= 0;) {
                     if (c == '0' || c == '1') {
                         awake = c == '1';
+                        if (awake) {
+                            look(300, true);
+                        }
                         ring(bell[1]);
                     } else if (c == 'a' || c == 'b') {
                         everywhere = c == 'a';
                         ring(bell[1]);
                     } else if (c == 'k' || c == 'K') {
                         typing = c == 'k';
+                        hears |= typing;
+                        if (hears) {
+                            keys = false;
+                        }
                         ring(bell[1]);
                     }
                 }
@@ -366,7 +379,7 @@ public final class DuoShell {
         boolean on = false;
         byte[] buf = new byte[24 * 64];
         while (true) {
-            boolean want = awake && (atHome || everywhere && said == 0 && !covered && !typing);
+            boolean want = awake && !typing && !keys && (atHome || everywhere && said == 0 && !covered);
             if (want != on) {
                 on = want;
                 for (Pad p : pads) {
@@ -509,8 +522,8 @@ public final class DuoShell {
             say("h " + said);
             ring(bell);
         }
-        if (now == 0) {
-            look(600);
+        if (now != 2) {
+            look(300, true);
         }
     }
 
@@ -522,22 +535,38 @@ public final class DuoShell {
     private static java.util.concurrent.ScheduledFuture<?> next;
     private static long looked;
     private static int tint = -1;
+    private static int turn;
 
-    /** 前面那个应用把状态栏的字弄成黑的没有：黑的就是浅色页面。换应用、手指抬起后各看一次，后一种五秒里最多一次。 */
-    private static synchronized void look(long wait) {
+    private static java.io.FileDescriptor door;
+
+    /**
+     * 看一眼：键盘开没开，状态栏的字是不是黑的（黑的就是浅色页面）。换应用、点了一下之后各看两次，滑动之后五秒里最多一次。
+     * 键盘开着时触摸屏已经关了，没有手指可等，两秒看一次它收没收；浮窗自己听得到键盘的手机不用这样看。
+     */
+    private static synchronized void look(long wait, boolean twice) {
         if (next != null && !next.isDone()) {
-            if (wait > 600) {
+            if (!twice) {
                 return;
             }
             next.cancel(false);
         }
+        int mine = ++turn;
         next = eyes.schedule(() -> {
-            if (said != 0 || !awake) {
+            if (said == 2 || !awake) {
                 return;
             }
             looked = android.os.SystemClock.uptimeMillis();
             try {
-                String s = tell("dumpsys window displays | grep -m 1 mLastAppearance=");
+                String s = tell("dumpsys window displays | grep -E 'AppearanceRegion|mLastAppearance=|type=ime'");
+                boolean ime = false;
+                for (String l : s.split("\n")) {
+                    ime |= l.contains("type=ime") && l.contains("visible=true");
+                }
+                if (keys != (ime && !hears)) {
+                    keys = ime && !hears;
+                    say("k " + (keys ? 1 : 0));
+                    ring(door);
+                }
                 int now = s.contains("LIGHT_STATUS_BARS") ? 1 : 0;
                 if (now != tint) {
                     tint = now;
@@ -546,13 +575,31 @@ public final class DuoShell {
             } catch (Exception ignored) {
                 // 下次再看
             }
+            if (twice) {
+                again(mine, 500);
+            } else if (keys) {
+                again(mine, 2000);
+            }
         }, wait, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
-    /** 手指抬起来了，页面可能换了。 */
-    private static void settle() {
-        if (said == 0 && android.os.SystemClock.uptimeMillis() - looked > 5000) {
-            look(900);
+    private static synchronized void again(int mine, long wait) {
+        // 这中间又有人叫过，那一次会接着看
+        if (mine == turn) {
+            next = null;
+            look(wait, false);
+        }
+    }
+
+    /** 手指抬起来了：点一下可能点进了输入框，滑动只可能换了页面。 */
+    private static void settle(boolean tap) {
+        if (said == 2) {
+            return;
+        }
+        if (tap && !hears) {
+            look(200, true);
+        } else if (android.os.SystemClock.uptimeMillis() - looked > 5000) {
+            look(900, false);
         }
     }
 
@@ -608,6 +655,9 @@ public final class DuoShell {
         int lastX = -1;
         int lastY = -1;
         long sent;
+        int fromX;
+        int fromY;
+        boolean tap;
         boolean told;
 
         Pad(String path, int[] rx, int[] ry) {
@@ -684,7 +734,7 @@ public final class DuoShell {
                 if (k < 0) {
                     if (!fresh) {
                         say("u");
-                        settle();
+                        settle(tap);
                     }
                     now = -1;
                     return;
@@ -698,6 +748,13 @@ public final class DuoShell {
             int py = (int) ((y[now] - ry[0]) * 10000L / (ry[1] - ry[0]));
             long t = android.os.SystemClock.uptimeMillis();
             // 触摸屏一秒能报三百次，屏幕一帧只画一次，够用就行
+            if (fresh) {
+                fromX = px;
+                fromY = py;
+                tap = true;
+            } else if (Math.abs(px - fromX) > 300 || Math.abs(py - fromY) > 300) {
+                tap = false;
+            }
             if (fresh || (px != lastX || py != lastY) && t - sent >= 7) {
                 lastX = px;
                 lastY = py;
