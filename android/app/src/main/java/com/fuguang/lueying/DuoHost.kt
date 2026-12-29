@@ -242,7 +242,7 @@ class DuoHost : Service() {
             "bye" -> { Duo.link(""); c.close() }
             "open" -> {
                 val s = synchronized(gate) {
-                    session ?: run {
+                    session?.also { it.resize(hi.optInt("w"), hi.optInt("h")) } ?: run {
                         val n = Session(hi.optInt("w"), hi.optInt("h"), hi.optInt("dpi"), hi.optBoolean("hevc") && DuoCodec.hevc(true, hi.optInt("w"), hi.optInt("h")))
                         session = n
                         try { n.start(); n } catch (e: Exception) {
@@ -252,7 +252,7 @@ class DuoHost : Service() {
                         }
                     }
                 }
-                reply(JSONObject().put("sid", s.sid))
+                reply(JSONObject().put("sid", s.sid).put("pics", true))   // 图片也能走「f」，带进度、断了能续
                 s.serve(c, hi.optInt("far"))
             }
             "p" -> {
@@ -276,7 +276,7 @@ class DuoHost : Service() {
     }
 
     /** 一场：从第一次连上到有人点「断开」。结束时 scrcpy-server 跟着退，它自己会把主屏亮度还原。 */
-    private inner class Session(private val w: Int, private val h: Int, private val dpi: Int, private val hevc: Boolean) {
+    private inner class Session(private var w: Int, private var h: Int, private val dpi: Int, private val hevc: Boolean) {
         val sid = java.lang.Long.toHexString(SecureRandom().nextLong())
         private val scid = SecureRandom().nextInt() and 0x7fffffff
         private var proc: DuoPipe? = null
@@ -318,7 +318,7 @@ class DuoHost : Service() {
             if (!cp.endsWith("done")) throw IOException("组件放不进去：" + cp.take(80))
             val p = DuoSh.open("shell:exec env CLASSPATH=$jar app_process / com.genymobile.scrcpy.Server ${Duo.SCRCPY} scid=${"%08x".format(scid)} log_level=info tunnel_forward=true " +
                 "send_dummy_byte=false send_device_meta=false video_codec=${if (hevc) "h265" else "h264"} video_bit_rate=20000000 video_codec_options=frame-rate:int=120,operating-rate:int=120 max_fps=120 audio_codec=raw " +
-                "new_display=${w}x$h/$dpi vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
+                "new_display=${w}x$h/$dpi flex_display=true vd_name=Amor vd_system_decorations=false display_ime_policy=local keep_active=true clipboard_autosync=false")
             proc = p
             thread(name = "duo-log") { readLog(p) }
             // 连的次序就是组件那边认的次序：画面、声音、控制
@@ -368,6 +368,12 @@ class DuoHost : Service() {
         @Volatile private var away = false   // 对面从外网连着
         private var rate = 20; @Volatile private var top = 20; @Volatile private var jam = 0L
         private fun speed(v: Int) { if (v != rate) { rate = v; control(120, v.toByte()) } }
+        /** 对面换了屏（折叠屏展开、合上）：虚拟屏跟着改大小，应用不关，像在折叠屏上那样自己重排。 */
+        fun resize(nw: Int, nh: Int) {
+            if (nw !in 320..8192 || nh !in 320..8192 || nw == w && nh == h) return
+            w = nw; h = nh; Duo.note("对面换了屏，虚拟屏改成 ${w}x$h")
+            control(21, (w shr 8).toByte(), w.toByte(), (h shr 8).toByte(), h.toByte())
+        }
         private fun choke() { val t = System.currentTimeMillis(); if (t - jam > 2000) { jam = t; speed((rate / 2).coerceAtLeast(if (away) 1 else 6)); Duo.note("网跟不上，画质降到 $rate 兆") } }
         private fun ease() { if (rate < top && System.currentTimeMillis() - jam > 60_000) speed(top) }
 
@@ -529,13 +535,13 @@ class DuoHost : Service() {
 
         fun film(c: Socket, hi: JSONObject, reply: (JSONObject) -> Unit) {
             val id = hi.optString("id"); val len = hi.optLong("len"); val type = hi.optString("mime")
-            require(id.length in 8..40 && len > 0 && type.startsWith("video/")) { "这个视频传不了" }
-            val r = contentResolver
+            require(id.length in 8..40 && len > 0 && (type.startsWith("video/") || type.startsWith("image/"))) { "这个传不了" }
+            val r = contentResolver; val still = type.startsWith("image/")
             val p = synchronized(parts) { parts[id] ?: run {
                 check(android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes > len + 200_000_000) { "三星空间不够了" }
-                val u = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+                val u = r.insert(if (still) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, "Amor_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US).format(java.util.Date()))
-                    put(MediaStore.Video.Media.MIME_TYPE, type); put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/双机互联"); put(MediaStore.Video.Media.IS_PENDING, 1)
+                    put(MediaStore.Video.Media.MIME_TYPE, type); put(MediaStore.Video.Media.RELATIVE_PATH, if (still) "Pictures/双机互联" else "Movies/双机互联"); put(MediaStore.Video.Media.IS_PENDING, 1)
                 }) ?: error("相册存不进去")
                 Part(u, len).also { parts[id] = it }
             } }
@@ -554,7 +560,7 @@ class DuoHost : Service() {
                 r.update(p.u, android.content.ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
                 parts.remove(id)
             }
-            reply(JSONObject().put("ok", paste(p.u, "视频")))
+            reply(JSONObject().put("ok", paste(p.u, if (still) "图片" else "视频")))
         }
 
         /** 不传了：收到一半的删掉。 */
@@ -592,7 +598,8 @@ class DuoHost : Service() {
                     "show" -> { relays["v"]?.show(true); thread(name = "duo-hz") { runCatching { quick(true) } } }
                     "slow" -> choke()
                     "end" -> { close("对面断开"); return }
-                    else -> if (s.startsWith("bat ")) s.drop(4).toIntOrNull()?.let { n -> thread(name = "duo-power") { runCatching { DuoPower.balance(this@DuoHost, n) { cmd === c } } } }
+                    else -> if (s.startsWith("size ")) s.split(' ').mapNotNull { it.toIntOrNull() }.let { if (it.size == 2) resize(it[0], it[1]) }
+                        else if (s.startsWith("bat ")) s.drop(4).toIntOrNull()?.let { n -> thread(name = "duo-power") { runCatching { DuoPower.balance(this@DuoHost, n) { cmd === c } } } }
                         else if (s.startsWith("note ")) { Duo.note(s.drop(5).take(220)); if (s.startsWith("note 流畅度")) thread(name = "duo-beat") { runCatching { beat() } } }   // 对面量的流畅度，记在这边方便看
                 }
             }

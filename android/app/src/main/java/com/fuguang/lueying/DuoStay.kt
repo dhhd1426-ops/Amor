@@ -202,11 +202,18 @@ class DuoStay : Service() {
 
     fun see(v: Boolean) { seen = v; link?.say(if (v) "show" else "hide") }
     fun say(s: String) { link?.say(s) }
+    private var fitted = ""
+    /** 这台换了屏：让三星的虚拟屏跟着改成一样大。旧版三星不认这句，画面照旧居中。 */
+    fun fit() {
+        val s = Duo.get("size"); if (phase != "on" || s == fitted) return
+        val (w, h) = s.split(',').takeIf { it.size == 3 } ?: return
+        fitted = s; link?.say("size $w $h")
+    }
     fun send(b: ByteArray) { link?.send(b) }
 
     // ---- 传视频 ----
 
-    /** 一个要传的视频。文件一直开着：断了从三星收到的地方接着传，离开这一页也不影响。 */
+    /** 一个要传的视频或一张图。文件一直开着：断了从三星收到的地方接着传，离开这一页也不影响。 */
     class Film(private val fd: android.os.ParcelFileDescriptor, val len: Long, val type: String, val face: android.graphics.Bitmap?) {
         val id = java.util.UUID.randomUUID().toString().replace("-", "")
         val file = java.io.FileInputStream(fd.fileDescriptor)
@@ -256,7 +263,7 @@ class DuoStay : Service() {
                     val b = ByteArray(32 * 1024); val o = s.outputStream; var told = 0L
                     while (at < f.len) {
                         if (f.gone) return false
-                        val n = f.file.read(b, 0, minOf(f.len - at, b.size.toLong()).toInt()); if (n < 0) throw IllegalStateException("这个视频读不全")
+                        val n = f.file.read(b, 0, minOf(f.len - at, b.size.toLong()).toInt()); if (n < 0) throw IllegalStateException("没读全")
                         o.write(b, 0, n); at += n; f.sent = at
                         val now = System.nanoTime(); if (now - told > 60_000_000) { told = now; main.post { face?.carry(f) } }
                     }
@@ -333,13 +340,13 @@ class DuoStay : Service() {
         private fun fail(s: String) { if (!closed) lost(this, s) }
 
         fun start() = run("cmd") {
-            val (w, h, dpi) = Duo.get("size").split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 } ?: throw IOException("屏幕尺寸没拿到")
+            val (w, h, dpi) = Duo.get("size").also { fitted = it }.split(',').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 3 } ?: throw IOException("屏幕尺寸没拿到")
             val c = open(JSONObject().put("k", "open").put("w", w).put("h", h).put("dpi", dpi).put("hevc", DuoCodec.hevc(false, w, h)).put("sid", Duo.get("sid")))
             c.soTimeout = 45_000
             val r = JSONObject(Duo.line(c.getInputStream()) ?: throw IOException("主机没有应答"))
             if (r.has("err")) throw IOException(r.getString("err"))
             val sid = r.getString("sid")
-            Duo.put("sid", sid)
+            Duo.put("sid", sid); pics = r.optBoolean("pics")
             val ctl = open(JSONObject().put("k", "c").put("sid", sid))
             run("ctl") { val o = ctl.getOutputStream(); val l = ArrayList<ByteArray>()
                 Duo.rush()
@@ -367,7 +374,7 @@ class DuoStay : Service() {
                 }
             }
             if (!seen) say("hide")
-            up()
+            up(); main.post { fit() }   // 连的这会儿他可能又展开、合上了
             c.soTimeout = 10_000   // 三秒问一声，十秒没动静就当断了，赶紧重接
             while (true) {
                 val t = Duo.line(c.getInputStream()) ?: break
@@ -550,6 +557,9 @@ class DuoStay : Service() {
             me?.say("apps") ?: return null
             return q.poll(2, TimeUnit.SECONDS)?.lines()?.filter { it.isNotEmpty() }
         }
+
+        /** 三星那边认不认图片带进度传：旧版只认视频。 */
+        @Volatile var pics = false
 
         /** 把一张图送过去，回来的是有没有替他按「粘贴」；失败会抛。别在主线程上叫。 */
         fun give(ctx: Context, u: android.net.Uri): Boolean {
