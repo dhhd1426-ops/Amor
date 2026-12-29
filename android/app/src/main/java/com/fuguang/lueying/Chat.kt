@@ -1147,13 +1147,13 @@ fun ChatPage(
             }
         }
         // 鲸鱼娘站在对话上面（不透字）；触摸照样落到下面的对话列表，点她、拖她由 WhaleTouch 转过去。只有「位置与大小」时她自己收
-        // 语音对话：夜海和光在她下面，顶栏和按钮在她上面
+        // 语音对话：沙球盖住整页，她先退场（语音页暂时不放人像）
         VoiceGate(
             onText = { said, _ -> val r = chat.voiceSay(said, scope, store); if (r == "新的一条") Whale.sent(said); Talk.log(r) },
             onBarge = { Speech.stopMessages(); if (chat.busy) chat.stop() },
         )
         if (Talk.open || Talk.shown > 0f) VoiceBackdrop(chat)
-        Whale.Stage(Modifier.fillMaxSize().graphicsLayer { alpha = tabA }.then(if (Whale.editing) Modifier.zIndex(5f) else Modifier.passTouches()))
+        Whale.Stage(Modifier.fillMaxSize().graphicsLayer { alpha = tabA * (1 - Talk.shown) }.then(if (Whale.editing) Modifier.zIndex(5f) else Modifier.passTouches()))
         if (Talk.open || Talk.shown > 0f) VoiceControls(chat, title)
         SendFlightLayer(flight)
         WhaleDressSheet()

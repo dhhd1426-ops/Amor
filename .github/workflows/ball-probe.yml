@@ -1,0 +1,113 @@
+name: Ball probe
+
+# 语音页的沙球在模拟器里摆三种屏看一遍。只在开发分支跑，不出安装包
+on:
+  push:
+    branches: [claude/project-thread-cvwq0z]
+    paths: ["android/ball-probe/**", "android/app/**", ".github/workflows/ball-probe.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ball-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: cp -r android/ball-probe /tmp/
+      # App 没改就用上次编的包，只重跑脚本
+      - uses: actions/cache@v4
+        id: apk
+        with:
+          path: /tmp/apk
+          key: ball-apk-${{ hashFiles('android/app/src/main/**', 'android/duo-server/**', 'android/ball-probe/*.kt', 'android/app/build.gradle.kts') }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      # EasyTier 的安卓库头一次要编十几分钟
+      - uses: actions/cache@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          path: android/app/build/duo-far
+          key: duo-far-x86_64-${{ hashFiles('android/duo-far/build.sh') }}
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.apk.outputs.cache-hit != 'true'
+      - name: Fonts
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          pip install --quiet fonttools
+          F=https://raw.githubusercontent.com/google/fonts/main/ofl; R=android/app/src/main/res/font; mkdir -p $R
+          get() { curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -o "$1" "$2"; }
+          get cg.ttf "$F/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf"
+          fonttools varLib.instancer cg.ttf wght=300 -o $R/cormorant_light_italic.ttf
+          get bm.ttf "$F/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf"
+          fonttools varLib.instancer bm.ttf wght=600 opsz=28 -o $R/bodoni_moda_semibold_italic.ttf
+          get dm.ttf "$F/dmsans/DMSans%5Bopsz%2Cwght%5D.ttf"
+          for w in 400:regular 500:medium 600:semibold; do fonttools varLib.instancer dm.ttf wght=${w%%:*} opsz=14 -o $R/dm_sans_${w##*:}.ttf; done
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          # 只在这里加：一个能从外面叫、能单独摆卡片的入口，正式的包里没有
+          cp ball-probe/BallProbe.kt app/src/main/java/com/fuguang/lueying/
+          sed -i 's#</application>#<receiver android:name=".BallProbe" android:exported="true" /></application>#' app/src/main/AndroidManifest.xml
+          make() { ./gradlew :app:assembleDebug -PmotionProbe=true --console=plain > build.log 2>&1; }
+          fail() { { grep -E "^e: " build.log | sed 's#file:.*lueying/##' | head -60 | paste -sd'~' | sed 's/~/%0A/g'; grep -A 12 "What went wrong" build.log | head -8; } | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+          make || { grep -qE "^e: " build.log && fail; sleep 45; make || fail; }
+      - run: mkdir -p /tmp/apk; [ -f /tmp/apk/a.apk ] || cp "$(ls android/app/build/outputs/apk/debug/*.apk | head -1)" /tmp/apk/a.apk
+      - run: pip install --quiet pillow; sudo apt-get update -q > /dev/null; sudo apt-get install -y -q ffmpeg > /dev/null
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          cores: 4
+          ram-size: 4096M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          disable-animations: false
+          script: timeout 900 python3 /tmp/ball-probe/probe.py /tmp/apk/a.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ball-probe
+          path: /tmp/tr
+          retention-days: 3
+      - name: Report
+        if: always()
+        run: |
+          python3 - <<'P'
+          import os
+          t = open("/tmp/tr/report.txt").read() if os.path.exists("/tmp/tr/report.txt") else "模拟器没跑起来"
+          for i in range(0, min(len(t), 9000), 1200):
+              print("::notice title=ball %02d::" % (i // 1200) + t[i:i + 1200].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          P
+      # 制品在开发那边下不下来，截图拼成一张塞进注解。一条注解最多 4096 字，一步最多 10 条，所以分四步
+      - name: Pictures 1
+        if: always()
+        run: python3 android/ball-probe/pic.py 0
+      - name: Pictures 2
+        if: always()
+        run: python3 android/ball-probe/pic.py 1
+      - name: Pictures 3
+        if: always()
+        run: python3 android/ball-probe/pic.py 2
+      - name: Pictures 4
+        if: always()
+        run: python3 android/ball-probe/pic.py 3
