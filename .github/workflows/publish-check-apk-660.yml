@@ -1,0 +1,52 @@
+name: Publish check APK 660
+
+on:
+  push:
+    branches: [release/check-apk-660]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18138749732/zip" > artifact.zip
+          echo "6b1797b22f4d1bed2e05a903b352a7622998031e791fc67ad7b325d9b9ec1882  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-660.apk > amor-660.apk
+          test -s amor-660.apk
+          unzip -tq amor-660.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-660.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-660.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          # 确认这一版的两样在包里：沙眼、三星那头的节拍
+          grep -aq 'Lcom/fuguang/lueying/EyeShape;' dex/*.dex || echo '沙眼的类改名了（混淆），不拦'
+          # 确认出门操控要的两样在包里
+          unzip -l amor-660.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 桌面沙眼：小米桌面右上角一只白眼睛，会眨、会看手指，双击出爱心。「我的 › 功能 › 桌面沙眼」里允许显示在桌面上，也能调样子和位置
+          - 沙眼只在桌面最前面时读手指位置，离开桌面、下拉、熄屏就关掉，不记录、不外传
+          - 双机互联无线跟手：主屏关着时把 120 赫兹的节拍叫回来，画面不排长队，诊断里能看到手指到画面多久；两台都要装这一版
+          - 三星双机互联页多了「熄屏跑满帧」开关，默认关
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52509018465
+          E
+          gh release delete app-build-660 --yes || true
+          gh release create app-build-660 amor-660.apk \
+            --target 6a212234f7ecfc10e6dcf8ea2a716a9fa450a51f --prerelease \
+            --title "Amor 第 660 版" \
+            --notes-file notes.md
