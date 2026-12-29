@@ -606,7 +606,7 @@ class DuoHost : Service() {
                     "recents" -> thread(name = "duo-recents") { runCatching { recents() } }
                     "apps" -> thread(name = "duo-names") { tell(c, "apps " + android.util.Base64.encodeToString(runCatching { names() }.getOrDefault(emptyList()).joinToString("\n").toByteArray(), android.util.Base64.NO_WRAP)) }
                     "undo" -> DuoDesk.away()
-                    "hide" -> { relays["v"]?.show(false); eyes = false; thread(name = "duo-hz") { runCatching { quick(false); rest() } } }
+                    "hide" -> { relays["v"]?.show(false); eyes = false; thread(name = "duo-hz") { runCatching { rest(); quick(false) } } }
                     "show" -> { relays["v"]?.show(true); eyes = true; thread(name = "duo-hz") { runCatching { quick(true); beat() } } }
                     "slow" -> choke()
                     "clock" -> tell(c, "clock ${System.nanoTime() / 1000}")   // 对表：小米拿它换算这边每一帧是几点出的
@@ -617,7 +617,7 @@ class DuoHost : Service() {
                 }
             }
             runCatching { c.close() }
-            if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂"); eyes = false; runCatching { quick(false); rest() } }
+            if (cmd === c) { cmd = null; relays.values.forEach { it.drop() }; if (!closed) Duo.note("${Duo.peer} 离开了，这边接着挂"); eyes = false; runCatching { rest(); quick(false) } }
         }
 
         /**
@@ -658,12 +658,13 @@ class DuoHost : Service() {
             if (!pulse() || lifted) return
             lifted = true
             Duo.note("三星的屏：" + DuoSh.shell("dumpsys SurfaceFlinger --displays | grep -oE '(powerMode|optimizationPolicy)=[^ ]+'").lines().joinToString(" ").take(160))
-            control(121, 1); Thread.sleep(1200)
-            if (pulse()) { control(121, 0); hz += "，空屏没解开"; Duo.note("空屏没把节拍叫回来，拆掉了") } else { hz += "，原来只有 60，已解开"; Duo.note("节拍叫回来了：$hz") }
+            control(121, 1); up = true; Thread.sleep(1200)
+            if (pulse()) { control(121, 0); up = false; hz += "，空屏没解开"; Duo.note("空屏没把节拍叫回来，拆掉了") } else { hz += "，原来只有 60，已解开"; Duo.note("节拍叫回来了：$hz") }
         }
         @Volatile private var eyes = false   // 对面正看着画面
-        private var lifted = false
-        @Synchronized private fun rest() { if (!eyes && lifted) { control(121, 0); lifted = false } }
+        private var lifted = false   // 这次看着的时候试过了
+        @Volatile private var up = false   // 空屏这会儿在
+        @Synchronized private fun rest() { if (!eyes && lifted) { control(121, 0); lifted = false; up = false } }
 
         /** 量一次节拍，回来的是有没有被限住。 */
         private fun pulse(): Boolean {
@@ -718,6 +719,7 @@ class DuoHost : Service() {
                     Duo.note("虚拟屏黑了，第 $blacks 次，正在叫醒")
                     runCatching { stayUp() }.onFailure { Duo.note("没叫醒：" + why(it)) }
                 }
+                if (tick % 10 == 0) DuoPower.taste(this@DuoHost, if (!eyes) null else if (up) "空屏在" else "空屏不在")
                 if (tick % 1200 == 0) cpu.acquire(3600_000L)
                 if (++tick % 300 == 0) Duo.note("已用 ${tick / 60} 分钟，$now，电量 ${battery()}%")
                 Thread.sleep(1000)

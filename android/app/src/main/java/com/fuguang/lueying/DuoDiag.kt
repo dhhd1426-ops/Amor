@@ -58,6 +58,7 @@ internal object DuoDiag {
         if (pm.isPowerSaveMode) out += Row("省电模式", "开着，会变卡", false)
         add("电量") { DuoPower.line(ctx) }
         if (host) add("供电") { DuoPower.way }
+        if (host) add("操控时耗电") { DuoPower.split() }
         add("网络") {
             val cm = ctx.getSystemService(ConnectivityManager::class.java)
             val c = cm.getNetworkCapabilities(cm.activeNetwork)
