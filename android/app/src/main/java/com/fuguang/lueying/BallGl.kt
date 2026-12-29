@@ -201,7 +201,7 @@ internal class BallGl(private val text: (String) -> String, private val inp: Bal
             val w0 = r.w * (1 + n(.14, 12) * .8) * (1 + OPEN * e); val w1 = r.ww * (1 + n(.18, 13) * .45) * (1 + OPEN * e); val sk = .22 * wild; val op = .35 * n(.11, 14)
             val m0 = sin(a0) * .5; val m1 = sin(a1) * .5; val m2 = sin(a2) * .5
             for (i in 0..TN) {
-                val th = i / TN.toDouble() * 6.2831853; val w = w0 + w1 * (sin(th + p0) * .65 + sin(2 * th - q2) * .5); val tw = sin(th * 2 + q2)
+                val th = i / TN.toDouble() * 6.2831853; val w = w0 + w1 * (sin(th + p0) * .65 + sin(2 * th - q1) * .5); val tw = sin(th * 2 + q2)
                 for (j in 0 until VN) {
                     val v = j / (VN - 1.0) * 2 - 1; val a = th + v * sk * tw
                     var x = cos(a) + c1 * sin(2 * a + p0) + c2 * cos(3 * a + q0); var y = sin(a) + c1 * cos(2 * a + p1) + c2 * sin(3 * a + q1); var z = c1 * 1.5 * sin(2 * a + p2) + c2 * 1.3 * cos(3 * a + q2) + v * w
