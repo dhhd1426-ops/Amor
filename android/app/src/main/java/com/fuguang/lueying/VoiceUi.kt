@@ -114,7 +114,7 @@ private object Fx {
  * 三种屏怎么摆（dp）。沙球的圆心永远是屏幕正中，大小 = 正中到上下左右最近的字和钮还有多远，不写死，折叠屏开合当场重算。
  * 宽屏三个钮竖到右手边，底下腾给沙球；又宽又矮（手机横过来）时字幕也挪到左边。
  */
-private class Plan(w: Dp, h: Dp, top: Dp, bottom: Dp) {
+private class VoicePlan(w: Dp, h: Dp, top: Dp, bottom: Dp) {
     val wide = w >= 600.dp
     val low = wide && h < 560.dp
     val gap = if (h < 800.dp) 22.dp else 36.dp   // 字幕和三个钮之间，提示也写在这儿
@@ -217,7 +217,7 @@ internal fun VoiceBackdrop(chat: ChatState) {
             },
     ) {
         val e = edges()
-        val unit = with(LocalDensity.current) { Plan(maxWidth, maxHeight, e.calculateTopPadding(), e.calculateBottomPadding()).unit.toPx() }
+        val unit = with(LocalDensity.current) { VoicePlan(maxWidth, maxHeight, e.calculateTopPadding(), e.calculateBottomPadding()).unit.toPx() }
         SideEffect { inp.unit = unit }
         BallSky(inp, unit)
     }
@@ -250,7 +250,7 @@ internal fun VoiceControls(chat: ChatState, title: String) {
     BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = (a * 1.4f - .4f).coerceIn(0f, 1f) }) {
         val e = edges(); val dir = LocalLayoutDirection.current
         val top = e.calculateTopPadding(); val bottom = e.calculateBottomPadding(); val left = e.calculateStartPadding(dir); val right = e.calculateEndPadding(dir)
-        val plan = Plan(maxWidth, maxHeight, top, bottom)
+        val plan = VoicePlan(maxWidth, maxHeight, top, bottom)
         val up = Modifier.graphicsLayer { alpha = rise; translationY = (1 - rise) * 14.dp.toPx() }
         // 顶栏：收起 · 背景颜色 · 名字 + 状态点 · 识别来源
         Box(Modifier.padding(start = left, top = top, end = right).fillMaxWidth().height(64.dp).padding(horizontal = 12.dp).then(up)) {
