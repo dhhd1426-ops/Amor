@@ -52,7 +52,7 @@ jobs:
           # 和：发一条广播就在桌面上演一个玩法
           python3 - <<'P'
           f='app/src/main/java/com/fuguang/lueying/DeskEye.kt';s=open(f).read();a='        HideBar.init(app); Duo.init(app)\n';assert s.count(a)==1
-          s=s.replace(a,a+'        app.registerReceiver(object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { val n = i.getStringExtra("n").orEmpty(); if (n == "sheet") open() else if (n == "big") { move(2, 110); move(0, 62); move(1, 60) } else if (n == "small") { move(2, 43); move(0, 25); move(1, 22) } else if (n == "diag") android.util.Log.i("EYEDIAG", diag(app)) else view?.demo(n) } }, IntentFilter("eye.demo"), Context.RECEIVER_EXPORTED)\n')
+          s=s.replace(a,a+'        app.registerReceiver(object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { val n = i.getStringExtra("n").orEmpty(); if (n == "sheet") open() else if (n == "big") { move(2, 110); move(0, 62); move(1, 60) } else if (n == "small") { move(2, 43); move(0, 25); move(1, 22) } else if (n == "one") style(look.copy(pair = false)) else if (n == "two") style(look.copy(pair = true)) else if (n == "diag") android.util.Log.i("EYEDIAG", diag(app)) else view?.demo(n) } }, IntentFilter("eye.demo"), Context.RECEIVER_EXPORTED)\n')
           open(f,'w').write(s)
           P
           # 拉模型偶尔 503，隔一会儿再来一次
@@ -64,34 +64,6 @@ jobs:
           name: probe-apk
           path: /tmp/apk/a.apk
           retention-days: 1
-
-  busy:
-    needs: apk
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        eye: ["true", "false"]
-        n: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
-        with:
-          name: probe-apk
-          path: /tmp/apk
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 36
-          arch: x86_64
-          target: google_apis
-          cores: 4
-          ram-size: 4096M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: timeout 600 python3 android/eye-probe/busy.py /tmp/apk/a.apk ${{ matrix.eye }}
 
   eye:
     needs: apk

@@ -33,7 +33,7 @@ def cold(k): sh(f"am force-stop {P}"); time.sleep(2); say("冷启动", k, sh(f"a
 anr("第一次打开")
 sh("input keyevent 3"); time.sleep(5); say("回桌面", front(), "开着触摸屏", reading(), "eye", sh("pidof amor_eye")); pic("1-home")
 say("窗口", re.findall(r"Window\{\S+ u0 Amor 沙眼\}", sh("dumpsys window windows"))[:1], sh("dumpsys window windows | grep -A12 '沙眼' | grep -E 'mAttrs|alpha|Frame' | head -5"))
-E = (int(W - 80 * D), 0, W, int(50 * D))
+E = (int(W - 140 * D), 0, W, int(50 * D))
 pic("2-rest", E)
 for n, x, y in (("left", 20, 60), ("down", W - 25 * D, H * .55), ("leftdown", 60, H * .5), ("right", W - 4, 70)):
     mouse(x, y, 1); time.sleep(.35); pic("3-" + n, E); mouse(x, y, 0); time.sleep(.55); pic("3-" + n + "-lift", E); time.sleep(2.2)
@@ -96,9 +96,13 @@ for n, w, h, d in (("open", 1866, 1408, 320), ("fold", 1080, 1707, 364)):
     sh(f"wm size {w}x{h}; wm density {d}"); time.sleep(5); sh("input keyevent 3"); time.sleep(5); pic("8-" + n, None, 700); say(n, front(), reading())
 
 sh("wm size 884x1920; wm density 354"); time.sleep(5); sh("input keyevent 3"); time.sleep(4)
-sh("am broadcast -a eye.demo --es n big"); time.sleep(1); B = (int(W - 135 * D), 0, W, int(115 * D))
+sh("am broadcast -a eye.demo --es n big"); time.sleep(1); B = (int(W - 345 * D), 0, W, int(115 * D))
 for n in ("助理", "会困", "偷看", "双机", "进度", "天气", "到点", "听歌", "养熟", "节日"):
     sh(f"am broadcast -a eye.demo --es n {n}"); time.sleep({"会困": 1.6, "天气": .9, "双机": .1, "养熟": .3}.get(n, .8)); pic("d-" + n, B); time.sleep(4.5)
+for n, l in (("对眼", (.9,)), ("媚眼", (.35,)), ("怀疑", (.8, 1.7)), ("硬撑", (2.2, 2.9, 4.3)), ("电量", (1.2,))):
+    for k in l: sh(f"am broadcast -a eye.demo --es n {n}"); time.sleep(k); pic(f"e-{n}{k}", B); time.sleep(8 if n == "硬撑" else 5)
+for n, x, y in (("中间", W - 95 * D, 70 * D), ("左边", 20, H * .5), ("右下", W - 6, H * .3)): mouse(x, y, 1); time.sleep(.4); pic("e-手指" + n, B); mouse(x, y, 0); time.sleep(3)
+sh("am broadcast -a eye.demo --es n one"); time.sleep(2.5); pic("e-一只", B); sh("am broadcast -a eye.demo --es n two"); time.sleep(2.5); pic("e-换回一对", B)
 sh("am broadcast -a eye.demo --es n small")
 sh(f"am start -n {P}/.MainActivity"); time.sleep(4); sh("am broadcast -a eye.demo --es n sheet"); time.sleep(3); pic("9-设置", None, 700)
 for n, w, h, d in (("9-展开", 1866, 1408, 320), ("9-合上", 1080, 1707, 364)): sh(f"wm size {w}x{h}; wm density {d}"); time.sleep(6); sh("am broadcast -a eye.demo --es n sheet"); time.sleep(2); pic(n, None, 700)

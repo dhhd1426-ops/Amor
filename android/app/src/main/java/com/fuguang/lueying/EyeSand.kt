@@ -34,7 +34,7 @@ internal class EyeSand(ctx: Context, shot: Bitmap, private val left: Int, privat
 
     init {
         val w = shot.width; val h = shot.height; val px = IntArray(w * h); shot.getPixels(px, 0, w, 0, 0, w, h)
-        step = max(1, ceil(sqrt(px.count { it ushr 24 > 90 } / 7000.0)).toInt())
+        step = max(1, ceil(sqrt(px.count { it ushr 24 > 90 } / (if (w > 2 * h) 12000.0 else 7000.0))).toInt())
         val g = ArrayList<Float>(); val c = ArrayList<Boolean>()
         for (y in 0 until h step step) for (x in 0 until w step step) {
             val p = px[y * w + x]; if (p ushr 24 <= 90) continue

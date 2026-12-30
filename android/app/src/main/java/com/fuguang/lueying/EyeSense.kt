@@ -45,6 +45,9 @@ import kotlin.random.Random
 internal object EyeSense {
     val NAMES = listOf("电量", "消息", "助理", "会困", "看光", "摸它", "摇晕", "偷看", "双机", "进度", "天气", "到点", "听歌", "图标", "养熟", "沙化", "节日")
 
+    /** 一对眼才有的。 */
+    val PAIR = listOf("对眼", "媚眼", "怀疑", "硬撑")
+
     val mood = EyeMood()
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -212,6 +215,10 @@ internal object EyeSense {
         if (has("会困") && mood.night > .1f) { l += { v.doze() }; l += { v.doze() } }
         if (has("偷看")) l += { v.sneak() }
         if (has("养熟")) { if (days >= 3) l += { v.wink() }; if (days >= 7) l += { v.arch() }; if (days >= 15) l += { v.show(EyeView.STAR) } }
+        if (DeskEye.look.pair) {
+            if (has("对眼")) l += { v.play(EyeView.CROSS) }; if (has("媚眼")) l += { v.play(EyeView.WINK) }; if (has("怀疑")) l += { v.play(EyeView.DOUBT) }
+            if (has("硬撑") && mood.night > .1f) l += { v.play(EyeView.NOD) }
+        }
         if (l.isEmpty()) return
         acted = now; gap = (20_000L + Random.nextLong(25_000L)) * if (desk) 1 else 4; l.random()()
     }
