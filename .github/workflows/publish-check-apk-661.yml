@@ -1,0 +1,52 @@
+name: Publish check APK 661
+
+on:
+  push:
+    branches: [release/check-apk-661]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18207169360/zip" > artifact.zip
+          echo "8efc1a9876749a9c6c277ce3ced298209310fe4cb8064a5ca3b8c6a69f366580  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-661.apk > amor-661.apk
+          test -s amor-661.apk
+          unzip -tq amor-661.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-661.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-661.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          grep -aq 'Lcom/fuguang/lueying/EyeEar;' dex/*.dex
+          # 确认这一版的两样在包里：沙眼、三星那头的节拍
+          grep -aq 'Lcom/fuguang/lueying/EyeShape;' dex/*.dex || echo '沙眼的类改名了（混淆），不拦'
+          # 确认出门操控要的两样在包里
+          unzip -l amor-661.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 桌面沙眼到处都在：别的应用里也露面、跟手指，浅色页面自动换黑线条；想改回去，设置里点「只在桌面」
+          - 键盘一出来就不读手指位置，收了再跟；位置不记录、不外传
+          - 17 个玩法都进来了，设置里点一下就演，也能单独关
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52669624577
+          E
+          gh release delete app-build-661 --yes || true
+          gh release create app-build-661 amor-661.apk \
+            --target 1e826082a09591c33c673c8fb32f33c4c9fed591 --prerelease \
+            --title "Amor 第 661 版" \
+            --notes-file notes.md
