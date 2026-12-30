@@ -2,9 +2,13 @@
 import base64, io, re, subprocess, sys, time
 from PIL import Image
 P = "com.fuguang.lueying"; KEY = "a" * 64
-def sh(c): return subprocess.run(["adb", "shell", c], capture_output=True, text=True, errors="replace").stdout.strip()
+def sh(c):
+    try: return subprocess.run(["adb", "shell", c], capture_output=True, text=True, errors="replace", timeout=45).stdout.strip()
+    except subprocess.TimeoutExpired: print("EYELOG 卡住了：", c[:160], flush=True); return ""
 def say(*a): print("EYELOG", *a, flush=True)
-def shot(): return Image.open(io.BytesIO(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)).convert("RGB")
+def shot():
+    try: return Image.open(io.BytesIO(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=45).stdout)).convert("RGB")
+    except Exception as e: print("EYELOG 截不了图：", type(e).__name__, flush=True); return Image.new("RGB", (884, 1920))
 def pic(n, box=None, w=420):
     i = shot(); i = i.crop(box) if box else i; i.thumbnail((w, 900)) if not box else None; b = io.BytesIO(); i.save(b, "JPEG", quality=80); t = base64.b64encode(b.getvalue()).decode()
     for k in range(0, len(t), 4000): print(f"PIC {n} {t[k:k + 4000]}", flush=True)

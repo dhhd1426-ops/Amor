@@ -69,6 +69,10 @@ jobs:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -87,4 +91,4 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: timeout 1300 python3 /tmp/probe.py /tmp/apk/a.apk
+          script: timeout 1700 python3 /tmp/probe.py /tmp/apk/a.apk
