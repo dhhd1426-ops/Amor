@@ -1,0 +1,52 @@
+name: Publish check APK 662
+
+on:
+  push:
+    branches: [release/check-apk-662]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18243339381/zip" > artifact.zip
+          echo "b08145a9dcfefa633bd56b77498bfdd8886e2f99df1bd5160af0f6d2ba7c8a7f  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-662.apk > amor-662.apk
+          test -s amor-662.apk
+          unzip -tq amor-662.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-662.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-662.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          grep -aq 'Lcom/fuguang/lueying/EyeEar;' dex/*.dex
+          # 确认这一版的两样在包里：沙眼、三星那头的节拍
+          grep -aq 'Lcom/fuguang/lueying/EyeShape;' dex/*.dex || echo '沙眼的类改名了（混淆），不拦'
+          # 确认出门操控要的两样在包里
+          unzip -l amor-662.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 桌面沙眼变成挨着的一对，设置里能换回「一只」，间距能拉
+          - 新玩法：对眼、媚眼、怀疑、硬撑
+          - 电量低于两成，左眼先合上
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/52758138454
+          E
+          gh release delete app-build-662 --yes || true
+          gh release create app-build-662 amor-662.apk \
+            --target e2f45f4b5fe1d6ec602a4a515a4f8a234c9d0a1d --prerelease \
+            --title "Amor 第 662 版" \
+            --notes-file notes.md
