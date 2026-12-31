@@ -52,7 +52,10 @@ internal fun TasksPage(onBack: () -> Unit) {
 
     var keep by remember { mutableStateOf(PactKeeper.wanted(ctx)) }
     var tick by remember { mutableIntStateOf(0) }
-    val steps = remember(Keep.ver, tick, keep) { if (keep) Keep.needs(ctx) else emptyList() }
+    // 有等着响的闹钟、倒计时：把会让它不响的也列在这儿（里头已经含着后台那几步）
+    val steps = remember(Keep.ver, tick, keep) {
+        if (Rings.all.any { RingData.next(it, System.currentTimeMillis()) > 0 }) Rings.needs(ctx) else if (keep) Keep.needs(ctx).map { s -> Rings.Fix(s.title, s.note) { s.go(it) } } else emptyList()
+    }
     Column(Modifier.widthIn(max = 560.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
         CardPageHead("定时任务", onBack = onBack)
         KCard {
@@ -63,7 +66,7 @@ internal fun TasksPage(onBack: () -> Unit) {
                     PactKeeper.sync(ctx)
                 }
             })
-            steps.forEach { s -> KRow(s.title, sub = s.note, value = "去授权", divider = true, onClick = { s.go(ctx); tick++ }) }
+            steps.forEach { s -> KRow(s.title, sub = s.note.ifEmpty { null }, value = "去授权", divider = true, onClick = { s.go(ctx); tick++ }) }
         }
         if (Pacts.all.isEmpty()) {
             Txt("把任务交给时间", Page.ink.copy(alpha = .8f), 16.sp, Modifier.fillMaxWidth().padding(top = 30.dp, bottom = 26.dp), align = TextAlign.Center, spacing = 1.sp)

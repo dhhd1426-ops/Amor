@@ -72,14 +72,10 @@ fun ClipCards(links: List<String>) {
     if (links.isEmpty()) return
     Column(Modifier.padding(top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         links.forEach { l ->
-            // 闹钟卡、日程卡（ClockCards.kt）也挂在这里
-            if (isClockCard(l)) { ClockCard(l); return@forEach }
-            // 闹钟卡、计时卡（LifeCard.kt）
-            if (RingData.isRef(l)) { androidx.compose.runtime.key(l) { LifeChatCard(l) }; return@forEach }
-            // 步骤卡（CookCard.kt）
-            if (CookData.isRef(l)) { androidx.compose.runtime.key(l) { CookChatCard(l) }; return@forEach }
-            // 天气卡（WxCard.kt）
-            if (Wx.isRef(l)) { androidx.compose.runtime.key(l) { WxChatCard(l) }; return@forEach }
+            // 日程卡（ClockCards.kt）也挂在这里
+            if (isCalCard(l)) { CalCard(l); return@forEach }
+            // 以前的天气、闹钟、计时、步骤卡：读成一行字（OldCards.kt）
+            if (OldCards.isRef(l)) { OldCard(l); return@forEach }
             VideoStore.clip(l)?.let { ClipCard(it) }
             // 网盘分享也挂在这里（方案三「聊天卡片」）；重开 App 后第一次看到就重新打开
             if (VideoStore.clip(l) == null) androidx.compose.runtime.remember(l) { PanStore.item(l) ?: PanStore.offer(l) }?.let { PanCard(it) }

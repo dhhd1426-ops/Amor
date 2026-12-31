@@ -16,9 +16,9 @@ import org.json.JSONObject
 
 /**
  * 她手边的闹钟和日历（原型 CDpQRxvKNs1HdRh6VLCZtx）。
- * 闹钟、倒计时：Amor 自己响（Rings.kt），卡片是 LifeCard.kt。第 640 版以前是定进系统时钟的（卡片前缀 alarm:），那些旧闹钟仍在系统时钟里，关的时候两边都找。
+ * 闹钟、倒计时：Amor 自己响（Rings.kt），聊天里没有卡，看、改、关都是跟她说。第 640 版以前是定进系统时钟的，那些旧闹钟仍在系统时钟里，关的时候两边都找。
  * 日历：查、加、改、删系统日历里的日程，提醒交给系统日历；加的时候她可以写一句到点想对你说的话，到点用她的通知发出来。
- * 每次在聊天里落一张卡（ClockCards.kt），卡的数据放在消息的 clips 里：alarm:{…} / cal:{…}。
+ * 日程在聊天里落一张卡（ClockCards.kt），卡的数据放在消息的 clips 里：cal:{…}。
  */
 object ClockTools {
     const val ALARM = "set_alarm"
@@ -30,7 +30,6 @@ object ClockTools {
     const val EDIT = "calendar_edit"
     const val DEL = "calendar_delete"
     val names = setOf(ALARM, TIMER, NEXT, OFF, LIST, ADD, EDIT, DEL)
-    const val P_ALARM = "alarm:"
     const val P_CAL = "cal:"
 
     private var app: Context? = null
@@ -47,9 +46,9 @@ object ClockTools {
                 "label" to str("闹钟的名字，几个字，如：起床、吃药"),
                 "days" to JSONObject().put("type", "array").put("items", JSONObject().put("type", "integer")).put("description", "每周重复哪几天：1=周一 … 7=周日；只响一次就不写"),
                 "mode" to str("voice = 你开口叫他（默认，叫三遍再接铃声），ring = 只放铃声，vibrate = 只震动"), "say" to str("响的时候你开口对他说的一句话，用你自己的口吻，别写几点"))),
-        ToolSpec(TIMER, "倒计时：过一段时间响一下提醒他。「倒计时 3 分钟」「二十分钟后叫我」「3 分钟后提醒我领券」都用它。",
+        ToolSpec(TIMER, "倒计时：过一段时间响一下提醒他。「倒计时 3 分钟」「二十分钟后叫我」「3 分钟后提醒我领券」都用它。要加时间、改时间：先用 $OFF 停掉旧的，按剩下的算好再定一个。",
             obj("seconds" to int("多少秒，3 分钟写 180；最长 24 小时"), "label" to str("到点要干什么，用他的原话，去掉「倒计时」「提醒我」这类字，如「王者荣耀领活动券」；他只说了时长就不写，别替他编"),
-                "short" to str("到点时卡片上的大字，不超过 5 个字，如「领活动券」「关火」"), "say" to str("到点你开口对他说的一句话，把要做的事说清楚"), req = listOf("seconds"))),
+                "short" to str("到点时屏幕上的大字，不超过 5 个字，如「领活动券」「关火」"), "say" to str("到点你开口对他说的一句话，把要做的事说清楚"), req = listOf("seconds"))),
         ToolSpec(NEXT, "看他有哪些闹钟和正在走的倒计时（带 id），以及别的 App 里下一个要响的闹钟。", obj()),
         ToolSpec(OFF, "关掉一个闹钟，或停掉一个倒计时：给 id，或者几点、名字。",
             obj("id" to str("闹钟或倒计时的 id"), "time" to str("要关的那个是几点，如 09:00"), "label" to str("或者按名字找"))),
@@ -71,7 +70,9 @@ object ClockTools {
         "你能帮${call}定闹钟和倒计时，到点手机会响、锁屏会弹出来；也能看、加、改、删他手机日历里的日程，到点系统会提醒他。" +
             "要手机响铃的用 $ALARM，过多久提醒的用 $TIMER；闹钟哪天都能定，照现在的时间算清是哪天写进 date。要改或关先用 $NEXT 看清是哪个。" +
             "说到具体时间就照他当地的时间算，「明早」「周三下午」这种换成具体日期再用。改、删日程只在他明说时做，删之前没把握是哪件就先问。" +
-            "每次聊天里都会落一张卡，时间地点卡上都有，回复里不用再一条条念，说一两句要紧的就好。权限没给就如实说，告诉他在设置里给 Amor 打开日历权限。"
+            "闹钟和倒计时聊天里没有卡片，他看不到你定成了什么：定好、改好、关掉都用一句话说清几点、响什么。日程会落一张卡，时间地点卡上都有，不用再一条条念。" +
+            "${call}要动手做一样东西（做菜、冲咖啡、装家具），就用话一步一步带：先说要备什么、用量多少和第一步，他说好了再说下一步；他要一次看全就一次写全。时间、用量写准，没把握的先查。要干等的那步，他开始等了就用 $TIMER 定上，say 写到点该做什么。" +
+            "日历权限没给就如实说，告诉他在设置里给 Amor 打开日历权限。"
 
     private val zone get() = ZoneId.systemDefault()
     private val WEEK = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -91,10 +92,10 @@ object ClockTools {
     suspend fun run(n: String, a: JSONObject, pid: String, onCard: (String) -> Unit): ToolOut {
         val ctx = app ?: return ToolOut("这会儿用不了")
         return when (n) {
-            ALARM -> alarm(ctx, a, pid, onCard)
-            TIMER -> timer(ctx, a, pid, onCard)
+            ALARM -> alarm(ctx, a, pid)
+            TIMER -> timer(ctx, a, pid)
             NEXT -> next(ctx, a)
-            OFF -> off(ctx, a, onCard)
+            OFF -> off(ctx, a)
             else -> {
                 val write = n != LIST
                 val perms = if (write) arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR) else arrayOf(Manifest.permission.READ_CALENDAR)
@@ -109,10 +110,10 @@ object ClockTools {
     internal suspend fun gaps(ctx: Context): String {
         if (android.os.Build.VERSION.SDK_INT >= 33) Perms.need(ctx, Manifest.permission.POST_NOTIFICATIONS)
         val n = runCatching { Rings.needs(ctx) }.getOrDefault(emptyList())
-        return if (n.isEmpty()) "" else "还有 ${n.size} 样没开，可能不响：" + n.joinToString("、") { it.title } + "。请他点开那张卡，底下点一下就能去开。"
+        return if (n.isEmpty()) "" else "还有 ${n.size} 样没开，可能不响：" + n.joinToString("、") { it.title } + "。请他打开侧栏的「定时任务」，在最上面点一下就能去开。"
     }
 
-    private suspend fun alarm(ctx: Context, a: JSONObject, pid: String, onCard: (String) -> Unit): ToolOut {
+    private suspend fun alarm(ctx: Context, a: JSONObject, pid: String): ToolOut {
         Rings.init(ctx); val old = a.optString("id").trim().takeIf { it.isNotEmpty() }?.let { Rings.get(it) ?: return ToolOut("没有 id 是 $it 的闹钟，先用 $NEXT 看看") }
         val m = TIME.find(a.optString("time")); if (m == null && old == null) return ToolOut("时间没看懂，写成 07:00 这样")
         val h = m?.groupValues?.get(1)?.toInt()?.coerceIn(0, 23) ?: old!!.h; val mi = (if (m == null) old!!.m else m.groupValues[2].ifEmpty { "0" }.toInt()).coerceIn(0, 59)
@@ -125,22 +126,22 @@ object ClockTools {
         // 换了要做的事却没给新的话：旧那句不能再用
         val say = if (a.has("say")) a.optString("say").trim().take(120) else if (label != base.label) "" else base.say
         val r = RingData.settle(base.copy(label = label, say = say, h = h, m = mi, mode = mode, on = true, days = days ?: if (want != null) emptyList() else base.days, date = want?.toString() ?: base.date), now)
-        Rings.put(r); onCard(RingData.ref(r.copy(made = now)))
+        Rings.put(r)
         val w = RingData.whenWord(r, now); note(ALARM, a, (if (old == null) "定了闹钟" else "改了闹钟") + " · $w ${RingData.hm(h, mi)}")
-        return ToolOut((if (old == null) "定好了" else "改好了") + "：$w ${RingData.hm(h, mi)}" + (if (label.isNotEmpty()) "「$label」" else "") + "，再过 ${RingData.span(RingData.next(r, now) - now)}响（id ${r.id}）。聊天里有一张闹钟卡，他能在上面改时间、开关。" + gaps(ctx))
+        return ToolOut((if (old == null) "定好了" else "改好了") + "：$w ${RingData.hm(h, mi)}" + (if (label.isNotEmpty()) "「$label」" else "") + "，再过 ${RingData.span(RingData.next(r, now) - now)}响（id ${r.id}）。用一句话告诉他。" + gaps(ctx))
     }
 
-    private suspend fun timer(ctx: Context, a: JSONObject, pid: String, onCard: (String) -> Unit): ToolOut {
+    private suspend fun timer(ctx: Context, a: JSONObject, pid: String): ToolOut {
         Rings.init(ctx); val sec = a.optLong("seconds", 0); if (sec <= 0) return ToolOut("seconds 要写成大于 0 的秒数"); if (sec > 86_400) return ToolOut("倒计时最长 24 小时，更久的用 $ALARM 写明哪天几点")
         val label = a.optString("label").trim().take(20); val now = System.currentTimeMillis(); val v = sec * 1000
         val say = a.optString("say").trim().take(120).ifEmpty { if (label.isEmpty()) "时间到了。" else "时间到了，$label。" }
         val r = Ring(Rings.newId(), true, RingData.timerName(label, sec), a.optString("short").trim().take(6), say, total = v, left = v, endAt = now + v, who = pid, made = now)
-        Rings.put(r); onCard(RingData.ref(r)); note(TIMER, a, "倒计时 ${RingData.length(sec)}" + (if (label.isEmpty()) "" else " · $label"))
-        return ToolOut("开始了：${RingData.length(sec)}后响" + (if (label.isEmpty()) "" else "「$label」") + "（id ${r.id}）。聊天里有一张计时卡在走，不用再念一遍时间。" + gaps(ctx))
+        Rings.put(r); note(TIMER, a, "倒计时 ${RingData.length(sec)}" + (if (label.isEmpty()) "" else " · $label"))
+        return ToolOut("开始了：${RingData.length(sec)}后响" + (if (label.isEmpty()) "" else "「$label」") + "（id ${r.id}）。用一句话告诉他。" + gaps(ctx))
     }
 
     /** 先在 Amor 自己的里面找；没有再交给系统时钟按几点 / 按字找（第 640 版以前定的都在那边，有的时钟会弹一下确认）。 */
-    private fun off(ctx: Context, a: JSONObject, onCard: (String) -> Unit): ToolOut {
+    private fun off(ctx: Context, a: JSONObject): ToolOut {
         val m = Regex("(\\d{1,2})[:：点](\\d{0,2})").find(a.optString("time"))
         val label = a.optString("label").trim(); val id = a.optString("id").trim()
         Rings.init(ctx); val now = System.currentTimeMillis()
@@ -151,8 +152,9 @@ object ClockTools {
         if (hit.size > 1) return ToolOut("对得上的有 ${hit.size} 个，问清是哪个再带 id 关：" + hit.joinToString("；") { ringText(it, now) })
         hit.firstOrNull()?.let { x ->
             if (Rings.ringing == x.id) Rings.stop(x.id)
-            val y = if (x.timer) x.copy(endAt = 0, left = RingData.left(x, now)) else x.copy(on = false, again = 0)
-            Rings.put(y); onCard(RingData.ref(y.copy(made = now))); note(OFF, a, (if (x.timer) "停了计时 · " + x.label else "关了闹钟 · " + RingData.hm(x.h, x.m)))
+            // 停掉的倒计时没有地方能接着走，直接收掉；闹钟关着留下，说一声还能打开
+            if (x.timer) Rings.drop(x.id) else Rings.put(x.copy(on = false, again = 0))
+            note(OFF, a, (if (x.timer) "停了计时 · " + x.label else "关了闹钟 · " + RingData.hm(x.h, x.m)))
             return ToolOut((if (x.timer) "停下了：" else "关掉了：") + (if (x.timer) x.label else RingData.whenWord(x, now) + " " + RingData.hm(x.h, x.m)) + "。")
         }
         if (id.isNotEmpty()) return ToolOut("没有 id 是 $id 的，先用 $NEXT 看看")
@@ -166,9 +168,8 @@ object ClockTools {
                 .putExtra(AlarmClock.EXTRA_IS_PM, h >= 12)
         } else i.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_LABEL).putExtra(AlarmClock.EXTRA_MESSAGE, label)
         try { ctx.startActivity(i) } catch (e: Exception) {
-            return ToolOut("没关成：" + (if (e is android.content.ActivityNotFoundException) "手机上的时钟不认这个" else e.message ?: e.javaClass.simpleName).take(60) + "。如实说，请他点闹钟卡在时钟里关。")
+            return ToolOut("没关成：" + (if (e is android.content.ActivityNotFoundException) "手机上的时钟不认这个" else e.message ?: e.javaClass.simpleName).take(60) + "。如实说，请他打开手机的时钟自己关。")
         }
-        onCard(P_ALARM + JSONObject().put("t", hm.ifEmpty { label.take(8) }).put("w", if (hm.isNotEmpty() && label.isNotEmpty()) label else "").put("l", if (hm.isEmpty()) "" else label).put("off", true).put("at", System.currentTimeMillis()))
         note(OFF, a, "关了闹钟 · " + hm.ifEmpty { "「$label」" })
         return ToolOut("交给时钟关掉了 ${hm.ifEmpty { "「$label」" }} 那个。有的时钟会弹一下让他确认，或者有好几个对得上时让他挑，提一句就好。")
     }

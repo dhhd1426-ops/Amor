@@ -10,14 +10,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /*
- * 闹钟和倒计时（原型 7qvkRGVDxHQo2CcweyCreE）。这个文件是纯逻辑（RingDataTest 守着）：一件到点要响的事存什么、下次什么时候响、卡片上写什么。
- * 定闹钟、响铃在 Rings.kt，锁屏上那一页在 RingPage.kt，聊天里的卡在 LifeCard.kt。
+ * 闹钟和倒计时（原型 7qvkRGVDxHQo2CcweyCreE）。这个文件是纯逻辑（RingDataTest 守着）：一件到点要响的事存什么、下次什么时候响、怎么说。
+ * 定闹钟、响铃在 Rings.kt，锁屏上那一页在 RingPage.kt。聊天里没有卡（2026-12-31 砍了），旧消息里的引用由 OldCards.kt 读成字。
  */
 
 /** 一件到点要响的事。倒计时：正在走 = [endAt] 有值，停着 = 看 [left]。闹钟：只响一次的一定写明 [date]，过了就自己关上，不会第二天又响。 */
 data class Ring(
     val id: String, val timer: Boolean, val label: String,
-    /** 倒计时到点时卡片上的大字；空的就写「到点了」。 */ val short: String = "",
+    /** 倒计时到点时屏幕上的大字；空的就写「到点了」。 */ val short: String = "",
     /** 到点要说的一句。 */ val say: String = "",
     val h: Int = 7, val m: Int = 0, val days: List<Int> = emptyList(), val date: String = "", val on: Boolean = true,
     /** 0 铃声，1 她的声音，2 只震动。 */ val mode: Int = 1,
@@ -30,9 +30,8 @@ data class Ring(
 
 object RingData {
     const val PREFIX = "ring:"
-    fun isRef(l: String) = l.startsWith(PREFIX)
-    fun ref(r: Ring) = PREFIX + r.json()
-    fun parse(l: String): Ring? = if (!isRef(l)) null else runCatching { read(JSONObject(l.removePrefix(PREFIX))) }.getOrNull()
+    /** 旧消息里闹钟卡、计时卡的引用。 */
+    fun parse(l: String): Ring? = if (!l.startsWith(PREFIX)) null else runCatching { read(JSONObject(l.removePrefix(PREFIX))) }.getOrNull()
 
     fun read(o: JSONObject): Ring {
         val d = o.optJSONArray("d")
@@ -102,11 +101,11 @@ object RingData {
     /** 「倒计时 3 分钟」没说要干什么：名字就写时长，不替他编。 */
     fun timerName(label: String, sec: Long) = label.trim().ifEmpty { length(sec) }
 
-    /** 放了很久、不会再响的不再留着（卡片自己存着当时的样子）。 */
-    fun stale(r: Ring, now: Long) = next(r, now) == 0L && now - r.made > 14 * 86_400_000L && !(r.timer && !r.done && r.left > 0)
+    /** 停着的倒计时没有地方能接着走了（以前在卡上），放了很久、不会再响的也不留。 */
+    fun stale(r: Ring, now: Long) = next(r, now) == 0L && (r.timer && !r.done || now - r.made > 14 * 86_400_000L)
 }
 
-/** 湖边的天光（和原型同一张表）：十二幅湖景各管哪个钟点，每幅的天、天边、山是什么颜色。 */
+/** 响铃页湖边的天光（和原型同一张表）：十二幅湖景各管哪个钟点，每幅的天、天边、山是什么颜色。 */
 internal object Life {
     private val AT = floatArrayOf(0f, 3f, 5.8f, 7f, 8.6f, 10.5f, 12.5f, 14.5f, 16f, 17.3f, 19.2f, 22f, 24f)
     private val STAR = floatArrayOf(1f, .7f, .1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, .45f, .9f)
@@ -116,20 +115,23 @@ internal object Life {
         c(178, 201, 220, 228, 223, 215, 134, 132, 128), c(98, 177, 227, 194, 219, 231, 135, 146, 145), c(60, 157, 232, 172, 214, 235, 148, 159, 152), c(111, 178, 222, 191, 216, 229, 128, 141, 147),
         c(188, 196, 209, 233, 222, 197, 120, 105, 96), c(237, 172, 144, 250, 213, 124, 100, 45, 38), c(44, 67, 129, 106, 130, 179, 51, 68, 95), c(20, 48, 76, 42, 99, 118, 16, 46, 46),
     )
+    fun lerp(a: Float, b: Float, k: Float) = a + (b - a) * k
+    fun mix(a: FloatArray, b: FloatArray, k: Float) = FloatArray(a.size) { a[it] + (b[it] - a[it]) * k }
+    fun sm(a: Float, b: Float, v: Float): Float { val x = ((v - a) / (b - a)).coerceIn(0f, 1f); return x * x * (3 - 2 * x) }
     fun mod(a: Float, n: Float) = ((a % n) + n) % n
     /** 这个钟点用哪两幅、第二幅占多少。 */
     fun plates(h0: Float): Triple<Int, Int, Float> {
         val h = mod(h0, 24f).coerceAtMost(23.999f); var i = 0; while (AT[i + 1] <= h) i++
-        return Triple(i % 12, (i + 1) % 12, Wx.sm(.12f, .88f, (h - AT[i]) / (AT[i + 1] - AT[i])))
+        return Triple(i % 12, (i + 1) % 12, sm(.12f, .88f, (h - AT[i]) / (AT[i + 1] - AT[i])))
     }
-    fun star(h: Float): Float { val (a, b, k) = plates(h); return Wx.lerp(STAR[a], STAR[b], k) }
-    fun night(h0: Float): Float { val h = mod(h0, 24f); return if (h > 12) Wx.sm(16.6f, 18.6f, h) else 1 - Wx.sm(5.2f, 7f, h) }
+    fun star(h: Float): Float { val (a, b, k) = plates(h); return lerp(STAR[a], STAR[b], k) }
+    fun night(h0: Float): Float { val h = mod(h0, 24f); return if (h > 12) sm(16.6f, 18.6f, h) else 1 - sm(5.2f, 7f, h) }
     /** n：0 天，1 天边，2 山。0..255。 */
-    fun tint(h: Float, n: Int): FloatArray { val (a, b, k) = plates(h); return Wx.mix(TINT[a][n], TINT[b][n], k) }
-    /** 卡片下半截的底色：山的颜色压暗。off = 关着的闹钟，往灰里去。 */
-    fun panel(h: Float, off: Float): FloatArray {
-        val m = tint(h, 2); val s = tint(h, 0); val k = kotlin.math.min(.62f, 46f / ((m[0] + m[1] + m[2]) / 3f)); val e = s[0].let { .05f * kotlin.math.min(1f, 90f / (it + 1f)) }
-        val add = floatArrayOf(4f, 6f, 12f); val gray = floatArrayOf(24f, 28f, 36f)
-        return FloatArray(3) { Wx.lerp(m[it] * k * .86f + s[it] * e + add[it], gray[it], off) }
+    fun tint(h: Float, n: Int): FloatArray { val (a, b, k) = plates(h); return mix(TINT[a][n], TINT[b][n], k) }
+    /** 压得很暗的底色：山的颜色，带一点天光。 */
+    fun panel(h: Float): FloatArray {
+        val m = tint(h, 2); val s = tint(h, 0); val k = kotlin.math.min(.62f, 46f / ((m[0] + m[1] + m[2]) / 3f)); val e = .05f * kotlin.math.min(1f, 90f / (s[0] + 1f))
+        val add = floatArrayOf(4f, 6f, 12f)
+        return FloatArray(3) { m[it] * k * .86f + s[it] * e + add[it] }
     }
 }

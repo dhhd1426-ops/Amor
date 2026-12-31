@@ -12,7 +12,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** 计时卡上的乌篷船（原型里 lake2、hull 两段逐句搬过来）。坐标是 dp，卡宽 280 时船长约 60。 */
+/** 倒计时响铃页上的乌篷船（原型里 lake2、hull 两段逐句搬过来）。坐标是 dp，卡宽 280 时船长约 60。 */
 internal class LifeFx {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG); private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val path = Path(); private val box = RectF()

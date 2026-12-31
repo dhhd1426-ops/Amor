@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 /**
- * Amor 自己的闹钟和倒计时：不再交给系统时钟，所以卡片上的开关、改时间、她的声音都是真的。
+ * Amor 自己的闹钟和倒计时：不再交给系统时钟，所以改时间、开关、她的声音都由自己定。
  * 定时用 AlarmManager.setAlarmClock（系统时钟同一条路，省电、熄屏都拦不住），到点 [RingAlarm] → [RingLive] 前台服务放声音、震动，
  * 通知带整屏页（RingPage.kt），锁屏上直接亮起来。开机、更新、改时间、换时区后 [RingAlarm] 重新定一遍。
  */
@@ -119,21 +119,6 @@ object Rings {
     /** 只改状态，不动合成好的声音。 */
     private fun set(r: Ring) { val i = all.indexOfFirst { it.id == r.id }; if (i >= 0) { all[i] = r; save(); schedule(r) } }
 
-    /* ---------- 卡片上能做的 ---------- */
-
-    fun turn(r0: Ring, on: Boolean) { val r = get(r0.id) ?: r0; put(if (on) RingData.settle(r.copy(on = true), System.currentTimeMillis()) else r.copy(on = false, again = 0)) }
-    fun time(r0: Ring, h: Int, m: Int) { val r = get(r0.id) ?: r0; if (r.h != h || r.m != m) put(RingData.settle(r.copy(h = h, m = m, on = true), System.currentTimeMillis())) }
-    fun days(r0: Ring, days: List<Int>) { val r = get(r0.id) ?: r0; put(RingData.settle(r.copy(days = days.distinct().sorted()), System.currentTimeMillis())) }
-    fun mode(r0: Ring, mode: Int) { val r = get(r0.id) ?: r0; put(r.copy(mode = mode)) }
-
-    fun pause(r0: Ring) { val r = get(r0.id) ?: r0; if (r.endAt > 0) put(r.copy(left = RingData.left(r, System.currentTimeMillis()), endAt = 0)) }
-    /** 从还剩 [left] 毫秒接着走（run = false 就停在那儿）。 */
-    fun go(r0: Ring, left: Long, run: Boolean = true, total: Long = 0) {
-        val r = get(r0.id) ?: r0; if (ringing == r.id) stop(r.id); val now = System.currentTimeMillis(); val all = if (total > 0) total else r.total; val v = left.coerceIn(0, all)
-        val n = r.copy(total = all, done = v <= 0, left = v, endAt = if (run && v > 0) now + v else 0)
-        put(n); if (v <= 0) app?.let { fire(it, r.id) }
-    }
-
     /* ---------- 她的声音 ---------- */
 
     fun voice(id: String) = File(File(app!!.filesDir, "rings").apply { mkdirs() }, "$id.snd")
@@ -192,7 +177,7 @@ object Rings {
 
     /* ---------- 还差什么才响得了 ---------- */
 
-    class Fix(val title: String, val go: (Context) -> Unit)
+    class Fix(val title: String, val note: String = "", val go: (Context) -> Unit)
     private fun open(c: Context, vararg i: Intent) { for (x in i) if (runCatching { c.startActivity(x.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return }
     private fun pkg(c: Context) = Uri.parse("package:" + c.packageName)
     /** 只列真的会让它不响的，都好了就是空的。 */
@@ -203,7 +188,7 @@ object Rings {
         if (Build.VERSION.SDK_INT >= 31 && am?.canScheduleExactAlarms() == false) add(Fix("允许「闹钟和提醒」") { open(it, Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg(it)), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg(it))) })
         if (Build.VERSION.SDK_INT >= 34 && nm?.canUseFullScreenIntent() == false) add(Fix("允许整屏弹出来") { open(it, Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg(it)), appNote) })
         if (au != null && au.getStreamVolume(AudioManager.STREAM_ALARM) <= au.getStreamMinVolume(AudioManager.STREAM_ALARM)) add(Fix("闹钟音量是最小的") { open(it, Intent(Settings.ACTION_SOUND_SETTINGS)) })
-        Keep.needs(ctx).filter { it.key != "exact" }.forEach { s -> add(Fix(s.title) { s.go(it) }) }
+        Keep.needs(ctx).filter { it.key != "exact" }.forEach { s -> add(Fix(s.title, s.note) { s.go(it) }) }
         // 小米另有两样自己的权限查不到开没开：点过一次就不再列
         val mi = listOf("xiaomi", "redmi", "poco").any { it in (Build.MANUFACTURER + " " + Build.BRAND).lowercase() }
         if (mi && Prefs(ctx).string("ring-mi") != "1") add(Fix("允许锁屏显示、后台弹出") { c ->

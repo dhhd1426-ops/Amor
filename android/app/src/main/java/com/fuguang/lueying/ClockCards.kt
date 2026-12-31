@@ -3,7 +3,6 @@ package com.fuguang.lueying
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
-import android.provider.AlarmClock
 import android.provider.CalendarContract
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -38,50 +36,26 @@ import java.time.ZoneId
 import org.json.JSONObject
 
 /**
- * 聊天里的闹钟卡、日程卡（原型 CDpQRxvKNs1HdRh6VLCZtx）。色块、不描边；落下时轻轻放大浮出。
- * 点闹钟卡打开时钟，点日程卡打开系统日历到那一天。
+ * 聊天里的日程卡（原型 CDpQRxvKNs1HdRh6VLCZtx）。色块、不描边；落下时轻轻放大浮出。
+ * 点一下打开系统日历到那一天。
  */
 private val Warm: Color get() = Skin.accent
 private val bell = Ic("M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15ZM10 21h4")
 
-/** clips 里是不是闹钟 / 日程卡。 */
-fun isClockCard(l: String) = l.startsWith(ClockTools.P_ALARM) || l.startsWith(ClockTools.P_CAL)
+/** clips 里是不是日程卡。 */
+fun isCalCard(l: String) = l.startsWith(ClockTools.P_CAL)
 
 @Composable
-fun ClockCard(l: String) {
+fun CalCard(l: String) {
     val j = remember(l) { runCatching { JSONObject(l.substringAfter(':')) }.getOrNull() } ?: return
     val ctx = LocalContext.current
     val k = remember(l) { Animatable(.94f) }
     LaunchedEffect(l) { k.animateTo(1f, tween(420, easing = CubicBezierEasing(.2f, .9f, .25f, 1f))) }
     val m = Modifier.graphicsLayer { scaleX = k.value; scaleY = k.value; alpha = ((k.value - .94f) / .06f).coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }
-    if (l.startsWith(ClockTools.P_ALARM)) AlarmCard(j, m) { open(ctx, Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
-    else CalCard(j, m) { at -> open(ctx, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build(), at))) }
+    CalCard(j, m) { at -> open(ctx, Intent(Intent.ACTION_VIEW, ContentUris.withAppendedId(CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build(), at))) }
 }
 
 private fun open(ctx: Context, i: Intent) { runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-
-@Composable
-private fun AlarmCard(j: JSONObject, m: Modifier, onOpen: () -> Unit) {
-    val off = j.optBoolean("off")
-    PressSurface(onOpen, m.widthIn(max = 300.dp), shape = RoundedCornerShape(18.dp), fill = veil(.06f), pressScale = .98f, label = "在时钟里看") {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f, fill = false)) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Txt(j.optString("t"), if (off) Page.muted else Page.ink, 30.sp, maxLines = 1)
-                    Spacer(Modifier.width(6.dp))
-                    Txt(j.optString("w"), Page.muted, 13.sp, Modifier.padding(bottom = 5.dp), maxLines = 1)
-                }
-                j.optString("l").takeIf { it.isNotBlank() }?.let { Txt(it, Page.muted, 12.5.sp, Modifier.padding(top = 2.dp), maxLines = 1) }
-                Txt(if (off) "关掉了 · 在时钟里看 ›" else "在时钟里看 ›", Warm, 12.sp, Modifier.padding(top = 6.dp))
-            }
-            Spacer(Modifier.width(20.dp))
-            // 开着的开关：只是样子，开关在时钟里
-            Box(Modifier.size(40.dp, 24.dp).background(if (off) veil(.14f) else Warm, RoundedCornerShape(12.dp)), contentAlignment = if (off) Alignment.CenterStart else Alignment.CenterEnd) {
-                Box(Modifier.padding(horizontal = 3.dp).size(18.dp).background(if (off) Page.muted else Skin.onAccent, CircleShape))
-            }
-        }
-    }
-}
 
 private fun local(ms: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
 private fun hm(t: LocalDateTime) = "%d:%02d".format(t.hour, t.minute)

@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 闹钟和倒计时（RingData.kt）：下次什么时候响、过了会不会又响、存了再读还是那件、卡上的字。2026-12-25 是周五。 */
+/** 闹钟和倒计时（RingData.kt）：下次什么时候响、过了会不会又响、存了再读还是那件、说出来的字。2026-12-25 是周五。 */
 class RingDataTest {
     private val z = ZoneId.of("Asia/Shanghai")
     private fun ms(s: String) = LocalDateTime.parse(s).atZone(z).toInstant().toEpochMilli()
@@ -46,12 +46,12 @@ class RingDataTest {
         val r = Ring("t", true, "王者荣耀领活动券", "领活动券", total = 180_000, left = 180_000, endAt = now + 180_000)
         assertEquals(now + 180_000, RingData.next(r, now, z)); assertEquals(120_000L, RingData.left(r, now + 60_000)); assertEquals(0L, RingData.left(r, now + 999_000))
         val stop = r.copy(endAt = 0, left = 90_000); assertEquals(0L, RingData.next(stop, now, z)); assertEquals(90_000L, RingData.left(stop, now + 60_000))
-        assertFalse(RingData.stale(stop, now + 90L * 86_400_000)); assertTrue(RingData.stale(r.copy(done = true), now + 90L * 86_400_000))
+        assertTrue(RingData.stale(stop, now)); assertFalse(RingData.stale(r, now)); assertTrue(RingData.stale(r.copy(done = true), now + 90L * 86_400_000))
     }
 
     @Test fun keep() {
         val r = Ring("x1", false, "吃药", "", "把药吃了。", 8, 5, listOf(1, 3), "", true, 2, again = 5, who = "p", made = 9)
-        assertEquals(r, RingData.parse(RingData.ref(r))); assertTrue(RingData.isRef(RingData.ref(r))); assertEquals(null, RingData.parse("ring:坏的"))
+        assertEquals(r, RingData.parse("ring:" + r.json())); assertEquals(null, RingData.parse("ring:坏的"))
     }
 
     @Test fun words() {
@@ -65,7 +65,7 @@ class RingDataTest {
 
     /** 每个钟点都取得到两幅湖景，跨过半夜不跳。 */
     @Test fun light() {
-        for (i in 0..480) { val (a, b, k) = Life.plates(i / 10f); assertTrue(a in 0..11 && b in 0..11 && k in 0f..1f); assertTrue(Life.panel(i / 10f, 0f).all { it in 0f..150f }) }
+        for (i in 0..480) { val (a, b, k) = Life.plates(i / 10f); assertTrue(a in 0..11 && b in 0..11 && k in 0f..1f); assertTrue(Life.panel(i / 10f).all { it in 0f..150f }) }
         for (n in 0..2) for (j in 0..2) assertEquals(Life.tint(23.99f, n)[j], Life.tint(24.01f, n)[j], 2f)
         assertEquals(1f, Life.night(2f), .01f); assertEquals(0f, Life.night(12f), .01f)
     }
