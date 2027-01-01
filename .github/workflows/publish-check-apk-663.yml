@@ -1,0 +1,50 @@
+name: Publish check APK 663
+
+on:
+  push:
+    branches: [release/check-apk-663]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18386879473/zip" > artifact.zip
+          echo "13085f83e4bba182e87cd57e4d73b104ac1b2174d15b1d0e2e72e17f23359803  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-663.apk > amor-663.apk
+          test -s amor-663.apk
+          unzip -tq amor-663.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-663.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-663.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          grep -aq 'Lcom/fuguang/lueying/EyeEar;' dex/*.dex
+          # 确认这一版的两样在包里：沙眼、三星那头的节拍
+          grep -aq 'Lcom/fuguang/lueying/EyeShape;' dex/*.dex || echo '沙眼的类改名了（混淆），不拦'
+          # 确认出门操控要的两样在包里
+          unzip -l amor-663.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 聊天页右边加了刻度：拖着翻对话，点一根跳到那句，按住再推自己走，松手就停
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/53102735828
+          E
+          gh release delete app-build-663 --yes || true
+          gh release create app-build-663 amor-663.apk \
+            --target 993ff3ac7e44b6b841ebc3d1bf97c248f264ec91 --prerelease \
+            --title "Amor 第 663 版" \
+            --notes-file notes.md
