@@ -84,6 +84,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.imeAnimationTarget
@@ -1121,14 +1122,15 @@ fun ChatPage(
         ) {
             ShellBar(hello, false, chat.convId?.let { chat.history.get(it) }, chat.project, menuEnabled = !dressing, onMenu = { menu = true }) { Chats.fresh() }
             Box(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = side)
+                // 两侧留白交给里面：右边的刻度（ChatDial）要画到内容卡的边上
+                Modifier.weight(1f).fillMaxWidth()
                     .onGloballyPositioned { val r = it.boundsInWindow(); Whale.room(r.top, r.bottom - if (hello) 0f else with(density) { InputUnder.toPx() }) }
                     .graphicsLayer { alpha = (1f - dressA * (if (hello) 1f else .75f)) * tabA },
                 contentAlignment = Alignment.Center,
             ) {
                 // 问候放在标题和输入框之间这一块：键盘升起、输入框变两行时，这块跟着变矮，问候始终在剩下空间的正中间（逐帧跟键盘走）
-                if (hello) ChatHello(compact, store, chat)
-                if (!hello) Conversation(chat, store, compact, flight, onSetup = onSetup, onRetry = { chat.retry(scope, store) }, onThink = { thinkOf = it; thinkOpen = true }, onImage = { viewing = it }, onWork = { workOpen = it },
+                if (hello) Box(Modifier.fillMaxSize().padding(horizontal = side), contentAlignment = Alignment.Center) { ChatHello(compact, store, chat) }
+                if (!hello) Conversation(chat, store, compact, side, flight, onSetup = onSetup, onRetry = { chat.retry(scope, store) }, onThink = { thinkOf = it; thinkOpen = true }, onImage = { viewing = it }, onWork = { workOpen = it },
                     pressed = press?.index ?: -1, onLong = { if (!chat.busy || it.index < chat.messages.size) press = it })
                 WhaleTouch()
             }
@@ -1368,7 +1370,7 @@ private fun LiveThinkDrawer(chat: ChatState, store: AssistantStore, open: Boolea
 
 @Composable
 private fun Conversation(
-    chat: ChatState, store: AssistantStore, compact: Boolean, flight: SendFlight, onSetup: () -> Unit, onRetry: () -> Unit,
+    chat: ChatState, store: AssistantStore, compact: Boolean, side: Dp, flight: SendFlight, onSetup: () -> Unit, onRetry: () -> Unit,
     onThink: (Int) -> Unit, onImage: (String) -> Unit, onWork: (String) -> Unit, pressed: Int, onLong: (MsgPress) -> Unit,
 ) {
     val scroll = rememberScrollState()
@@ -1434,9 +1436,30 @@ private fun Conversation(
     // 两头渐隐，不被一刀切开（docs/界面.md）。顶上：字滑上去慢慢淡掉，淡的高度跟着滑动距离长到 40dp，还在最顶上时第一行不淡（原型 XYDpQVepjD8DweQeihE8EX）。
     // 底下：对话垫到输入胶囊身后，从胶囊上沿往上 40dp 起淡，到这一块的下沿（胶囊中线）淡完；只淡字和卡片，壁纸不压暗（原型 HvP3Z9jwvvRDhj6xciZhyR）。
     // 画在滚动那一列上：「回到最新」不在这一层里，不跟着淡。
-    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it.height }) {
+    // 右边的刻度（ChatDial.kt）：每句话滚到顶是多少，由下面每条消息摆放时报上来
+    var room by remember { mutableIntStateOf(0) }
+    val tops = remember(chat) { androidx.compose.runtime.mutableStateMapOf<Int, Float>() }
+    val turns by remember(chat) {
+        derivedStateOf {
+            val said = chat.messages.indices.filter { chat.messages[it].role == "user" && it in tops }
+            // 她先开口的对话：最前面那段也算一根
+            if (said.isNotEmpty() && said[0] > 0) listOf(0) + said else said
+        }
+    }
+    val marks by remember(chat) { derivedStateOf { DialMarks.of(turns.map { (tops[it] ?: 0f) - gapPx }, scroll.maxValue.toFloat(), with(density) { 60.dp.toPx() }) } }
+    val dial = remember(chat) { ChatDialState(scroll, scope) { marks } }
+    val dialOn by remember(chat) { derivedStateOf { marks.at.size > 1 && scroll.maxValue in 1 until Int.MAX_VALUE } }
+    // 用 snapshotFlow 推，不在这里直接读：读了，手指一碰整段对话就重组一次
+    val growA = remember(chat) { androidx.compose.animation.core.Animatable(0f) }
+    val litA = remember(chat) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(dial) { snapshotFlow { dialOn && dial.open }.collectLatest { growA.animateTo(if (it) 1f else 0f, tween(if (it) 200 else 320, easing = if (it) Curves.decel else Curves.standard)) } }
+    LaunchedEffect(dial) { snapshotFlow { scroll.isScrollInProgress }.collectLatest { litA.animateTo(if (it) 1f else 0f, tween(240)) } }
+    val dialGrow = growA.asState()
+    val dialLit = litA.asState()
+    val dialRoomy = with(density) { maxOf(side.toPx(), (room - 720.dp.toPx()) / 2) >= 44.dp.toPx() }
+    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it.height; room = it.width }) {
         Column(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxSize().padding(horizontal = side)
                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -1454,6 +1477,17 @@ private fun Conversation(
                         ),
                         blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
                     )
+                    // 右边没有空白的屏：刻度推出来时，底下的字让淡
+                    val g = if (dialRoomy) 0f else dialGrow.value
+                    if (g > .002f) {
+                        val from = size.width + side.toPx() - (dialOut(false, g) + 4f).dp.toPx()
+                        drawRect(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - .93f * g), startX = from - 76.dp.toPx(), endX = from,
+                            ),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                        )
+                    }
                 }
                 .verticalScroll(scroll).padding(top = 6.dp),
         ) {
@@ -1472,6 +1506,7 @@ private fun Conversation(
                     if (multi) GroupNotes(notes, prevAt, m.at)
                     Column(
                         Modifier.graphicsLayer { alpha = dim }
+                            .then(if (m.role == "user") Modifier.onPlaced { tops[i] = it.positionInParent().y + with(density) { topPad.toPx() } } else Modifier)
                             .then(if (i == lastUser && m.role == "user") Modifier.onGloballyPositioned { lastUserTop = it.positionInParent().y + with(density) { topPad.toPx() } } else Modifier)
                             .then(if (jump != null && i == jump.first - 1) Modifier.onGloballyPositioned {
                                 if (FoldUi.jump != null) {
@@ -1549,6 +1584,11 @@ private fun Conversation(
                 Box(Modifier.fillMaxWidth().onGloballyPositioned { endY = it.positionInParent().y }.height(with(density) { spacerPx.toDp() }))
             }
         }
+        if (dialOn) ChatDial(
+            dial, dialGrow, dialLit, dialRoomy, with(density) { min(250.dp.toPx(), room * .56f).toDp() },
+            label = { n -> turns.getOrNull(n.coerceAtMost(turns.lastIndex))?.let { chat.messages.getOrNull(it) }?.let { m -> m.text.ifBlank { if (m.files.isNotEmpty()) "附件" else "" }.take(60).replace('\n', ' ') }.orEmpty() },
+            modifier = Modifier.align(Alignment.CenterEnd).padding(bottom = InputUnder),
+        )
         // 内容（不算末尾空白）还在屏幕下面时，显示「↓ 回到最新」
         // 以前直接读 scroll.value：滚一个像素整段对话重组一次。现在只在跨过门槛那一下变
         val below by remember(density) { derivedStateOf { endY - (scroll.value + viewport - underPx) > with(density) { 60.dp.toPx() } } }
