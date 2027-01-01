@@ -125,6 +125,8 @@ object InBrowser {
     val cardTabs = mutableStateOf(false)
     /** 卡里那一份进场的进度 0→1：主页跟着淡掉，搜索框让给飞上去的地址条。 */
     var cardT by mutableFloatStateOf(0f)
+    /** 卡里的地址条往上让出去了多少像素（PageFrame 写）：只在画的时候读。 */
+    var cardBar by mutableFloatStateOf(0f)
     /** 主页搜索框的位置：卡里的地址条从这里飞到卡顶。 */
     var homeLc: LayoutCoordinates? = null
     /** 卡里那一份的弹层和全屏视频：交给 App 最上面画，不关在卡里。 */
@@ -263,6 +265,7 @@ fun InBrowserLayer(card: Boolean = false) {
     var rootPos by remember { mutableStateOf(Offset.Zero) }
     val low = if (card) shellBottom() else 0.dp
     val rootLc = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val frame = remember { arrayOfNulls<PageFrame>(1) }
     var wPx by remember { mutableIntStateOf(0) }
     // 主页：盖在网页上，网页的前后记录不动；homePlay 每次回到主页加一，让 Amor 浮一遍
     var home by (if (card) InBrowser.cardHome else remember { mutableStateOf(false) })
@@ -296,6 +299,8 @@ fun InBrowserLayer(card: Boolean = false) {
             else -> InBrowser.close()
         }
     }
+    // 卡里回到主页、切到别的格：地址条放出来，下次进来是完整的
+    if (card) LaunchedEffect(shown) { if (!shown) frame[0]?.settle(false) }
     LaunchedEffect(toast) { if (toast != null) { delay(1800); toast = null } }
     // 换了标签页：顶栏、拦截数、嗅探都换成那一页的；空白页停在主页
     LaunchedEffect(tid) {
@@ -377,8 +382,7 @@ fun InBrowserLayer(card: Boolean = false) {
         if (card) Box(Modifier.fillMaxSize().onGloballyPositioned { rootLc[0] = it })
         // 卡里：收起时网页这一层挪到看不见也点不到的地方，网页留着
         if (page) Column(Modifier.fillMaxSize().padding(bottom = low).then(if (card) Modifier.graphicsLayer { translationY = if (t <= 0f && InBrowser.cardT <= 0f) size.height * 3f else 0f } else Modifier)) {
-            // 顶栏（卡里没有：地址条在下面单画，这里只留出它那一行）
-            if (card) Spacer(Modifier.height(56.dp))
+            // 顶栏（卡里没有：地址条在下面单画，网页给它让位由 PageFrame 管）
             if (!card) Box(Modifier.fillMaxWidth().background(Bar).windowInsetsPadding(WindowInsets.statusBars)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBtn(BrIcons.close, "关闭") { InBrowser.close() }
@@ -406,20 +410,19 @@ fun InBrowserLayer(card: Boolean = false) {
                 val pw by animateFloatAsState(progress / 100f, tween(260, easing = Curves.decel), label = "pw")
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(pw).height(2.dp).graphicsLayer { alpha = pa }.background(Warm))
             }
-            // 网页（卡里：上圆角 20dp，跟着进度淡入、从下面 36dp 升上来）
+            // 网页（卡里：跟着进度淡入、从下面 36dp 升上来；圆角由 PageFrame 裁）
             Box(
                 Modifier.weight(1f).fillMaxWidth().then(
                     if (card) Modifier.graphicsLayer {
                         alpha = ((t - .2f) / .6f).coerceIn(0f, 1f); translationY = (1f - t) * 36.dp.toPx()
-                        shape = if (Shell.wide) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(20.dp); clip = true
-                    }.background(Ground) else Modifier,
+                    } else Modifier,
                 ),
             ) {
                 // 每个标签页一个 key。最近看过的几页留着不拆（WebPool），切回来直接接上；每次接上都重新挂一遍回调（回调里写的是这一份界面的状态）
                 key(tid, gen) { AndroidView(
                     factory = { c ->
                         val kept = WebPool.take(tid, c)
-                        (kept ?: WebView(c).also { WebPool.tune(it) }).apply {
+                        val made = (kept ?: WebView(c).also { WebPool.tune(it) }).apply {
                             WebPool.show(tid, this)
                             Bookmarks.wantIcons(c)
                             WebPool.arm(this, cosmeticJs())
@@ -459,7 +462,7 @@ fun InBrowserLayer(card: Boolean = false) {
                             }
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, u: String?, favicon: Bitmap?) {
-                                    barHid = false
+                                    barHid = false; frame[0]?.takeIf { it.web === view }?.fresh()
                                     VideoDiag.gone()
                                     val uri = Uri.parse(u.orEmpty())
                                     host = uri.host.orEmpty().removePrefix("www."); secure = uri.scheme == "https"
@@ -524,12 +527,14 @@ fun InBrowserLayer(card: Boolean = false) {
                                 val step = (8 * resources.displayMetrics.density).toInt()
                                 // 只看不拦（返回 false）：要高刷、给诊断记起滑
                                 setOnTouchListener { v, e -> WebPool.boost(v as WebView, e); BrPerf.touch(v, e); false }
-                                setOnScrollChangeListener { _, _, y, _, _ ->
+                                setOnScrollChangeListener { v, _, y, _, oldY ->
                                     BrPerf.scrolled()
+                                    // 网页刚变高，最底下那截被顶回来的一下，不是人往上滑
+                                    if (card && frame[0]?.takeIf { it.web === v }?.nudged(y, oldY) == true) { anchor = y; return@setOnScrollChangeListener }
                                     val d = y - anchor
-                                    val hid = if (y < step * 3 || d < -step) false else if (d > step) true else pillHid
+                                    val hid = if ((if (card) y <= 0 else y < step * 3) || d < -step) false else if (d > step) true else pillHid
                                     if (pillHid != hid) pillHid = hid
-                                    if (card && barHid != hid) barHid = hid
+                                    if (card) { if (barHid != hid) barHid = hid; frame[0]?.takeIf { it.web === v }?.scrolled(y - oldY, hid) }
                                     if (d > step || d < -step) anchor = y
                                 }
                             }
@@ -546,8 +551,10 @@ fun InBrowserLayer(card: Boolean = false) {
                             web = this
                             BrPerf.inject(this)
                         }
+                        PageFrame(c, made, card) { hide -> barHid = hide; pillHid = hide }.also { frame[0] = it }
                     },
-                    update = { wv ->
+                    update = { f ->
+                        val wv = f.web
                         // 同一个标签页里又 open 了一次（空白页里开网址、同一个网址再点）
                         val k = "${InBrowser.nonce}"
                         if (wv.tag != k && target != null) {
@@ -556,13 +563,15 @@ fun InBrowserLayer(card: Boolean = false) {
                             if (u.isNotEmpty()) { home = false; title = ""; progress = 1; wv.loadUrl(u) }
                         }
                     },
-                    onRelease = { w ->
+                    onRelease = { f ->
+                        val w = f.web
                         if (WebPool.isShown(tid, w)) InBrowser.tabs.firstOrNull { it.id == tid }?.let { tb -> if (tb.url.isNotEmpty()) { tb.found = Sniffer.found.toList(); snapPage(w)?.let { tb.thumb = it } } }
                         WebPool.put(tid, w); if (web === w) web = null
+                        f.release(); if (frame[0] === f) frame[0] = null
                     },
                     modifier = Modifier.fillMaxSize(),
                 ) }
-                if (InBrowser.card == card) PerfChip(Modifier.align(Alignment.TopCenter).padding(top = 10.dp)) { perfStop() }
+                if (InBrowser.card == card) PerfChip(Modifier.align(Alignment.TopCenter).padding(top = if (card) 66.dp else 10.dp)) { perfStop() }
                 // 右下角的胶囊：找这一页的资源
                 if (!home && !blank) ResPill(pillHid || !shown, Modifier.align(Alignment.BottomEnd).padding(14.dp).padding(bottom = if (card) 48.dp else 0.dp)) { if (ResFind.phase == 2) { dlOne = null; dlOpen = true } else find() }
                 // 主页盖在网页上：淡入淡出 260ms；搜或开网址就回到网页
@@ -595,12 +604,12 @@ fun InBrowserLayer(card: Boolean = false) {
             // 加载进度：贴着网页上沿
             val cpa by animateFloatAsState(if (progress in 1..99) 1f else 0f, tween(300), label = "cpa")
             val cpw by animateFloatAsState(progress / 100f, tween(260, easing = Curves.decel), label = "cpw")
-            Box(Modifier.padding(top = 54.dp).fillMaxWidth(cpw).height(2.dp).graphicsLayer { alpha = cpa * t }.background(Warm))
-            // 地址条：从主页搜索框的位置飞到卡顶左边（右边 94dp 留给沙箱 ⇄ 浏览器的开关），50dp 圆角 25 → 39dp 圆角 14
+            Box(Modifier.padding(top = 54.dp).fillMaxWidth(cpw).height(2.dp).graphicsLayer { alpha = cpa * t; translationY = -InBrowser.cardBar * 54f / PageFrame.TOP }.background(Warm))
+            // 地址条：从主页搜索框的位置飞到卡顶，50dp 圆角 25 → 39dp 圆角 20（外面内容卡是 28，离边 8）；往下滑网页时它往上让出去（InBrowser.cardBar）
             val den = LocalDensity.current
             val tx = with(den) { 12.dp.toPx() }
-            val ty = with(den) { 8.5.dp.toPx() }
-            val tw = (wPx - with(den) { 106.dp.toPx() }).coerceAtLeast(1f)
+            val ty = with(den) { 8.dp.toPx() }
+            val tw = (wPx - with(den) { 24.dp.toPx() }).coerceAtLeast(1f)
             val th = with(den) { 39.dp.toPx() }
             val src = if (t >= 1f) null else runCatching {
                 val a = rootLc[0]; val b = InBrowser.homeLc
@@ -612,7 +621,8 @@ fun InBrowserLayer(card: Boolean = false) {
             val ph = if (src == null) th else src.height + (th - src.height) * t
             Box(
                 Modifier.offset { IntOffset(px.roundToInt(), py.roundToInt()) }.size(with(den) { pw2.toDp() }, with(den) { ph.toDp() })
-                    .background(ShellBlock, RoundedCornerShape((25f - 11f * t).dp)),
+                    .graphicsLayer { val b = InBrowser.cardBar; translationY = -b; alpha = (1f - 1.3f * b / (PageFrame.TOP * density)).coerceIn(0f, 1f) }
+                    .background(ShellBlock, RoundedCornerShape((25f - 5f * t).dp)),
             ) {
                 // 飞的前半程还是搜索框的样子
                 Row(Modifier.fillMaxSize().padding(start = 16.dp).graphicsLayer { alpha = (1f - t * 3f).coerceIn(0f, 1f) }, verticalAlignment = Alignment.CenterVertically) {
@@ -749,8 +759,8 @@ private fun IconBtn(icon: Ic, label: String, enabled: Boolean = true, tint: Colo
 private fun Pop(open: Boolean, align: Alignment, card: Boolean = false, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     val k by animateFloatAsState(if (open) 1f else 0f, tween(if (open) 260 else 160, easing = if (open) Curves.decel else Curves.accel), label = "pop")
     if (k <= 0f) return
-    // 卡里：从地址条下面长出来，「更多」让开右上角的开关
-    Box(Modifier.fillMaxSize().then(if (card) Modifier.padding(top = 52.dp, start = 12.dp, end = if (align == Alignment.TopEnd) 100.dp else 12.dp) else Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = 48.dp, start = 8.dp, end = 8.dp)), contentAlignment = align) {
+    // 卡里：从地址条下面长出来
+    Box(Modifier.fillMaxSize().then(if (card) Modifier.padding(top = 52.dp, start = 12.dp, end = 12.dp) else Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = 48.dp, start = 8.dp, end = 8.dp)), contentAlignment = align) {
         Column(
             Modifier.widthIn(max = 300.dp).fillMaxWidth(if (align == Alignment.TopEnd) .62f else 1f)
                 .graphicsLayer { alpha = k; val s = .92f + .08f * k; scaleX = s; scaleY = s; transformOrigin = TransformOrigin(if (align == Alignment.TopEnd) 1f else 0f, 0f) }

@@ -240,6 +240,10 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
     var duoW by remember { mutableIntStateOf(0) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(Shell.BarH).padding(horizontal = 14.dp)) {
         val full = maxWidth
+        // 宽屏四格摆在顶栏正中；窄屏挤在页名和胶囊之间，连「Code」都放不下时（小米）页名让位，底下标签栏本来就标着这一页
+        val sbx = Shell.tab == Shell.SBX && !searching
+        val roomy = wide || full >= 389.dp + 51.dp * density.fontScale
+        val segA by animateFloatAsState(if (sbx) 1f else 0f, if (sbx) tween(200, 100, Curves.standard) else tween(120, easing = Curves.accel), label = "shellSeg")
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             PressSurface({ if (searching) { Shell.search = false } else onMenu() }, Modifier.size(44.dp), shape = CircleShape, fill = ShellBlock, pressedFill = ShellUp, enabled = menuEnabled, label = if (searching) "返回" else "对话和助理") {
                 val r by animateFloatAsState(if (searching) 1f else 0f, tween(240, easing = Curves.standard), label = "shellMenuIc")
@@ -248,7 +252,8 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
             }
             Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                 BarTitle(chat && !searching, if (empty) null else conv, Projects.get(project))
-                PageNames(searching)
+                PageNames(searching, roomy)
+                if (!wide && segA > 0f) SbxSeg(Modifier.align(if (roomy) Alignment.CenterEnd else Alignment.Center).padding(end = if (roomy) 6.dp else 0.dp).graphicsLayer { alpha = segA })
             }
             val duoA by animateFloatAsState(if (searching || duoEmpty) 0f else 1f, tween(120, easing = Curves.standard), label = "shellDuo")
             // 胶囊里只剩 ⋮（宽屏对话页）时，菜单开着整颗胶囊跟 ⋮ 一起从圆变成圆角方（MoreButton）
@@ -266,7 +271,8 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
                         SvgIcon(PIN, Skin.accent.copy(alpha = if (p) .6f else 1f), 21.dp, stroke = 1.6f)
                     }
                 }
-                DuoSlot(!talking && !wide) {
+                // 比小米还窄的屏，Code 页先把搜索收掉，给四格让地方
+                DuoSlot(!talking && !wide && !(sbx && full < 370.dp)) {
                     Pressable({ Shell.search = true }, Modifier.requiredSize(40.dp), label = "搜索") { p ->
                         SvgIcon(SideIcons.search, Page.ink.copy(alpha = if (p) .6f else 1f), 22.dp, stroke = 1.6f)
                     }
@@ -285,6 +291,7 @@ internal fun ShellBar(empty: Boolean, busy: Boolean, conv: Conv?, project: Strin
                 }
             }
         }
+        if (wide && segA > 0f) SbxSeg(Modifier.align(Alignment.Center).graphicsLayer { alpha = segA })
         // 搜索框：从胶囊原来的宽度长到顶栏剩下的整条（360ms decel），不从 0 开始
         val rest = with(density) { duoW.toDp() }
         val fw by animateDpAsState(if (searching) full - 54.dp else rest, tween(360, easing = Curves.decel), label = "shellField")
@@ -336,7 +343,7 @@ internal fun ShellRound(icon: Ic, label: String, modifier: Modifier = Modifier, 
  * 往右切往上滚，往左切往下滚。临界阻尼，和导航的水同时停，不回弹。
  */
 @Composable
-private fun PageNames(searching: Boolean) {
+private fun PageNames(searching: Boolean, code: Boolean) {
     val a by animateFloatAsState(if (searching) 0f else 1f, tween(if (searching) 90 else 180, easing = Curves.standard), label = "shellPageNames")
     val line = with(LocalDensity.current) { 30.sp.toDp() }
     Box(
@@ -351,7 +358,7 @@ private fun PageNames(searching: Boolean) {
     ) {
         val sel = Shell.order.indexOf(Shell.tab)
         RollName("项目", (Shell.order.indexOf(Shell.PROJ) - sel).coerceIn(-1, 1))
-        RollName("Code", (Shell.order.indexOf(Shell.SBX) - sel).coerceIn(-1, 1))
+        if (code) RollName("Code", (Shell.order.indexOf(Shell.SBX) - sel).coerceIn(-1, 1))
         RollName("作品", (Shell.order.indexOf(Shell.WORK) - sel).coerceIn(-1, 1))
     }
 }
