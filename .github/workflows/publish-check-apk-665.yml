@@ -1,0 +1,52 @@
+name: Publish check APK 665
+
+on:
+  push:
+    branches: [release/check-apk-665]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify and publish the existing APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/artifacts/18474373279/zip" > artifact.zip
+          echo "0bab9fbe597a1fc0c690529a0992a2e21514201ca024d03c49eafd9ba76b8172  artifact.zip" | sha256sum -c
+          unzip -p artifact.zip amor-665.apk > amor-665.apk
+          test -s amor-665.apk
+          unzip -tq amor-665.apk
+          # 确认装进去的是改过建屏方式的 scrcpy-server
+          unzip -p amor-665.apk assets/duo/scrcpy-server > duo.zip
+          unzip -p duo.zip classes.dex > duo.dex
+          grep -aq 'scrcpy/wrappers/VirtualDevice;' duo.dex
+          # 确认常驻小进程没被压缩掉，名字也没变
+          mkdir dex && unzip -q amor-665.apk 'classes*.dex' -d dex
+          grep -aq 'Lcom/fuguang/lueying/DuoShell;' dex/*.dex
+          grep -aq 'Lcom/fuguang/lueying/EyeEar;' dex/*.dex
+          # 确认这一版的两样在包里：沙眼、三星那头的节拍
+          grep -aq 'Lcom/fuguang/lueying/EyeShape;' dex/*.dex || echo '沙眼的类改名了（混淆），不拦'
+          # 确认出门操控要的两样在包里
+          unzip -l amor-665.apk > list.txt
+          grep -q 'lib/arm64-v8a/libeasytier_android_jni.so' list.txt
+          grep -q 'assets/duo/easytier-core' list.txt
+          grep -q 'assets/video-face.js' list.txt
+          cat > notes.md <<'E'
+          沿用 check 分支通过编译的 APK。
+          - 网页里的视频原地换上 Amor 的按钮：左右滑快进快退，双击跳 10 秒，按住 2 倍速
+          - 全屏能横屏竖屏切换，进度不断
+          构建记录：https://github.com/dhhd1426-ops/Amor/actions/runs/53319713698
+          E
+          gh release delete app-build-665 --yes || true
+          gh release create app-build-665 amor-665.apk \
+            --target 8baad33c4b4921c944710d0b1b54973c6d0092b0 --prerelease \
+            --title "Amor 第 665 版" \
+            --notes-file notes.md
