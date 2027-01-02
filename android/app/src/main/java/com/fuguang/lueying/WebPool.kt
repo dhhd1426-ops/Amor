@@ -104,7 +104,7 @@ object WebPool {
     /** 新建的 WebView：开往返缓存，最多留 [PAGES] 页（内核不支持限页数就用它自己的默认）。 */
     @androidx.annotation.OptIn(WebSettingsCompat.ExperimentalBackForwardCacheSettings::class)
     fun tune(w: WebView) {
-        VideoDiag.listen(w)
+        VideoDiag.listen(w); VideoTouch.listen(w)
         runCatching {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) return
             WebSettingsCompat.setBackForwardCacheEnabled(w.settings, true)
@@ -127,12 +127,12 @@ object WebPool {
     }
     private var calm: Runnable? = null
 
-    /** 登记网页一开始就跑的：藏广告位、视频加速（video-boost.js）。放过了哪些网站、加速开没开写在脚本里，变了要重新登记。 */
+    /** 登记网页一开始就跑的：藏广告位、视频加速（video-boost.js）、视频上的按钮和手势（video-face.js）。放过了哪些网站、加速开没开写在脚本里，变了要重新登记。 */
     fun arm(w: WebView, css: String) {
         runCatching {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
             scripts.remove(w)?.remove()
-            scripts[w] = WebViewCompat.addDocumentStartJavaScript(w, css + ";\n" + VideoDiag.script(w.context), setOf("*"))
+            scripts[w] = WebViewCompat.addDocumentStartJavaScript(w, css + ";\n" + VideoDiag.script(w.context) + "\n" + VideoTouch.script(w.context), setOf("*"))
         }
     }
 

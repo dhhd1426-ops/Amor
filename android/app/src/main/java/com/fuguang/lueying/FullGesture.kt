@@ -67,19 +67,19 @@ internal object VideoCtl {
     const val STATE = "(function(){$FIND if(!v)return null;var b=0;try{for(var i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime+1)b=v.buffered.end(i)}catch(e){}" +
         "return {t:v.currentTime,d:isFinite(v.duration)?v.duration:0,p:v.paused,r:v.playbackRate,b:b,vw:v.videoWidth,vh:v.videoHeight}})()"
     const val TOGGLE = "if(v.paused)v.play();else v.pause()"
-    /** 最近点到的那个视频在网页里的位置（VideoTouch 记的，CSS 像素）。 */
+    /** 最近点到的那个视频在网页里的位置（video-face.js 记的，CSS 像素）。 */
     const val LAST = "JSON.stringify(window.__fgLast||null)"
 
     fun run(web: WebView?, body: String) { web?.evaluateJavascript("(function(){$FIND if(v){$body}})()", null) }
 
-    /** 网页里的视频：每个动作都是一句 JS。 */
+    /** 网页里的视频：先从 [VideoTouch] 的口子发（内嵌窗口里的只有它够得着），没接上才用一句 JS。 */
     class Web(private val web: WebView?) : VidCtl {
-        override fun toggle() = VideoCtl.run(web, TOGGLE)
-        override fun seek(t: Double) = VideoCtl.run(web, "v.currentTime=$t")
-        override fun scrub(t: Double) = VideoCtl.run(web, "if(v.fastSeek)v.fastSeek($t);else v.currentTime=$t")
-        override fun seekBy(d: Double) = VideoCtl.run(web, "v.currentTime=Math.max(0,Math.min(v.duration||1e9,v.currentTime+($d)))")
-        override fun rate(r: Double) = VideoCtl.run(web, "v.playbackRate=$r")
-        override fun hold(on: Boolean) = VideoCtl.run(web, if (on) "window.__fgr=v.playbackRate;v.playbackRate=2;if(v.paused)v.play()" else "v.playbackRate=window.__fgr||1")
+        override fun toggle() { if (!VideoTouch.send(web, "toggle")) VideoCtl.run(web, TOGGLE) }
+        override fun seek(t: Double) { if (!VideoTouch.send(web, "seek", t)) VideoCtl.run(web, "v.currentTime=$t") }
+        override fun scrub(t: Double) { if (!VideoTouch.send(web, "seek", t)) VideoCtl.run(web, "if(v.fastSeek)v.fastSeek($t);else v.currentTime=$t") }
+        override fun seekBy(d: Double) { if (!VideoTouch.send(web, "by", d)) VideoCtl.run(web, "v.currentTime=Math.max(0,Math.min(v.duration||1e9,v.currentTime+($d)))") }
+        override fun rate(r: Double) { if (!VideoTouch.send(web, "rate", r)) VideoCtl.run(web, "v.playbackRate=$r") }
+        override fun hold(on: Boolean) { if (!VideoTouch.send(web, "hold", if (on) 1.0 else 0.0)) VideoCtl.run(web, if (on) "window.__fgr=v.playbackRate;v.playbackRate=2;if(v.paused)v.play()" else "v.playbackRate=window.__fgr||1") }
     }
 
     fun parse(r: String?): VidState? = runCatching {

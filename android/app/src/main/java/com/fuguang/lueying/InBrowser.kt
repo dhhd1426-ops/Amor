@@ -278,6 +278,7 @@ fun InBrowserLayer(card: Boolean = false) {
 
     fun finishFull() {
         if (!siteHid) fullCb?.onCustomViewHidden()
+        VideoTouch.left(web)
         full = null; fullCb = null; fullFrom = null; exiting = false; siteHid = false
         ctx.activity()?.let { a ->
             a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -487,7 +488,8 @@ fun InBrowserLayer(card: Boolean = false) {
                                     canBack = view?.canGoBack() == true; canFwd = view?.canGoForward() == true
                                     if (AdBlock.on(host)) view?.evaluateJavascript(cosmeticJs(), null)
                                     view?.evaluateJavascript(Sniffer.PROBE) { r -> Sniffer.fromPage(r, u.orEmpty()) }
-                                    view?.evaluateJavascript(VideoTouch.JS, null)
+                                    // 一开始就塞过的这里什么都不做；只给不支持的老内核补
+                                    view?.evaluateJavascript(VideoTouch.script(view.context), null)
                                     BrPerf.inject(view)
                                 }
                                 override fun doUpdateVisitedHistory(view: WebView?, u: String?, reload: Boolean) {
